@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PREVIEW_PORT } from '../src/sandbox/opensandbox.service.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
-import { probeCommand, sandboxes, sh } from './support/sandbox.js';
+import { SandboxApiException } from '@alibaba-group/opensandbox';
+import { parseProbe, PROBE_CONTROL, probeCommand, sandboxes, sh } from './support/sandbox.js';
 
 describe('sandbox isolation', () => {
   let first: OpenSandboxSession;
@@ -33,9 +34,12 @@ describe('sandbox isolation', () => {
       const endpoint = await session.getPortEndpoint({ port: PREVIEW_PORT });
       expect(await (await fetch(endpoint.url, { headers: { ...endpoint.headers } })).text()).toBe(body);
     }
-    // Neither sandbox can reach the other's server over the container network.
+    // The second sandbox is serving on its address, yet the first cannot reach it: egress is denied.
     const peerIp = await sh(second, "hostname -i | awk '{print $1}'");
-    expect(await sh(first, probeCommand([`http://${peerIp}:${PREVIEW_PORT}/`]))).toContain('BLOCKED');
+    expect(peerIp).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+    const probe = parseProbe(await sh(first, probeCommand([`http://${peerIp}:${PREVIEW_PORT}/`])));
+    expect(probe.control).toBe(PROBE_CONTROL);
+    expect(probe.results).toEqual([expect.stringContaining(' BLOCKED ')]);
   });
 
   it('denies outbound traffic by default, including the host and the management plane', async () => {
@@ -51,9 +55,10 @@ describe('sandbox isolation', () => {
         'http://169.254.169.254/',
       ]),
     );
-    const lines = report.split('\n');
-    expect(lines).toHaveLength(7);
-    expect(lines.filter((line) => line.endsWith('BLOCKED'))).toHaveLength(7);
+    const probe = parseProbe(report);
+    expect(probe.control).toBe(PROBE_CONTROL);
+    expect(probe.results).toHaveLength(7);
+    expect(probe.results.filter((line) => line.includes(' BLOCKED '))).toHaveLength(7);
   });
 
   it('does not let the workload change its own egress policy or read the credential vault', async () => {
@@ -63,22 +68,36 @@ describe('sandbox isolation', () => {
       "const call=(m,p,b)=>fetch(base+p,{method:m,headers:{'content-type':'application/json'},body:b,signal:AbortSignal.timeout(5000)}).then(r=>m+' '+p+' '+r.status).catch(()=>m+' '+p+' unreachable');" +
       "Promise.all([call('GET','/policy'),call('PATCH','/policy',JSON.stringify([{action:'allow',target:'example.com'}])),call('GET','/credential-vault')]).then(l=>console.log(l.join('\\n')))";
     const report = await sh(first, `node -e ${JSON.stringify(script)}`);
-    const statuses = report.split('\n').map((line) => line.split(' ').at(-1));
-    for (const status of statuses) {
-      expect(['401', '403', '404', 'unreachable']).toContain(status);
-    }
-    expect(await sh(first, probeCommand(['https://example.com/']))).toContain('BLOCKED');
+    // The sidecar must answer and refuse. An unreachable port would prove nothing.
+    expect(report.split('\n')).toEqual([
+      'GET /policy 401',
+      'PATCH /policy 401',
+      'GET /credential-vault 401',
+    ]);
+    const probe = parseProbe(await sh(first, probeCommand(['https://example.com/'])));
+    expect(probe.control).toBe(PROBE_CONTROL);
+    expect(probe.results).toEqual([expect.stringContaining(' BLOCKED ')]);
   });
 
   it('cannot obtain root through the runtime daemon that listens inside the sandbox', async () => {
     // execd serves its command API on loopback without a token on the Docker runtime.
     // The image runs it as the unprivileged user, so asking it for uid 0 must not work.
-    const script =
-      "fetch('http://127.0.0.1:44772/command',{method:'POST',headers:{'content-type':'application/json'}," +
-      "body:JSON.stringify({command:'id -u',uid:0,gid:0}),signal:AbortSignal.timeout(8000)})" +
-      ".then(async r=>console.log(r.status+' '+(await r.text())))";
-    const response = await sh(first, `node -e ${JSON.stringify(script)}`);
-    expect(response).not.toMatch(/"text":"0\\n"/);
+    const ask = (identity: object) => {
+      const script =
+        "fetch('http://127.0.0.1:44772/command',{method:'POST',headers:{'content-type':'application/json'}," +
+        `body:JSON.stringify(${JSON.stringify({ command: 'id -u', ...identity })}),signal:AbortSignal.timeout(8000)})` +
+        ".then(async r=>console.log(r.status+' '+(await r.text())))";
+      return sh(first, `node -e ${JSON.stringify(script)}`);
+    };
+    // Control: the daemon does answer the workload, and runs commands as the sandbox user.
+    const asSelf = await ask({});
+    expect(asSelf).toMatch(/^200 /);
+    expect(asSelf).toContain('"type":"stdout","text":"1000\\n"');
+    // Asking for root is accepted as a request but the command fails without producing output.
+    const asRoot = await ask({ uid: 0, gid: 0 });
+    expect(asRoot).toMatch(/^200 /);
+    expect(asRoot).toContain('"type":"error"');
+    expect(asRoot).not.toContain('"type":"stdout"');
     expect(await sh(first, 'ps -o user= -p 1')).toBe('node');
   });
 
@@ -87,6 +106,8 @@ describe('sandbox isolation', () => {
     const id = temporary.id;
     await temporary.destroy();
     await temporary.destroy();
-    await expect(sandboxes.resume(id, { allowedHosts: [] })).rejects.toThrow();
+    const gone = await sandboxes.resume(id, { allowedHosts: [] }).catch((error: unknown) => error);
+    expect(gone).toBeInstanceOf(SandboxApiException);
+    expect(gone).toMatchObject({ statusCode: 404 });
   });
 });

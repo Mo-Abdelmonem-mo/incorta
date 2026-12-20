@@ -4,7 +4,7 @@ import { createClaudeCode } from '@ai-sdk/harness-claude-code';
 import { createOpenCode } from '@ai-sdk/harness-opencode';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
-import { sandboxes, sh } from './support/sandbox.js';
+import { credentialRules, sandboxes, sh } from './support/sandbox.js';
 
 // A synthetic credential. It is never a real provider key and no model request is made.
 const CANARY = `canary-${crypto.randomUUID()}-${crypto.randomUUID()}`;
@@ -83,12 +83,16 @@ describe('credential containment with a synthetic canary', () => {
     });
 
     it('accepts the same rule again without duplicating it', async () => {
+      const before = await credentialRules(session.id);
+      expect(before.bindings).toHaveLength(1);
+      expect(before.credentials).toHaveLength(1);
       await session.addRequestTransformations([
         {
           match: { host: FIXTURE_HOST, path: { startsWith: '/v1' } },
           transform: { headers: { 'x-api-key': CANARY } },
         },
       ]);
+      expect(await credentialRules(session.id)).toEqual(before);
       await request('/v1/again');
       expect(received.at(-1)?.key).toBe(CANARY);
     });
@@ -102,26 +106,31 @@ describe('credential containment with a synthetic canary', () => {
     { name: 'Claude Code', harness: createClaudeCode({ auth: { ANTHROPIC_API_KEY: CANARY } }), bridge: 'claude-code' },
     { name: 'OpenCode', harness: createOpenCode({ auth: { ANTHROPIC_API_KEY: CANARY } }), bridge: 'opencode' },
   ])('$name bridge started through the AI SDK harness', ({ harness, bridge }) => {
-    let sandboxSession: OpenSandboxSession;
+    let sandboxSession: OpenSandboxSession | undefined;
 
     afterAll(async () => {
-      await sandboxSession.destroy();
+      await sandboxSession?.destroy();
     });
 
     it('starts the in-sandbox bridge offline and keeps the real credential outside', async () => {
-      sandboxSession = await sandboxes.create({ allowedHosts: ['api.anthropic.com'] });
+      const created = await sandboxes.create({ allowedHosts: ['api.anthropic.com'] });
+      sandboxSession = created;
       const agent = new HarnessAgent({ harness });
 
       // Installs nothing from the network, spawns the bridge and completes the
       // authenticated WebSocket handshake. No prompt is sent, so no model is called.
-      const session = await agent.createSession({ sandboxSession });
+      const session = await agent.createSession({ sandboxSession: created });
       try {
-        expect(await sh(sandboxSession, `pgrep -f '${bridge}/bridge[.]mjs' | wc -l`)).not.toBe('0');
-        expect(await countCanaryInSandbox(sandboxSession)).toBe('0');
+        expect(await sh(created, `pgrep -f '${bridge}/bridge[.]mjs' | wc -l`)).not.toBe('0');
+        // The harness handed the credential to the broker rather than dropping it or passing it in.
+        const rules = await credentialRules(created.id);
+        expect(rules.bindings.length).toBeGreaterThan(0);
+        expect(rules.credentials.length).toBeGreaterThan(0);
+        expect(await countCanaryInSandbox(created)).toBe('0');
       } finally {
         await session.destroy();
       }
-      expect(await sh(sandboxSession, `pgrep -f '${bridge}/bridge[.]mjs' | wc -l`)).toBe('0');
+      expect(await sh(created, `pgrep -f '${bridge}/bridge[.]mjs' | wc -l`)).toBe('0');
     });
   });
 });

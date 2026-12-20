@@ -22,7 +22,7 @@ Against the real OpenSandbox Docker runtime (`pnpm test:integration`, 20 tests):
   complete the authenticated WebSocket handshake. **No prompt was sent.**
 - Destroy removes the container; no containers left after the suite.
 
-Offline: lint, typecheck, 14 unit tests, build, dependency audit (no known advisories),
+Offline: lint, typecheck, 16 unit tests, build, dependency audit (no known advisories),
 redacted secret scan of every commit. `GET /api/health` reports PostgreSQL, Redis and
 OpenSandbox, and returns 503 without crashing when one is down.
 
