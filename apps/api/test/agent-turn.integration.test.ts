@@ -135,6 +135,8 @@ describe('agent turns through the harness, with a scripted provider', () => {
       await until(async () => (await user.json<OpenedChat>('GET', `/chats/${chatId}`)).activeTurn?.status === 'awaiting_answer', 60_000);
       const { activeTurn } = await user.json<OpenedChat>('GET', `/chats/${chatId}`);
       expect(JSON.stringify(activeTurn?.pendingQuestion?.input)).toContain('Which colour should the button be?');
+      // While the turn waits for the user, the sandbox has no credential to spend.
+      expect(await credentialRules(await sandboxOf(chatId))).toEqual({ credentials: [], bindings: [] });
 
       const answer = { action: 'answered', answers: { q1: { optionIds: [], freeform: 'Blue' } } };
       const posted = await user.request('POST', `/chats/${chatId}/turns/${activeTurn?.id}/answer`, {

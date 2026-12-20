@@ -182,7 +182,9 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       started = await this.database.transaction(async (client) => {
         // One budget decision at a time per provider, so two requests cannot both take the last of it.
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [`spend:${selection.provider.id}`]);
-        // Read under the lock: a limit an administrator lowers, or a stop, applies to the very next turn.
+        // Settings cannot change while this turn is being admitted: writers hold this lock
+        // exclusively. A pause or a lowered limit therefore applies to every turn admitted after it.
+        await client.query(`select pg_advisory_xact_lock_shared(hashtext('settings'))`);
         const settings = await this.settings.read(client);
         if (settings.paused) {
           throw new ApiError(503, 'turns_paused', 'An administrator has paused new turns. Try again later.');
@@ -313,9 +315,10 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       clearTimeout(deadline);
       remainingMs -= Date.now() - resumedAt;
       const askedAt = Date.now();
+      // One allowance for the whole turn, so a turn cannot be kept open by asking again and again.
       const waitLimit = setTimeout(() => {
         abort.abort(new TurnEnded('failed', 'answer_timeout'));
-      }, this.config.turns.questionWaitSeconds * 1000);
+      }, Math.max(0, this.config.turns.questionWaitSeconds * 1000 - timing.waitingMs));
       try {
         return await this.askUser(turn.id, entry, question);
       } finally {

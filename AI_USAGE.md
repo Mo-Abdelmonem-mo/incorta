@@ -77,6 +77,9 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   checklists were given to the UI subagent; its generated palettes were not used. No other
   installed skill was used. The registered security-scan and browser QA services were not
   used: this project is not registered with them.
+- A fourth, read-only subagent reviewed the whole milestone diff for security and correctness
+  defects. Four of its findings were fixed and tested; the rest are listed as open in
+  CURRENT_STATE.md. The packaged security-review skill was not used.
 - Provider documentation on spending limits and error formats was read, not tried. Those
   statements are marked as unverified in CURRENT_STATE.md.
 - One mistake made by the AI during testing caused a request to a real provider endpoint with

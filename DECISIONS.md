@@ -1,6 +1,6 @@
 # Decisions
 
-One page. Each entry: what was chosen, why, and what it costs.
+Kept short. Each entry: what was chosen, why, and what it costs.
 
 ## Trust boundaries
 
@@ -84,7 +84,7 @@ untrusted input to the API and the browser.
     the pause switch are read under the spending lock. Which requests get the credential is
     code, not a setting. Prompt versions are never edited: restoring is choosing an older one.
 20. **Time is measured on the API's clock and waiting is kept apart.** A turn's deadline counts
-    working time only; a question may wait 15 minutes, with the credential withdrawn meanwhile.
+    working time only; a turn may wait 15 minutes in all for answers, with the credential withdrawn meanwhile.
 
 ## Known limits
 

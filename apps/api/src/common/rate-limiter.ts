@@ -27,4 +27,9 @@ export class RateLimiter {
       throw new ApiError(429, 'rate_limited', 'Too many requests. Try again shortly.');
     }
   }
+
+  /** Starts `key` afresh, for a counter that should only hold failures. */
+  forget(key: string): void {
+    this.windows.delete(key);
+  }
 }

@@ -3,8 +3,8 @@
 Updated 20 December 2026, end of Milestone 03 (control center, usage and timing, package
 mirror, sidecar hardening). **No turn has been run against a real model provider and nothing
 has been charged.** Every agent turn so far ran against a scripted local stand-in. Nothing below
-is a claim about live model behaviour. One unintended, unauthenticated request did reach a real
-provider endpoint during testing; see "Incident" below.
+is a claim about live model behaviour. During testing, requests carrying only a synthetic key did reach a real provider endpoint by
+mistake and were rejected; see "Incident" below.
 
 ## How to read the test names
 
@@ -65,8 +65,8 @@ agent reported them, and three separate money figures: estimated from the price 
 by the agent, and charged against the limit (never less than the reservation). None is a
 provider invoice. Each turn also records when its sandbox was ready, whether that sandbox was
 new, when the first output arrived, and how long it waited for the user; active time is total
-minus waiting. The turn deadline counts working time only, a question may wait 15 minutes, and
-the credential is withdrawn while it waits (tested with the real CLI).
+minus waiting. The turn deadline counts working time only, a turn may wait 15 minutes in all for
+answers, and the sandbox holds no credential while it waits (asserted with the real CLI).
 
 Measured on this machine (Docker Desktop for Windows), real sandboxes and real agent CLIs,
 **scripted provider on the same host**, API clock, from the start of the turn:
@@ -124,11 +124,12 @@ proved it are part of the counts above (chats, streaming, stop, refresh recovery
 file tree, preview and its isolation, attachments, workspace isolation, sandbox confinement,
 credential containment, turn lifecycle, spending reservation).
 
-## Incident: one request reached a real provider endpoint
+## Incident: requests with a synthetic key reached a real provider endpoint
 
 While an integration run was in progress, a constructor in `apps/api/src` was changed before
 the tests that call it were updated. For that run the stand-in address was not applied, so the
-Claude Code CLI in a sandbox contacted `api.anthropic.com` with the **synthetic** test key.
+Claude Code CLI in a sandbox contacted `api.anthropic.com` with the **synthetic** test key: at least one request, probably
+several, since four tests were affected (they were not counted).
 The provider rejected it ("Invalid API key"); four tests failed. No real credential existed on
 the machine, nothing was charged, and nothing beyond the scripted test prompt was sent. It was
 still a request to a real provider that nobody had authorized. The callers were fixed and the
@@ -145,6 +146,15 @@ exploitable issues. No image is claimed to be free of vulnerabilities.
 | Package mirror (new) | 2 | 82 | Both Critical are the same `perl-base` matches from the Node base image. The mirror runs read-only, without capabilities, as an unprivileged user and holds no secret. |
 | Sandbox (`node:24-trixie-slim` + agents) | 18 | 172 | Unchanged. 16 come with git (the curl library, perl); the process they could compromise is already run by the agent and holds no secret. 2 are `cross-spawn`, a Windows-only flaw in a Linux image. |
 | OpenSandbox execd (upstream) | 0 | 25 | Unchanged: Go standard library and `x/net`, until an upstream release. |
+
+The five remaining Critical matches in the sidecar:
+
+| Finding | Package | Why it is judged not reachable |
+|---|---|---|
+| CVE-2026-5450 | `libc6` | One-byte heap overflow in `scanf` with one particular format. glibc is loaded by the proxy process that handles the key; no caller using that format on outside input was found. That was a text search, not a proof. |
+| CVE-2026-5450 | `libc-bin` | The same flaw matched on glibc's utilities, which are not run on sandbox data. |
+| CVE-2025-7458 | `libsqlite3-0` | Needs an attacker who can run arbitrary SQL. Nothing in the sidecar imports SQLite or exposes SQL. |
+| CVE-2026-151128, CVE-2026-151129 | `perl-base` | Both concern the `Module::Load` module, which is not in this image; the scanner matched on the source package. |
 
 These are assessments, not acceptances: **the five remaining Critical matches in the sidecar
 are the owner's to accept or refuse before a real key is used.**
@@ -169,7 +179,9 @@ Open risks, each for an explicit decision:
    built for untrusted code, with no secret and no other network destination; the names of
    requested packages reach the mirror's log and the public registry.
 7. **The mirror was tested on Docker Desktop only.** On native Linux the host address a sandbox
-   uses is different; `scripts/setup-env.mjs` detects it, but that path has not been run.
+   uses is different; `scripts/setup-env.mjs` detects it, but that path has not been run, and
+   the mirror is published on loopback only, which a sandbox there probably cannot reach:
+   installs would fail, not open up.
 8. **In tests only**, stand-in sandboxes are allowed the host by name, which opens every port
    of the host to them. Product sandboxes get one address and one port.
 9. **Rate limits are in memory** in the single API process. Signing in as administrator starts a
@@ -180,7 +192,19 @@ Open risks, each for an explicit decision:
 11. Previews are open to anything on this machine and can show anything, including a fake
     sign-in page. Attachments removed from a draft stay in the database for 24 hours; replacing
     a whole draft can leave uploads behind for the same time.
-12. Image layers: secret-scanner pattern matches in published third-party package files were
+12. **From the code review of this milestone, not fixed:** the mirror's request limit is shared
+    by all sandboxes, so one sandbox can starve the others' installs, and it buffers package
+    metadata in memory without a cap on parallel requests. Stored settings that no longer
+    parse fall back to the host's values. The limit on turns running at once is checked per
+    provider and can be exceeded by one. The sidecar blanks only the exact key, not an encoded
+    form of it. The session cookie has no `Secure` flag, which a hosted deployment must add.
+    An agent in a sandbox created before the mirror was configured is still told it can install.
+    Fixed from the same review: a pause could miss a turn that was just starting; a turn could
+    be kept open by repeated questions; another page could create accounts; successful sign-ins
+    counted against the administrator's attempts.
+13. A playground run keeps its sandbox until it expires (60 minutes after its last turn), like
+    any chat. An administrator's stop of one turn has no confirmation step.
+14. Image layers: secret-scanner pattern matches in published third-party package files were
     classified by location, not inspected one by one.
 
 ## Not verified
@@ -193,6 +217,8 @@ Open risks, each for an explicit decision:
 - A full application build (for example a Vite project) inside a sandbox; a two-package install
   was tested.
 - More than one API process.
+- `pnpm admin:create` typed at a real terminal. The tests create the administrator through the
+  same function; the script itself was only run without a terminal, where it refuses cleanly.
 
 ## Not built
 

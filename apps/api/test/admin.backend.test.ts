@@ -119,6 +119,9 @@ describe('control center', () => {
       body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
     });
     expect(response.status).toBe(403);
+    // Nor may another page create accounts.
+    const created = await fetch(`${api.url}/api/session`, { method: 'POST', headers: { origin: 'http://127.0.0.1:8080' } });
+    expect(created.status).toBe(403);
   });
 
   it('stops offering a disabled agent and model pair, and still prices turns that already ran with it', async () => {
@@ -338,6 +341,8 @@ describe('limits on requests and on waiting', () => {
     // An existing session is not a new account and is not counted.
     expect((await user.request('POST', '/session')).status).toBe(201);
 
+    // Successful sign-ins do not use up the account's attempts.
+    for (let attempt = 0; attempt < 2; attempt += 1) expect(await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD)).toBeDefined();
     const attempts: Array<TestUser | undefined> = [];
     for (let attempt = 0; attempt < 4; attempt += 1) attempts.push(await TestUser.signInAs(api.url, ADMIN_EMAIL, 'a wrong password'));
     // The right password is refused too once the account's attempts are used up.
