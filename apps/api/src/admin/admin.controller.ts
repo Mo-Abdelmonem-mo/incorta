@@ -1,0 +1,167 @@
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { z } from 'zod';
+import { AdminGuard, CurrentPrincipal, type Principal, PrincipalGuard } from '../auth/principal.js';
+import { type Chat, ChatsService } from '../chats/chats.service.js';
+import { ApiError, parseInput } from '../common/api-error.js';
+import { Database } from '../database/database.js';
+import { PROFILE_IDS, type PromptVersion, SettingsService } from '../settings/settings.service.js';
+import { TurnsService } from '../turns/turns.service.js';
+import {
+  AdminService,
+  type AuditRecord,
+  type CatalogView,
+  type LimitsView,
+  type Overview,
+  type TurnRecord,
+} from './admin.service.js';
+import { recordAudit } from './audit.js';
+
+const id = z.string().min(1).max(100);
+const overviewQuery = z.object({ days: z.coerce.number().int().min(1).max(90).default(7) });
+const accessSchema = z.object({ agentId: id, modelId: id, enabled: z.boolean() });
+const profileSchema = z.object({ agentId: id, modelId: id });
+const promptSchema = z.object({ body: z.string().trim().min(1).max(8000), note: z.string().trim().max(200).default('') });
+const activeSchema = z.object({ version: z.number().int().positive().nullable() });
+const pauseSchema = z.object({ paused: z.boolean() });
+const playgroundSchema = z.object({ agentId: id, modelId: id, promptVersion: z.number().int().positive().nullable().default(null) });
+const auditQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+  before: z.coerce.number().int().positive().optional(),
+});
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The control center. Both guards run on every route: a session is required, and its account
+ * must be an administrator. Every change is written to the audit log by whatever makes it.
+ */
+@Controller('admin')
+@UseGuards(PrincipalGuard, AdminGuard)
+export class AdminController {
+  constructor(
+    @Inject(AdminService) private readonly admin: AdminService,
+    @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(TurnsService) private readonly turns: TurnsService,
+    @Inject(ChatsService) private readonly chats: ChatsService,
+    @Inject(Database) private readonly database: Database,
+  ) {}
+
+  @Get('overview')
+  overview(@Query() query: unknown): Promise<Overview> {
+    return this.admin.overview(parseInput(overviewQuery, query).days);
+  }
+
+  @Get('catalog')
+  catalog(): Promise<CatalogView> {
+    return this.admin.catalog();
+  }
+
+  /** Takes an agent and model pair out of use, or puts it back. Running turns are not affected. */
+  @Put('access')
+  async setAccess(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<CatalogView> {
+    const { agentId, modelId, enabled } = parseInput(accessSchema, body);
+    await this.settings.setPairEnabled(actor, agentId, modelId, enabled);
+    return this.admin.catalog();
+  }
+
+  @Put('profiles/:profileId')
+  async setProfile(
+    @CurrentPrincipal() actor: Principal,
+    @Param('profileId') profileId: string,
+    @Body() body: unknown,
+  ): Promise<CatalogView> {
+    const profile = PROFILE_IDS.find((candidate) => candidate === profileId);
+    if (profile === undefined) throw new ApiError(404, 'profile_not_found', 'That profile does not exist.');
+    const { agentId, modelId } = parseInput(profileSchema, body);
+    await this.settings.setProfile(actor, profile, agentId, modelId);
+    return this.admin.catalog();
+  }
+
+  @Get('prompts')
+  async prompts(): Promise<{ versions: PromptVersion[]; activeVersion: number | null }> {
+    const [versions, settings] = await Promise.all([this.settings.prompts(), this.settings.read()]);
+    return { versions, activeVersion: settings.activePromptVersion };
+  }
+
+  @Post('prompts')
+  createPrompt(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<PromptVersion> {
+    const { body: text, note } = parseInput(promptSchema, body);
+    return this.settings.createPrompt(actor, text, note);
+  }
+
+  /** Chooses the version new turns use; an older version restores it, null removes the added instructions. */
+  @Put('prompts/active')
+  async activatePrompt(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<{ activeVersion: number | null }> {
+    const settings = await this.settings.activatePrompt(actor, parseInput(activeSchema, body).version);
+    return { activeVersion: settings.activePromptVersion };
+  }
+
+  @Get('limits')
+  limits(): Promise<LimitsView> {
+    return this.admin.limits();
+  }
+
+  @Put('limits')
+  async setLimits(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<LimitsView> {
+    await this.settings.setLimits(actor, body);
+    return this.admin.limits();
+  }
+
+  /** Stops new turns from starting, or allows them again. Running turns continue. */
+  @Put('pause')
+  async pause(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<LimitsView> {
+    await this.settings.setPaused(actor, parseInput(pauseSchema, body).paused);
+    return this.admin.limits();
+  }
+
+  /**
+   * Emergency stop: no new turn may start, then every running turn is stopped. Each stopped
+   * turn's credential is withdrawn as it ends. New turns stay paused until an administrator
+   * resumes them.
+   */
+  @Post('emergency-stop')
+  @HttpCode(200)
+  async emergencyStop(@CurrentPrincipal() actor: Principal): Promise<{ stopped: number }> {
+    await this.settings.setPaused(actor, true);
+    const stopped = await this.turns.stopAll();
+    await recordAudit(this.database, { actorId: actor.userId, action: 'emergency_stop', detail: { stopped } });
+    return { stopped };
+  }
+
+  @Post('turns/:turnId/stop')
+  @HttpCode(204)
+  async stopTurn(@CurrentPrincipal() actor: Principal, @Param('turnId') turnId: string): Promise<void> {
+    if (!UUID.test(turnId) || !(await this.turns.stopAny(turnId))) {
+      throw new ApiError(404, 'turn_not_running', 'That turn is not running.');
+    }
+    await recordAudit(this.database, { actorId: actor.userId, action: 'turn_stopped', target: turnId });
+  }
+
+  /**
+   * Starts a trial chat owned by the administrator. It runs through the same turn lifecycle,
+   * limits and reservation as any chat; only the prompt version can differ.
+   */
+  @Post('playground')
+  async createPlayground(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<Chat> {
+    const { agentId, modelId, promptVersion } = parseInput(playgroundSchema, body);
+    if (promptVersion !== null) await this.settings.promptBody(promptVersion);
+    const chat = await this.chats.create(actor, { title: 'Playground', agentId, modelId }, { promptVersion });
+    await recordAudit(this.database, {
+      actorId: actor.userId,
+      action: 'playground_started',
+      target: chat.id,
+      detail: { agentId, modelId, promptVersion },
+    });
+    return chat;
+  }
+
+  @Get('playground')
+  playgroundRuns(@CurrentPrincipal() actor: Principal): Promise<TurnRecord[]> {
+    return this.admin.playgroundRuns(actor.userId);
+  }
+
+  @Get('audit')
+  audit(@Query() query: unknown): Promise<AuditRecord[]> {
+    const { limit, before } = parseInput(auditQuery, query);
+    return this.admin.audit(limit, before);
+  }
+}

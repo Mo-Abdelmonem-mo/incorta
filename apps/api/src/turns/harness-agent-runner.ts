@@ -68,11 +68,13 @@ export class HarnessAgentRunner implements AgentRunner {
     const access = this.access(selection, standIn);
 
     const { sandbox, resumed } = await this.openSandbox(request, access);
+    request.onSandboxReady(!resumed);
     try {
       const agent = new HarnessAgent({
         harness: this.harness(selection, request.apiKey, standIn),
         model: selection.agent.id === 'opencode' ? `${selection.provider.id}/${selection.model.id}` : selection.model.id,
-        instructions: WORKSPACE_INSTRUCTIONS,
+        instructions:
+          request.instructions === undefined ? WORKSPACE_INSTRUCTIONS : `${WORKSPACE_INSTRUCTIONS}\n\n${request.instructions}`,
       });
       const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
       const session = await agent.createSession({
@@ -96,7 +98,11 @@ export class HarnessAgentRunner implements AgentRunner {
           if (typeof cost === 'number') reportedCostUsd = (reportedCostUsd ?? 0) + cost;
           if (question === undefined) break;
 
+          // The agent makes no model request while it waits, so nothing else may either: the
+          // credential is taken away for the length of the wait.
+          await sandbox.revokeCredentials();
           const answer = await request.askUser(question);
+          await sandbox.restoreCredentials();
           result = await agent.continueStream({
             session,
             abortSignal,

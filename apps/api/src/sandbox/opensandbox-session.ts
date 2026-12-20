@@ -221,7 +221,17 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
     const request = toCredentialVaultRequest(transformations, this.credentialPolicy);
     await this.revokeCredentials();
     await this.sandbox.credentialVault.create(request);
+    this.restoreCredentials = async () => {
+      await this.revokeCredentials();
+      await this.sandbox.credentialVault.create(request);
+    };
   };
+
+  /**
+   * Puts back the credential that `revokeCredentials` removed, for a turn that had none stored
+   * while it waited for the user. Does nothing when this session never stored one.
+   */
+  restoreCredentials: () => Promise<void> = () => Promise.resolve();
 
   /** Removes the provider credential from the egress sidecar. Safe when none is stored. */
   revokeCredentials = async (): Promise<void> => {

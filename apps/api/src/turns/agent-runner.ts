@@ -14,6 +14,8 @@ export interface AgentTurnRequest {
   /** The provider credential. It may be given to the credential broker and to nothing else. */
   apiKey: string;
   prompt: string;
+  /** Instructions an administrator added for every agent. Undefined when there are none. */
+  instructions: string | undefined;
   /** Files the user attached to this message. They are copied into the workspace. */
   attachments: ReadonlyArray<{ id: string; name: string; data: Uint8Array }>;
   /** The chat's sandbox and agent session from earlier turns; undefined on the first turn. */
@@ -24,6 +26,8 @@ export interface AgentTurnRequest {
   emit(chunk: UIMessageChunk): Promise<void>;
   /** Called as soon as a new sandbox exists, so the chat keeps it even if the turn then fails. */
   onSandbox(sandboxId: string): Promise<void>;
+  /** Called once the sandbox can be used, saying whether it had to be created. */
+  onSandboxReady(created: boolean): void;
   /** Hands a question to the user and resolves with the answer. Rejects if the turn is stopped. */
   askUser(question: PendingQuestion): Promise<unknown>;
 }

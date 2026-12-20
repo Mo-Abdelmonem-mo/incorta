@@ -40,6 +40,7 @@ export class ScriptedRunner implements AgentRunner {
     this.runs.push(request);
     const turnNumber = (typeof request.agentSession === 'number' ? request.agentSession : 0) + 1;
     if (request.sandboxId === undefined) await request.onSandbox(`sandbox-${crypto.randomUUID()}`);
+    request.onSandboxReady(request.sandboxId === undefined);
 
     const say = async (id: string, words: string[], pauseMs = 0): Promise<void> => {
       await request.emit({ type: 'text-start', id });

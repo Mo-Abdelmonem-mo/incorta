@@ -8,6 +8,7 @@
   },
   "scripts": {
     "setup:env": "node scripts/setup-env.mjs",
+    "admin:create": "pnpm --filter @incorta/api admin:create",
     "infra:up": "node scripts/setup-env.mjs && pnpm sandbox:build && pnpm egress:build && docker compose up -d --wait",
     "infra:down": "docker compose down",
     "dev": "pnpm infra:up && pnpm --parallel --recursive dev",

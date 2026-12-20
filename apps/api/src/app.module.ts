@@ -1,14 +1,18 @@
 import { Module } from '@nestjs/common';
+import { AdminController } from './admin/admin.controller.js';
+import { AdminService } from './admin/admin.service.js';
 import { AgentsController } from './agents/agents.controller.js';
-import { PrincipalGuard, Sessions } from './auth/principal.js';
+import { AdminGuard, PrincipalGuard, Sessions } from './auth/principal.js';
 import { SessionController } from './auth/session.controller.js';
 import { ChatsController } from './chats/chats.controller.js';
 import { ChatsService } from './chats/chats.service.js';
+import { RateLimiter } from './common/rate-limiter.js';
 import { APP_CONFIG, loadAppConfig } from './config/app-config.js';
 import { Database } from './database/database.js';
 import { HealthController } from './health/health.controller.js';
 import { HealthService } from './health/health.service.js';
 import { OpenSandboxService } from './sandbox/opensandbox.service.js';
+import { SettingsService } from './settings/settings.service.js';
 import { AGENT_RUNNER } from './turns/agent-runner.js';
 import { HarnessAgentRunner } from './turns/harness-agent-runner.js';
 import { TurnEvents } from './turns/turn-events.js';
@@ -21,14 +25,18 @@ import { WorkspaceService } from './workspace/workspace.service.js';
 // Dependencies are injected by explicit token (`@Inject`) throughout, so the code does not
 // rely on emitted decorator metadata and behaves the same under tsc, tsx and Vitest.
 @Module({
-  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController],
+  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController, AdminController],
   providers: [
     { provide: APP_CONFIG, useFactory: () => loadAppConfig() },
     Database,
     HealthService,
     OpenSandboxService,
+    RateLimiter,
     Sessions,
     PrincipalGuard,
+    AdminGuard,
+    SettingsService,
+    AdminService,
     ChatsService,
     TurnEvents,
     TurnsService,

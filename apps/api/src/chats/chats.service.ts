@@ -1,9 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { UIMessage } from 'ai';
-import { resolveSelection } from '../agents/catalog.js';
 import type { Principal } from '../auth/principal.js';
 import { ApiError } from '../common/api-error.js';
 import { Database } from '../database/database.js';
+import { SettingsService } from '../settings/settings.service.js';
 
 export interface Chat {
   id: string;
@@ -11,12 +11,14 @@ export interface Chat {
   agentId: string;
   providerId: string;
   modelId: string;
+  /** A playground chat is an administrator's trial run and is not listed with ordinary chats. */
+  kind: 'chat' | 'playground';
   createdAt: string;
   updatedAt: string;
 }
 
 const CHAT_COLUMNS = `id, title, agent_id as "agentId", provider_id as "providerId",
-  model_id as "modelId", created_at as "createdAt", updated_at as "updatedAt"`;
+  model_id as "modelId", kind, created_at as "createdAt", updated_at as "updatedAt"`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,24 +30,43 @@ const notFound = (): ApiError => new ApiError(404, 'chat_not_found', 'Chat not f
  */
 @Injectable()
 export class ChatsService {
-  constructor(@Inject(Database) private readonly database: Database) {}
+  constructor(
+    @Inject(Database) private readonly database: Database,
+    @Inject(SettingsService) private readonly settings: SettingsService,
+  ) {}
 
-  async create(principal: Principal, input: { title: string; agentId: string; modelId: string }): Promise<Chat> {
-    const selection = resolveSelection(input.agentId, input.modelId);
+  /**
+   * Creates a chat for a combination that is offered right now. `playground` is for the
+   * control center only: it marks the chat as a trial run and may pin a prompt version to it.
+   */
+  async create(
+    principal: Principal,
+    input: { title: string; agentId: string; modelId: string },
+    playground?: { promptVersion: number | null },
+  ): Promise<Chat> {
+    const selection = this.settings.offered(await this.settings.read(), input.agentId, input.modelId);
     if (selection === undefined) {
       throw new ApiError(422, 'unsupported_selection', 'This agent cannot run this model.');
     }
     const { rows } = await this.database.query<Chat>(
-      `insert into chats (owner_id, title, agent_id, provider_id, model_id)
-       values ($1, $2, $3, $4, $5) returning ${CHAT_COLUMNS}`,
-      [principal.userId, input.title, selection.agent.id, selection.provider.id, selection.model.id],
+      `insert into chats (owner_id, title, agent_id, provider_id, model_id, kind, prompt_version)
+       values ($1, $2, $3, $4, $5, $6, $7) returning ${CHAT_COLUMNS}`,
+      [
+        principal.userId,
+        input.title,
+        selection.agent.id,
+        selection.provider.id,
+        selection.model.id,
+        playground === undefined ? 'chat' : 'playground',
+        playground?.promptVersion ?? null,
+      ],
     );
     return this.one(rows);
   }
 
   async list(principal: Principal): Promise<Chat[]> {
     const { rows } = await this.database.query<Chat>(
-      `select ${CHAT_COLUMNS} from chats where owner_id = $1 order by updated_at desc, id`,
+      `select ${CHAT_COLUMNS} from chats where owner_id = $1 and kind = 'chat' order by updated_at desc, id`,
       [principal.userId],
     );
     return rows;

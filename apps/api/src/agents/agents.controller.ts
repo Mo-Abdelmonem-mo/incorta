@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, UseGuards } from '@nestjs/common';
 import { PrincipalGuard } from '../auth/principal.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { PROFILE_IDS, type ProfileId, SettingsService } from '../settings/settings.service.js';
 import { AGENTS, MODELS, PROVIDERS } from './catalog.js';
 
 interface AgentOption {
@@ -9,23 +10,49 @@ interface AgentOption {
   models: Array<{ id: string; label: string; provider: string; available: boolean }>;
 }
 
+interface ProfileOption {
+  id: ProfileId;
+  agentId: string;
+  modelId: string;
+  available: boolean;
+}
+
 @Controller('agents')
 @UseGuards(PrincipalGuard)
 export class AgentsController {
-  constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(SettingsService) private readonly settings: SettingsService,
+  ) {}
 
-  /** What a user may choose for a new chat. `available` says only whether the provider is configured. */
+  /**
+   * What a user may choose for a new chat: the catalog without what an administrator has taken
+   * out of use. `available` says only whether the provider is configured.
+   */
   @Get()
-  list(): AgentOption[] {
+  async list(): Promise<AgentOption[]> {
+    const settings = await this.settings.read();
     return Object.values(AGENTS).map((agent) => ({
       id: agent.id,
       label: agent.label,
-      models: MODELS.filter((model) => model.agents.includes(agent.id)).map((model) => ({
+      models: MODELS.filter((model) => this.settings.offered(settings, agent.id, model.id) !== undefined).map((model) => ({
         id: model.id,
         label: model.label,
         provider: PROVIDERS[model.provider].label,
         available: this.config.providers[model.provider].apiKey !== undefined,
       })),
     }));
+  }
+
+  /** The presets an administrator maintains, as shortcuts to an agent and a model. */
+  @Get('profiles')
+  async profiles(): Promise<ProfileOption[]> {
+    const settings = await this.settings.read();
+    return PROFILE_IDS.flatMap((id) => {
+      const { agentId, modelId } = settings.profiles[id];
+      const selection = this.settings.offered(settings, agentId, modelId);
+      if (selection === undefined) return [];
+      return [{ id, agentId, modelId, available: this.config.providers[selection.provider.id].apiKey !== undefined }];
+    });
   }
 }

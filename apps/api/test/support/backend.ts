@@ -36,6 +36,9 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     TURN_RESERVATION_USD: '0.5',
     MAX_TURN_SECONDS: '600',
     MAX_ACTIVE_TURNS: '4',
+    // Every test is a new visitor from the same address; the limits have their own tests.
+    RATE_LIMIT_SESSIONS_PER_MINUTE: '100000',
+    RATE_LIMIT_TURNS_PER_MINUTE: '100000',
     ...overrides,
   });
 }
@@ -127,6 +130,19 @@ export class TestUser {
   static async signIn(baseUrl: string): Promise<TestUser> {
     const user = new TestUser(baseUrl);
     const response = await fetch(`${baseUrl}/api/session`, { method: 'POST' });
+    user.cookie = (response.headers.getSetCookie()[0] ?? '').split(';')[0] ?? '';
+    return user;
+  }
+
+  /** Signs in to an account that has a password. Returns undefined when the sign-in is refused. */
+  static async signInAs(baseUrl: string, email: string, password: string): Promise<TestUser | undefined> {
+    const user = new TestUser(baseUrl);
+    const response = await fetch(`${baseUrl}/api/session/sign-in`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!response.ok) return undefined;
     user.cookie = (response.headers.getSetCookie()[0] ?? '').split(';')[0] ?? '';
     return user;
   }

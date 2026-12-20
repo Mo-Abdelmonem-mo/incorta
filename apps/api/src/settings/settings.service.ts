@@ -1,0 +1,229 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import { type AuditEntry, type Queryable, recordAudit } from '../admin/audit.js';
+import { type AgentSelection, PROVIDERS, type ProviderId, resolveSelection } from '../agents/catalog.js';
+import type { Principal } from '../auth/principal.js';
+import { ApiError } from '../common/api-error.js';
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { Database } from '../database/database.js';
+
+export interface Limits {
+  /** Total each provider may be charged, by this application's accounting. */
+  spendLimitMicroUsd: Record<ProviderId, number>;
+  reservationMicroUsd: number;
+  maxTurnSeconds: number;
+  maxActiveTurns: number;
+}
+
+export const PROFILE_IDS = ['fast', 'balanced', 'quality', 'economy'] as const;
+export type ProfileId = (typeof PROFILE_IDS)[number];
+export type Profiles = Record<ProfileId, { agentId: string; modelId: string }>;
+
+const DEFAULT_PROFILES: Profiles = {
+  fast: { agentId: 'claude-code', modelId: 'claude-haiku-5-5' },
+  balanced: { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' },
+  quality: { agentId: 'opencode', modelId: 'gpt-5.6' },
+  economy: { agentId: 'opencode', modelId: 'gpt-5.4-mini' },
+};
+
+export interface PromptVersion {
+  version: number;
+  body: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface Settings {
+  limits: Limits;
+  /** True while an administrator has stopped new turns from starting. */
+  paused: boolean;
+  /** Agent and model pairs taken out of use, as `agent/model`. */
+  disabledPairs: ReadonlyArray<string>;
+  profiles: Profiles;
+  activePromptVersion: number | null;
+}
+
+const amount = z.number().int().min(0);
+const limitsSchema = z.object({
+  spendLimitMicroUsd: z.object({ anthropic: amount, openai: amount }),
+  reservationMicroUsd: amount,
+  maxTurnSeconds: z.number().int().positive(),
+  maxActiveTurns: z.number().int().positive(),
+});
+const pick = z.object({ agentId: z.string(), modelId: z.string() });
+const stored = {
+  limits: limitsSchema,
+  paused: z.boolean(),
+  disabled_pairs: z.array(z.string()),
+  profiles: z.object({ fast: pick, balanced: pick, quality: pick, economy: pick }),
+  active_prompt: z.number().int().nullable(),
+};
+type StoredKey = keyof typeof stored;
+
+const pairKey = (agentId: string, modelId: string): string => `${agentId}/${modelId}`;
+
+/**
+ * What an administrator has set, on top of the host's configuration.
+ *
+ * The environment is the outer bound and only the host owner can change it: an administrator
+ * can lower a spending limit, shorten a turn, allow fewer turns at once or reserve more per
+ * turn, never the opposite. Which requests a credential may be attached to is not a setting at
+ * all; it stays in the catalog, in code.
+ */
+@Injectable()
+export class SettingsService {
+  constructor(
+    @Inject(Database) private readonly database: Database,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  /** The loosest limits an administrator may set: the host's configuration. */
+  bounds(): Limits {
+    return {
+      spendLimitMicroUsd: {
+        anthropic: this.config.providers.anthropic.spendLimitMicroUsd,
+        openai: this.config.providers.openai.spendLimitMicroUsd,
+      },
+      reservationMicroUsd: this.config.turns.reservationMicroUsd,
+      maxTurnSeconds: this.config.turns.maxSeconds,
+      maxActiveTurns: this.config.turns.maxActive,
+    };
+  }
+
+  /** Pass a transaction's client to read under that transaction's locks. */
+  async read(queryable: Queryable = this.database): Promise<Settings> {
+    const { rows } = await queryable.query<{ key: string; value: unknown }>('select key, value from settings');
+    const value = <Key extends StoredKey>(key: Key): z.infer<(typeof stored)[Key]> | undefined => {
+      const parsed = stored[key].safeParse(rows.find((row) => row.key === key)?.value);
+      return parsed.success ? (parsed.data as z.infer<(typeof stored)[Key]>) : undefined;
+    };
+    return {
+      limits: this.withinBounds(value('limits') ?? this.bounds()),
+      paused: value('paused') ?? false,
+      disabledPairs: value('disabled_pairs') ?? [],
+      profiles: value('profiles') ?? DEFAULT_PROFILES,
+      activePromptVersion: value('active_prompt') ?? null,
+    };
+  }
+
+  /** The host's configuration may have been tightened since a value was stored. */
+  private withinBounds(limits: Limits): Limits {
+    const bounds = this.bounds();
+    return {
+      spendLimitMicroUsd: {
+        anthropic: Math.min(limits.spendLimitMicroUsd.anthropic, bounds.spendLimitMicroUsd.anthropic),
+        openai: Math.min(limits.spendLimitMicroUsd.openai, bounds.spendLimitMicroUsd.openai),
+      },
+      reservationMicroUsd: Math.max(limits.reservationMicroUsd, bounds.reservationMicroUsd),
+      maxTurnSeconds: Math.min(limits.maxTurnSeconds, bounds.maxTurnSeconds),
+      maxActiveTurns: Math.min(limits.maxActiveTurns, bounds.maxActiveTurns),
+    };
+  }
+
+  /** The selection, if the catalog defines it and it has not been taken out of use. */
+  offered(settings: Settings, agentId: string, modelId: string): AgentSelection | undefined {
+    return settings.disabledPairs.includes(pairKey(agentId, modelId)) ? undefined : resolveSelection(agentId, modelId);
+  }
+
+  async setLimits(actor: Principal, input: unknown): Promise<Settings> {
+    const limits = limitsSchema.safeParse(input);
+    if (!limits.success) throw new ApiError(400, 'invalid_input', 'Invalid input: limits.');
+    const allowed = this.withinBounds(limits.data);
+    if (JSON.stringify(allowed) !== JSON.stringify(limits.data)) {
+      throw new ApiError(422, 'outside_host_limits', 'A value is looser than the host configuration allows.');
+    }
+    return this.save(actor, 'limits', limits.data, { action: 'limits_changed', detail: { limits: limits.data } });
+  }
+
+  setPaused(actor: Principal, paused: boolean): Promise<Settings> {
+    return this.save(actor, 'paused', paused, { action: paused ? 'new_turns_paused' : 'new_turns_resumed' });
+  }
+
+  async setPairEnabled(actor: Principal, agentId: string, modelId: string, enabled: boolean): Promise<Settings> {
+    this.requireDefined(agentId, modelId);
+    const key = pairKey(agentId, modelId);
+    return this.change(actor, (settings) => ({
+      key: 'disabled_pairs',
+      value: enabled ? settings.disabledPairs.filter((pair) => pair !== key) : [...new Set([...settings.disabledPairs, key])],
+      audit: { action: enabled ? 'model_enabled' : 'model_disabled', target: key },
+    }));
+  }
+
+  async setProfile(actor: Principal, profileId: ProfileId, agentId: string, modelId: string): Promise<Settings> {
+    this.requireDefined(agentId, modelId);
+    return this.change(actor, (settings) => ({
+      key: 'profiles',
+      value: { ...settings.profiles, [profileId]: { agentId, modelId } },
+      audit: { action: 'profile_changed', target: profileId, detail: { agentId, modelId } },
+    }));
+  }
+
+  private requireDefined(agentId: string, modelId: string): void {
+    if (resolveSelection(agentId, modelId) === undefined) {
+      throw new ApiError(422, 'unsupported_selection', 'This agent cannot run this model.');
+    }
+  }
+
+  async prompts(): Promise<PromptVersion[]> {
+    const { rows } = await this.database.query<PromptVersion>(
+      'select version, body, note, created_at as "createdAt" from prompt_versions order by version desc',
+    );
+    return rows;
+  }
+
+  /** Stores a new version. It is not used until it is activated. */
+  async createPrompt(actor: Principal, body: string, note: string): Promise<PromptVersion> {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<PromptVersion>(
+        `insert into prompt_versions (body, note, created_by) values ($1, $2, $3)
+         returning version, body, note, created_at as "createdAt"`,
+        [body, note, actor.userId],
+      );
+      const [created] = rows;
+      if (created === undefined) throw new Error('The prompt was not saved.');
+      await recordAudit(client, { actorId: actor.userId, action: 'prompt_version_created', target: String(created.version) });
+      return created;
+    });
+  }
+
+  /** Makes a version the one every new turn uses. Null goes back to no added instructions. */
+  async activatePrompt(actor: Principal, version: number | null): Promise<Settings> {
+    if (version !== null) await this.promptBody(version);
+    return this.save(actor, 'active_prompt', version, {
+      action: version === null ? 'prompt_deactivated' : 'prompt_activated',
+      ...(version === null ? {} : { target: String(version) }),
+    });
+  }
+
+  async promptBody(version: number, queryable: Queryable = this.database): Promise<string> {
+    const { rows } = await queryable.query<{ body: string }>('select body from prompt_versions where version = $1', [version]);
+    const [row] = rows;
+    if (row === undefined) throw new ApiError(404, 'prompt_not_found', 'That prompt version does not exist.');
+    return row.body;
+  }
+
+  private save(actor: Principal, key: StoredKey, value: unknown, audit: Omit<AuditEntry, 'actorId'>): Promise<Settings> {
+    return this.change(actor, () => ({ key, value, audit }));
+  }
+
+  /** Reads, changes and records under one lock, so two administrators cannot overwrite each other. */
+  private change(
+    actor: Principal,
+    next: (current: Settings) => { key: StoredKey; value: unknown; audit: Omit<AuditEntry, 'actorId'> },
+  ): Promise<Settings> {
+    return this.database.transaction(async (client) => {
+      await client.query(`select pg_advisory_xact_lock(hashtext('settings'))`);
+      const { key, value, audit } = next(await this.read(client));
+      await client.query(
+        `insert into settings (key, value, updated_by) values ($1, $2, $3)
+         on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`,
+        [key, JSON.stringify(value), actor.userId],
+      );
+      await recordAudit(client, { ...audit, actorId: actor.userId });
+      return this.read(client);
+    });
+  }
+}
+
+/** Provider ids in a fixed order, for listings. */
+export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];

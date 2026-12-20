@@ -1,0 +1,380 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { Sessions } from '../src/auth/principal.js';
+import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
+import { ScriptedRunner } from './support/scripted-runner.js';
+
+const ADMIN_EMAIL = 'admin@example.test';
+const ADMIN_PASSWORD = 'a synthetic test password';
+
+interface LimitsView {
+  limits: { spendLimitMicroUsd: { anthropic: number; openai: number }; reservationMicroUsd: number; maxTurnSeconds: number; maxActiveTurns: number };
+  bounds: LimitsView['limits'];
+  paused: boolean;
+}
+interface TurnUsage {
+  status: string;
+  activeMs: number | null;
+  waitingMs: number;
+  firstOutputMs: number | null;
+  sandboxReadyMs: number | null;
+  sandboxCreated: boolean | null;
+  inputTokens: number | null;
+  usageCostMicroUsd: number | null;
+  chargedMicroUsd: number | null;
+}
+
+const ADMIN_ROUTES: ReadonlyArray<[method: string, path: string, body?: unknown]> = [
+  ['GET', '/admin/overview'],
+  ['GET', '/admin/catalog'],
+  ['PUT', '/admin/access', { agentId: 'claude-code', modelId: 'claude-sonnet-5-5', enabled: false }],
+  ['PUT', '/admin/profiles/fast', { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' }],
+  ['GET', '/admin/prompts'],
+  ['POST', '/admin/prompts', { body: 'Answer in one line.' }],
+  ['PUT', '/admin/prompts/active', { version: null }],
+  ['GET', '/admin/limits'],
+  ['PUT', '/admin/limits', {}],
+  ['PUT', '/admin/pause', { paused: true }],
+  ['POST', '/admin/emergency-stop'],
+  ['POST', '/admin/turns/00000000-0000-4000-8000-000000000000/stop'],
+  ['POST', '/admin/playground', { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' }],
+  ['GET', '/admin/playground'],
+  ['GET', '/admin/audit'],
+];
+
+describe('control center', () => {
+  const config = testConfig();
+  let api: TestApi;
+  let runner: ScriptedRunner;
+  let admin: TestUser;
+  let user: TestUser;
+
+  const auditActions = async (): Promise<string[]> =>
+    (await admin.json<Array<{ action: string }>>('GET', '/admin/audit')).map((record) => record.action);
+  const status = async (who: TestUser, chatId: string, text: string): Promise<number> => {
+    const response = await who.send(chatId, text);
+    await response.text();
+    return response.status;
+  };
+
+  beforeAll(async () => {
+    await resetTestData(config);
+    runner = new ScriptedRunner();
+    api = await startApi(config, runner);
+    await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+    const signedIn = await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD);
+    if (signedIn === undefined) throw new Error('The administrator could not sign in.');
+    admin = signedIn;
+    user = await TestUser.signIn(api.url);
+  });
+
+  afterEach(() => {
+    runner.release();
+  });
+
+  afterAll(async () => {
+    await api.close();
+  });
+
+  it('refuses every control-center route without a session and to an ordinary user, and changes nothing', async () => {
+    for (const [method, path, body] of ADMIN_ROUTES) {
+      const anonymous = await fetch(`${api.url}/api${path}`, {
+        method,
+        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      });
+      expect(anonymous.status, `${method} ${path} without a session`).toBe(401);
+      expect((await user.request(method, path, body)).status, `${method} ${path} as a user`).toBe(403);
+    }
+    const settings = await api.database.query('select 1 from settings');
+    const prompts = await api.database.query('select 1 from prompt_versions');
+    expect([settings.rowCount, prompts.rowCount]).toEqual([0, 0]);
+    // The user still has their own workspace.
+    expect((await user.request('GET', '/chats')).status).toBe(200);
+  });
+
+  it('signs in with a new session, records failures, and takes the role from the database on every request', async () => {
+    expect(await TestUser.signInAs(api.url, ADMIN_EMAIL, 'not the password')).toBeUndefined();
+    expect(await TestUser.signInAs(api.url, 'nobody@example.test', ADMIN_PASSWORD)).toBeUndefined();
+    expect(await auditActions()).toEqual(expect.arrayContaining(['admin_account_set', 'sign_in', 'sign_in_failed']));
+
+    const second = await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD);
+    expect((await second?.request('GET', '/admin/limits'))?.status).toBe(200);
+    // Only a hash of the password is stored, and no response or log line carries it.
+    const stored = await api.database.query<{ password_hash: string }>('select password_hash from users where email = $1', [ADMIN_EMAIL]);
+    expect(stored.rows[0]?.password_hash).toMatch(/^scrypt:/);
+    expect(JSON.stringify(await admin.json('GET', '/admin/audit')) + api.logs.join('\n')).not.toContain(ADMIN_PASSWORD);
+
+    await api.database.query(`update users set role = 'user' where email = $1`, [ADMIN_EMAIL]);
+    expect((await second?.request('GET', '/admin/limits'))?.status).toBe(403);
+    await api.database.query(`update users set role = 'admin' where email = $1`, [ADMIN_EMAIL]);
+
+    expect((await second?.request('POST', '/session/sign-out'))?.status).toBe(204);
+    expect((await second?.request('GET', '/admin/limits'))?.status).toBe(401);
+    expect((await admin.request('GET', '/admin/limits')).status).toBe(200);
+  });
+
+  it('refuses a sign-in from another origin', async () => {
+    const response = await fetch(`${api.url}/api/session/sign-in`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:8080' },
+      body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it('stops offering a disabled agent and model pair, and still prices turns that already ran with it', async () => {
+    const chat = await user.createChat('claude-code', 'claude-haiku-5-5');
+    expect(await status(user, chat.id, 'usage:1000:1000')).toBe(200);
+
+    await admin.json('PUT', '/admin/access', { agentId: 'claude-code', modelId: 'claude-haiku-5-5', enabled: false });
+    const offered = await user.json<Array<{ id: string; models: Array<{ id: string }> }>>('GET', '/agents');
+    expect(offered.find((agent) => agent.id === 'claude-code')?.models.map((model) => model.id)).toEqual(['claude-sonnet-5-5']);
+    expect(offered.find((agent) => agent.id === 'opencode')?.models.map((model) => model.id)).toContain('claude-haiku-5-5');
+    expect((await user.request('POST', '/chats', { agentId: 'claude-code', modelId: 'claude-haiku-5-5' })).status).toBe(422);
+    const refused = await user.send(chat.id, 'again');
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: 'selection_unavailable' });
+    expect((await user.json<Array<{ id: string }>>('GET', '/agents/profiles')).map((profile) => profile.id)).not.toContain('fast');
+
+    const [usage] = await user.json<TurnUsage[]>('GET', `/chats/${chat.id}/turns`);
+    expect(usage).toMatchObject({ status: 'completed', inputTokens: 1000, usageCostMicroUsd: 3000 });
+
+    await admin.json('PUT', '/admin/access', { agentId: 'claude-code', modelId: 'claude-haiku-5-5', enabled: true });
+    expect(await status(user, chat.id, 'again')).toBe(200);
+    expect((await admin.request('PUT', '/admin/access', { agentId: 'claude-code', modelId: 'gpt-5.6', enabled: true })).status).toBe(422);
+  });
+
+  it('lets an administrator tighten limits but never loosen them past the host configuration', async () => {
+    const { limits, bounds } = await admin.json<LimitsView>('GET', '/admin/limits');
+    expect(limits).toEqual(bounds);
+    for (const looser of [
+      { ...limits, spendLimitMicroUsd: { ...limits.spendLimitMicroUsd, openai: 1 } },
+      { ...limits, spendLimitMicroUsd: { ...limits.spendLimitMicroUsd, anthropic: bounds.spendLimitMicroUsd.anthropic + 1 } },
+      { ...limits, reservationMicroUsd: bounds.reservationMicroUsd - 1 },
+      { ...limits, maxTurnSeconds: bounds.maxTurnSeconds + 1 },
+      { ...limits, maxActiveTurns: bounds.maxActiveTurns + 1 },
+    ]) {
+      expect((await admin.request('PUT', '/admin/limits', looser)).status).toBe(422);
+    }
+
+    const spent = await api.database.query<{ spent: number }>(
+      `select coalesce(sum(coalesce(charged_microusd, reserved_microusd)), 0)::float8 as spent from turns where provider_id = 'anthropic'`,
+    );
+    // Room for exactly one more reservation.
+    const tightened = { ...limits, spendLimitMicroUsd: { ...limits.spendLimitMicroUsd, anthropic: (spent.rows[0]?.spent ?? 0) + limits.reservationMicroUsd } };
+    await admin.json('PUT', '/admin/limits', tightened);
+    const chat = await user.createChat();
+    expect(await status(user, chat.id, 'one')).toBe(200);
+    const refused = await user.send(chat.id, 'two');
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: 'spend_limit_reached' });
+
+    await admin.json('PUT', '/admin/limits', limits);
+    expect(await status(user, chat.id, 'three')).toBe(200);
+    expect(await auditActions()).toContain('limits_changed');
+  });
+
+  it('stops every running turn in an emergency and keeps new turns paused until resumed', async () => {
+    const [first, second] = await Promise.all([user.createChat(), user.createChat()]);
+    const streams = await Promise.all([user.send(first.id, 'hold'), user.send(second.id, 'hold')]);
+    await until(() => runner.holding >= 2);
+
+    expect(await admin.json('POST', '/admin/emergency-stop')).toEqual({ stopped: 2 });
+    for (const stream of streams) expect((await readStream(stream)).at(-1)?.type).toBe('abort');
+    const stopped = await api.database.query<{ status: string; error_code: string; charged_microusd: string }>(
+      'select status, error_code, charged_microusd from turns where chat_id = any($1::uuid[])',
+      [[first.id, second.id]],
+    );
+    expect(stopped.rows).toEqual(Array(2).fill({ status: 'cancelled', error_code: 'stopped_by_admin', charged_microusd: '500000' }));
+
+    const paused = await user.send(first.id, 'more');
+    expect(paused.status).toBe(503);
+    expect(await paused.json()).toMatchObject({ code: 'turns_paused' });
+    expect((await admin.json<LimitsView>('GET', '/admin/limits')).paused).toBe(true);
+
+    await admin.json('PUT', '/admin/pause', { paused: false });
+    expect(await status(user, first.id, 'more')).toBe(200);
+    expect(await auditActions()).toEqual(expect.arrayContaining(['emergency_stop', 'new_turns_paused', 'new_turns_resumed']));
+  });
+
+  it('stops one turn of another account, and reports a turn that is not running', async () => {
+    const chat = await user.createChat();
+    const holding = runner.holding;
+    const stream = await user.send(chat.id, 'hold');
+    await until(() => runner.holding > holding);
+    const active = await admin.json<{ activeTurns: Array<{ id: string; chatId: string }> }>('GET', '/admin/overview');
+    const turnId = active.activeTurns.find((turn) => turn.chatId === chat.id)?.id ?? '';
+
+    expect((await admin.request('POST', `/admin/turns/${turnId}/stop`)).status).toBe(204);
+    expect((await readStream(stream)).at(-1)?.type).toBe('abort');
+    expect((await admin.request('POST', `/admin/turns/${turnId}/stop`)).status).toBe(404);
+  });
+
+  it('versions the added instructions: a new version waits until activated, and an older one can be restored', async () => {
+    const chat = await user.createChat();
+    const instructionsOf = async (text: string): Promise<string | undefined> => {
+      expect(await status(user, chat.id, text)).toBe(200);
+      return runner.runs.at(-1)?.instructions;
+    };
+    const first = await admin.json<{ version: number }>('POST', '/admin/prompts', { body: 'Version one.', note: 'first' });
+    const second = await admin.json<{ version: number }>('POST', '/admin/prompts', { body: 'Version two.' });
+    expect(await instructionsOf('a')).toBeUndefined();
+
+    await admin.json('PUT', '/admin/prompts/active', { version: second.version });
+    expect(await instructionsOf('b')).toBe('Version two.');
+    await admin.json('PUT', '/admin/prompts/active', { version: first.version });
+    expect(await instructionsOf('c')).toBe('Version one.');
+    expect((await admin.request('PUT', '/admin/prompts/active', { version: 9999 })).status).toBe(404);
+
+    // A playground chat tries a version without making it the active one.
+    const playground = await admin.json<{ id: string; kind: string }>('POST', '/admin/playground', {
+      agentId: 'claude-code',
+      modelId: 'claude-sonnet-5-5',
+      promptVersion: second.version,
+    });
+    expect(playground.kind).toBe('playground');
+    expect(await status(admin, playground.id, 'try')).toBe(200);
+    expect(runner.runs.at(-1)?.instructions).toBe('Version two.');
+    expect(await instructionsOf('d')).toBe('Version one.');
+    expect(await admin.json('GET', '/chats')).toEqual([]);
+    expect((await user.request('GET', `/chats/${playground.id}`)).status).toBe(404);
+    expect(await admin.json('GET', '/admin/playground')).toMatchObject([{ chatId: playground.id, promptVersion: second.version, playground: true }]);
+
+    await admin.json('PUT', '/admin/prompts/active', { version: null });
+    expect(await instructionsOf('e')).toBeUndefined();
+    const { versions } = await admin.json<{ versions: Array<{ version: number; body: string }> }>('GET', '/admin/prompts');
+    expect(versions.map((version) => version.body)).toEqual(['Version two.', 'Version one.']);
+    const used = await api.database.query<{ prompt_version: number | null }>(
+      'select prompt_version from turns where chat_id = $1 order by started_at',
+      [chat.id],
+    );
+    expect(used.rows.map((row) => row.prompt_version)).toEqual([null, second.version, first.version, first.version, null]);
+  });
+
+  it('measures waiting apart from working time and shows a user only their own usage', async () => {
+    const chat = await user.createChat();
+    const stream = await user.send(chat.id, 'ask');
+    const opened = async (): Promise<{ activeTurn: { id: string; status: string; pendingQuestion: { toolCallId: string } | null } | null }> =>
+      user.json('GET', `/chats/${chat.id}`);
+    await until(async () => (await opened()).activeTurn?.status === 'awaiting_answer');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const { activeTurn } = await opened();
+    await user.json('GET', `/chats/${chat.id}/turns`);
+    const answered = await user.request('POST', `/chats/${chat.id}/turns/${activeTurn?.id ?? ''}/answer`, {
+      toolCallId: activeTurn?.pendingQuestion?.toolCallId,
+      output: 'blue',
+    });
+    expect(answered.status).toBe(204);
+    await readStream(stream);
+
+    const [usage] = await user.json<TurnUsage[]>('GET', `/chats/${chat.id}/turns`);
+    expect(usage).toMatchObject({ status: 'completed', sandboxCreated: true, inputTokens: 1000, chargedMicroUsd: 500_000 });
+    expect(usage?.waitingMs).toBeGreaterThanOrEqual(400);
+    expect(usage?.activeMs).toBeLessThan(usage?.waitingMs ?? 0);
+    expect(usage?.firstOutputMs).toBeGreaterThanOrEqual(usage?.waitingMs ?? Infinity);
+    expect(usage?.sandboxReadyMs).toBeGreaterThanOrEqual(0);
+
+    const other = await TestUser.signIn(api.url);
+    expect((await other.request('GET', `/chats/${chat.id}/turns`)).status).toBe(404);
+  });
+
+  it('reports usage, the three money figures and latency without any message content', async () => {
+    const overview = await admin.request('GET', '/admin/overview?days=1');
+    const text = await overview.text();
+    const body = JSON.parse(text) as {
+      totals: { turns: number; completed: number; cancelled: number; inputTokens: number; usageCostMicroUsd: number; chargedMicroUsd: number };
+      latency: { firstOutputP50: number | null; sandboxColdP50: number | null; activeP50: number | null };
+      byModel: Array<{ agentId: string; modelId: string; turns: number }>;
+      providers: Array<{ id: string; limitMicroUsd: number; chargedMicroUsd: number }>;
+      recentTurns: unknown[];
+    };
+    expect(body.totals.turns).toBeGreaterThan(10);
+    expect(body.totals.cancelled).toBe(3);
+    expect(body.totals.chargedMicroUsd).toBeGreaterThan(body.totals.usageCostMicroUsd);
+    expect(body.latency.firstOutputP50).not.toBeNull();
+    expect(body.latency.sandboxColdP50).not.toBeNull();
+    expect(body.byModel.map((row) => `${row.agentId}/${row.modelId}`)).toContain('claude-code/claude-haiku-5-5');
+    expect(body.providers.find((provider) => provider.id === 'anthropic')).toMatchObject({ limitMicroUsd: 500_000_000, chargedMicroUsd: body.totals.chargedMicroUsd });
+    expect(body.recentTurns.length).toBeGreaterThan(0);
+    for (const said of ['Version one.', 'answer=', 'turn 1:', 'before ']) expect(text).not.toContain(said);
+
+    const catalog = await admin.request('GET', '/admin/catalog');
+    const catalogText = await catalog.text();
+    expect(JSON.parse(catalogText)).toMatchObject({
+      providers: [
+        { id: 'anthropic', credentialReference: 'ANTHROPIC_API_KEY', credentialPresent: true, broker: { host: 'api.anthropic.com', paths: ['/v1/messages'] } },
+        { id: 'openai', credentialReference: 'OPENAI_API_KEY', credentialPresent: false },
+      ],
+    });
+    expect(catalogText + text).not.toContain(config.providers.anthropic.apiKey);
+  });
+});
+
+describe('limits on requests and on waiting', () => {
+  let api: TestApi;
+
+  afterEach(async () => {
+    await api.close();
+  });
+
+  it('limits new anonymous accounts, sign-in attempts and turn starts', async () => {
+    const config = testConfig({ RATE_LIMIT_SESSIONS_PER_MINUTE: '3', RATE_LIMIT_TURNS_PER_MINUTE: '2', RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: '3' });
+    await resetTestData(config);
+    api = await startApi(config, new ScriptedRunner());
+    await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+
+    const user = await TestUser.signIn(api.url);
+    const chat = await user.createChat();
+    const sends: number[] = [];
+    for (const text of ['one', 'two', 'three']) {
+      const response = await user.send(chat.id, text);
+      await response.text();
+      sends.push(response.status);
+    }
+    expect(sends).toEqual([200, 200, 429]);
+
+    const sessions: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) sessions.push((await fetch(`${api.url}/api/session`, { method: 'POST' })).status);
+    expect(sessions).toEqual([201, 201, 429]);
+    // An existing session is not a new account and is not counted.
+    expect((await user.request('POST', '/session')).status).toBe(201);
+
+    const attempts: Array<TestUser | undefined> = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) attempts.push(await TestUser.signInAs(api.url, ADMIN_EMAIL, 'a wrong password'));
+    // The right password is refused too once the account's attempts are used up.
+    expect(await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD)).toBeUndefined();
+    const failures = await api.database.query(`select 1 from audit_log where action = 'sign_in_failed'`);
+    expect(failures.rowCount).toBe(3);
+  });
+
+  it('does not count a wait for an answer against the turn deadline, and ends a wait that lasts too long', async () => {
+    const config = testConfig({ MAX_TURN_SECONDS: '1', QUESTION_WAIT_SECONDS: '3' });
+    await resetTestData(config);
+    const runner = new ScriptedRunner();
+    api = await startApi(config, runner);
+    const user = await TestUser.signIn(api.url);
+    const waiting = async (chatId: string): Promise<{ id: string; pendingQuestion: { toolCallId: string } | null } | null> => {
+      const { activeTurn } = await user.json<{ activeTurn: { id: string; status: string; pendingQuestion: { toolCallId: string } | null } | null }>('GET', `/chats/${chatId}`);
+      return activeTurn?.status === 'awaiting_answer' ? activeTurn : null;
+    };
+
+    const answered = await user.createChat();
+    const stream = await user.send(answered.id, 'ask');
+    await until(async () => (await waiting(answered.id)) !== null);
+    // Longer than the whole turn may work for.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const turn = await waiting(answered.id);
+    await user.request('POST', `/chats/${answered.id}/turns/${turn?.id ?? ''}/answer`, { toolCallId: turn?.pendingQuestion?.toolCallId, output: 'late but fine' });
+    expect((await readStream(stream)).at(-1)?.type).toBe('finish');
+
+    const ignored = await user.createChat();
+    const unanswered = await readStream(await user.send(ignored.id, 'ask'));
+    expect(unanswered.at(-1)).toMatchObject({ type: 'error', errorText: expect.stringContaining('not answered in time') as string });
+    const rows = await api.database.query<{ status: string; error_code: string | null }>(
+      'select status, error_code from turns order by started_at',
+    );
+    expect(rows.rows).toEqual([
+      { status: 'completed', error_code: null },
+      { status: 'failed', error_code: 'answer_timeout' },
+    ]);
+  });
+});

@@ -4,7 +4,9 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { CurrentPrincipal, type Principal, PrincipalGuard } from '../auth/principal.js';
 import { parseInput } from '../common/api-error.js';
-import { MAX_ATTACHMENTS_PER_MESSAGE, TurnsService } from './turns.service.js';
+import { RateLimiter } from '../common/rate-limiter.js';
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { MAX_ATTACHMENTS_PER_MESSAGE, TurnsService, type TurnUsage } from './turns.service.js';
 
 const MAX_PROMPT_CHARS = 20_000;
 const KEEP_ALIVE_MS = 1000;
@@ -22,7 +24,11 @@ const answerSchema = z.object({ toolCallId: z.string().min(1).max(200), output: 
 @Controller('chats/:chatId')
 @UseGuards(PrincipalGuard)
 export class TurnsController {
-  constructor(@Inject(TurnsService) private readonly turns: TurnsService) {}
+  constructor(
+    @Inject(TurnsService) private readonly turns: TurnsService,
+    @Inject(RateLimiter) private readonly limiter: RateLimiter,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   /** Sends a message and streams the agent's turn as an AI SDK UI message stream. */
   @Post('turns')
@@ -32,8 +38,16 @@ export class TurnsController {
     @Body() body: unknown,
     @Res() response: Response,
   ): Promise<void> {
-    const turn = await this.turns.start(principal, chatId, parseInput(sendSchema, body).message);
+    const { message } = parseInput(sendSchema, body);
+    this.limiter.take(`turns:${principal.userId}`, this.config.rateLimits.turnsPerMinute, 60);
+    const turn = await this.turns.start(principal, chatId, message);
     await this.stream(turn.id, response);
+  }
+
+  /** What each turn of this chat used and how long it took. */
+  @Get('turns')
+  usage(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string): Promise<TurnUsage[]> {
+    return this.turns.usage(principal, chatId);
   }
 
   /** Rejoins the turn the chat is running, from its beginning. 204 when nothing is running. */

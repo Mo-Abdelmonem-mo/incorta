@@ -18,7 +18,7 @@ describe('loadAppConfig', () => {
     expect(config.providers.openai).toEqual({ apiKey: 'key', spendLimitMicroUsd: 0 });
     const limited = loadAppConfig({ ...complete, ANTHROPIC_SPEND_LIMIT_USD: '3', TURN_RESERVATION_USD: '0.25' });
     expect(limited.providers.anthropic.spendLimitMicroUsd).toBe(3_000_000);
-    expect(limited.turns).toEqual({ reservationMicroUsd: 250_000, maxSeconds: 600, maxActive: 2 });
+    expect(limited.turns).toEqual({ reservationMicroUsd: 250_000, maxSeconds: 600, maxActive: 2, questionWaitSeconds: 900 });
     expect(() => loadAppConfig({ ...complete, OPENAI_SPEND_LIMIT_USD: '-1' })).toThrow(/OPENAI_SPEND_LIMIT_USD/);
   });
 
