@@ -1,64 +1,28 @@
-import { mkdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
-
-/** Markers understood by the scripted provider (apps/api/test/support/scripted-provider.ts). */
-const BUILD = 'SCRIPT-BUILD';
-const SLOW = 'SCRIPT-SLOW';
-const ASK = 'SCRIPT-ASK';
-const REPLY = 'Hello from the scripted provider.';
-
-const SHOTS = fileURLToPath(new URL('../../../docs/screenshots/', import.meta.url));
-mkdirSync(SHOTS, { recursive: true });
-/** Screenshots are rewritten only when asked for (`SCREENSHOTS=1`), so a test run leaves the tree clean. */
-const shot = async (page: Page, name: string): Promise<void> => {
-  if (process.env['SCREENSHOTS'] === '1') await page.screenshot({ path: `${SHOTS}${name}.png` });
-};
-
-/** WCAG 2.x A and AA rules that axe can check automatically, on the app's own markup. */
-async function expectNoAccessibilityViolations(page: Page): Promise<void> {
-  const { violations } = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .exclude('iframe')
-    .analyze();
-  expect(violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).join(' | ')}`)).toEqual([]);
-}
-
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
-const conversation = (page: Page) => page.getByRole('log', { name: 'Conversation' });
-
-/** Starts a chat from the new-chat screen and returns its id. */
-async function startChat(page: Page, prompt: string): Promise<string> {
-  await page.goto('/');
-  await composer(page).fill(prompt);
-  await page.getByRole('button', { name: 'Send message' }).click();
-  await page.waitForURL(/\/c\/[0-9a-f-]{36}$/);
-  return page.url().split('/c/')[1] ?? '';
-}
-
-/** Deletes the first chat in the sidebar. */
-async function deleteFirstChat(page: Page): Promise<void> {
-  const chats = page.getByRole('navigation', { name: 'Chats' }).locator('a[href^="/c/"]');
-  const before = await chats.count();
-  await page.getByRole('button', { name: /^Actions for / }).first().click();
-  await page.getByRole('menuitem', { name: 'Delete' }).click();
-  await page.getByRole('button', { name: 'Delete chat' }).click();
-  await expect(chats).toHaveCount(before - 1);
-}
+import { expect, test } from '@playwright/test';
+import {
+  ASK,
+  BUILD,
+  composer,
+  conversation,
+  deleteAllChats,
+  deleteFirstChat,
+  expectNoAccessibilityViolations,
+  FAIL,
+  ONE_PIXEL_PNG,
+  REPLY,
+  shot,
+  sidebarChats,
+  SLOW,
+  startChat,
+  usageLine,
+} from './support';
 
 test.describe.configure({ mode: 'serial' });
 
 // Every test is a new visitor. Deleting its chats removes their sandboxes, so nothing is left running.
 test.afterEach(async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-  const chats = page.getByRole('navigation', { name: 'Chats' }).locator('a[href^="/c/"]');
-  await expect(page.getByRole('navigation', { name: 'Chats' }).getByRole('link', { name: 'New chat' })).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  while ((await chats.count()) > 0) await deleteFirstChat(page);
-  // The API removes a sandbox just after it answers; give it time before the servers stop.
-  await page.waitForTimeout(6000);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await deleteAllChats(page);
 });
 
 test('builds a page: reasoning, tool calls, files, viewer and live preview', async ({ page, context }) => {
@@ -219,7 +183,7 @@ test('renames and deletes chats, and keeps them from another visitor', async ({ 
   const stranger = await other.newPage();
   await stranger.goto(`/c/${chatId}`);
   await expect(stranger.getByText('Chat not found')).toBeVisible();
-  await expect(stranger.getByRole('navigation', { name: 'Chats' }).locator('a[href^="/c/"]')).toHaveCount(0);
+  await expect(sidebarChats(stranger)).toHaveCount(0);
   await other.close();
 
   await page.getByRole('button', { name: 'Actions for Say hello.' }).first().click();
@@ -230,5 +194,124 @@ test('renames and deletes chats, and keeps them from another visitor', async ({ 
   await shot(page, '09-sidebar');
 
   await deleteFirstChat(page);
-  await expect(page.getByRole('navigation', { name: 'Chats' }).locator('a[href^="/c/"]')).toHaveCount(0);
+  await expect(sidebarChats(page)).toHaveCount(0);
+});
+
+test('shows an attached image with the message and in the workspace', async ({ page }) => {
+  await page.goto('/');
+  await composer(page).fill('Look at this picture.');
+  await page.locator('input[type=file][multiple]').setInputFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: ONE_PIXEL_PNG });
+  await expect(page.getByRole('list', { name: 'Attached files' })).toContainText('pixel.png');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(conversation(page).getByText(REPLY)).toBeVisible();
+
+  // The image is shown with the user's message, loaded from this chat's own attachment route.
+  const image = conversation(page).locator('.is-user').getByRole('img', { name: 'pixel.png' });
+  await expect(image).toBeVisible();
+  expect(await image.getAttribute('src')).toMatch(/^\/api\/chats\/[0-9a-f-]{36}\/attachments\/[0-9a-f-]{36}$/);
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
+
+  // And it is a file in the workspace, shown as an image because its bytes are a PNG.
+  await page.getByRole('tab', { name: 'Files' }).click();
+  await page.getByRole('button', { name: '.attachments' }).click();
+  await page.getByRole('button', { name: /pixel\.png$/ }).click();
+  const viewer = page.getByRole('region', { name: /File \.attachments\// });
+  await expect(viewer.getByRole('img')).toBeVisible();
+  await expect.poll(() => viewer.getByRole('img').evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
+  await shot(page, '18-image-attachment');
+
+  await page.reload();
+  await expect(conversation(page).locator('.is-user').getByRole('img', { name: 'pixel.png' })).toBeVisible();
+});
+
+test('shows the sandbox starting while the first turn creates it, then ready', async ({ page }) => {
+  await startChat(page, 'Say hello.');
+  // The first turn of a chat creates its sandbox, which takes several seconds.
+  await expect(page.getByRole('status').filter({ hasText: 'Sandbox starting' })).toBeVisible();
+  await shot(page, '19-sandbox-starting');
+  await expect(conversation(page).getByText(REPLY)).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Sandbox ready' })).toBeVisible();
+});
+
+test('shows a sandbox error and an expired sandbox (stubbed status responses)', async ({ page }) => {
+  const chatId = await startChat(page, 'Say hello.');
+  await expect(conversation(page).getByText(REPLY)).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Sandbox ready' })).toBeVisible();
+
+  // Stubbed: the status route answers "error" instead of the real state. This checks what the
+  // page shows for that answer; it does not break a real sandbox.
+  await page.route(`**/api/chats/${chatId}/sandbox`, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'error', previewUrl: null, previewLive: false }) }),
+  );
+  await expect(page.getByRole('status').filter({ hasText: 'Sandbox error' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Workspace' })).toContainText('The sandbox is not available');
+  await shot(page, '20-sandbox-error-stubbed');
+  await expectNoAccessibilityViolations(page);
+
+  // Stubbed: the status route answers "none" for a chat that has messages, which is how an
+  // expired sandbox looks to the page.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.route(`**/api/chats/${chatId}/sandbox`, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'none', previewUrl: null, previewLive: false }) }),
+  );
+  await expect(page.getByRole('status').filter({ hasText: 'Sandbox expired' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Workspace' })).toContainText('The sandbox has expired');
+
+  // Stubbed: the status route fails altogether. The last known state is kept while it does, so
+  // the page is loaded again to see what it shows when it has never had an answer.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.route(`**/api/chats/${chatId}/sandbox`, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+  await page.reload();
+  await expect(page.getByRole('status').filter({ hasText: 'Sandbox status unavailable' })).toBeVisible();
+});
+
+test('shows a failed turn as an error in the conversation', async ({ page }) => {
+  await startChat(page, `${FAIL} This request is refused by the scripted provider.`);
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible({ timeout: 150_000 });
+  await expect(page.getByRole('alert').filter({ hasText: 'The agent could not complete this turn.' })).toBeVisible();
+  await expect(page.getByText('Failed', { exact: true }).first()).toBeVisible();
+  // The agent wrote nothing, so the conversation says how the turn ended instead of an answer.
+  await expect(conversation(page)).toContainText('This turn ended before the agent wrote an answer.');
+  await expect(usageLine(page)).toContainText('Failed');
+  await shot(page, '21-failed-turn');
+
+  // The failure is stored with the turn: it is still marked after a reload.
+  await page.reload();
+  await expect(conversation(page).getByText(`${FAIL} This request is refused by the scripted provider.`)).toBeVisible();
+  await expect(usageLine(page)).toContainText('Failed');
+});
+
+test('runs a turn with OpenCode (scripted Anthropic stand-in) and shows what it took', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('combobox', { name: 'Agent' }).click();
+  await page.getByRole('option', { name: 'OpenCode' }).click();
+  await expect(page.getByRole('combobox', { name: 'Model' })).toContainText('Claude Sonnet 5.5');
+  await composer(page).fill('Say hello.');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(conversation(page).getByText(REPLY)).toBeVisible();
+  await expect(page.getByText('OpenCode \u00b7 Claude Sonnet 5.5').first()).toBeVisible();
+
+  // The usage line under the finished answer: measured time, reported tokens, an estimate.
+  const usage = usageLine(page);
+  await expect(usage).toContainText(/Active \d/);
+  await expect(usage).toContainText('(as reported)');
+  await expect(usage.getByRole('button', { name: /^est\. / })).toHaveAccessibleDescription(/It is not a bill\.$/);
+  await shot(page, '22-opencode-turn-with-usage');
+  await expectNoAccessibilityViolations(page);
+});
+
+test('offers profile shortcuts that set the agent and model, and says why one is unavailable', async ({ page }) => {
+  await page.goto('/');
+  const profiles = page.getByRole('group', { name: /^Profiles/ });
+  await expect(profiles.getByRole('button', { name: /^Fast/ })).toBeEnabled();
+  // No OpenAI key on the test server, so the two OpenAI profiles cannot be used.
+  await expect(profiles.getByRole('button', { name: /^Quality/ })).toBeDisabled();
+  await expect(profiles.getByRole('button', { name: /^Quality/ })).toContainText('Unavailable: OpenAI is not configured');
+
+  await profiles.getByRole('button', { name: /^Fast/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Model' })).toContainText('Claude Haiku 5.5');
+  await expect(profiles.getByRole('button', { name: /^Fast/ })).toHaveAttribute('aria-pressed', 'true');
+  await profiles.getByRole('button', { name: /^Balanced/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Model' })).toContainText('Claude Sonnet 5.5');
+  await expectNoAccessibilityViolations(page);
 });

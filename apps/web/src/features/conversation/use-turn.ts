@@ -11,6 +11,8 @@ import { createTurnTransport } from './turn-transport';
 
 /** How many times in a row a running turn is rejoined before the user is asked to do it. */
 const MAX_AUTOMATIC_REJOINS = 4;
+/** What the AI SDK puts in a stream error when it hides the cause. It tells the user nothing. */
+const SDK_GENERIC_ERROR = 'An error occurred.';
 
 export interface TurnNotice {
   message: string;
@@ -80,7 +82,9 @@ export function useTurn(chatId: string, opened: OpenChat, { onSettled, onRejecte
     messages: withoutTurnReply(opened.messages, opened.activeTurn),
     transport,
     onError: (error) => {
-      setNotice({ message: describeError(error), canReconnect: false });
+      // A failure inside the agent reaches the stream as the SDK's own placeholder text.
+      const message = error.message === SDK_GENERIC_ERROR ? 'The agent could not complete this turn.' : describeError(error);
+      setNotice({ message, canReconnect: false });
       const draft = sending.current;
       // An HTTP rejection means the server saved nothing, so the message is handed back.
       if (error instanceof ApiError) {

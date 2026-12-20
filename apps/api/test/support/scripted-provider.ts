@@ -25,6 +25,8 @@ export interface RecordedRequest {
 /** Prompt markers that select a script. */
 export const SLOW = 'SCRIPT-SLOW';
 export const ASK = 'SCRIPT-ASK';
+/** The provider refuses the request with an error that agents do not retry. */
+export const FAIL = 'SCRIPT-FAIL';
 /** A three-request conversation: thinking and a file write, then a background server, then text. */
 export const BUILD = 'SCRIPT-BUILD';
 export const BUILD_THINKING = 'The user wants a page. I will write index.html and serve it on port 8080.';
@@ -236,6 +238,12 @@ export class ScriptedProvider {
       conversation.findLast((message) => (message as { role?: unknown } | null)?.role === 'user') ?? conversation.at(-1) ?? '',
     );
     const delayMs = lastTurn.includes(SLOW) ? 400 : 0;
+    if (lastTurn.includes(FAIL)) {
+      // A 400 on purpose: agents retry 5xx and overloaded answers several times before giving up.
+      const body = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Scripted provider failure.' } });
+      response.writeHead(400, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }).end(body);
+      return;
+    }
     if (path.endsWith('/responses')) {
       await writeEvents(response, openaiText(model, REPLY), delayMs);
     } else if (path.endsWith('/messages')) {

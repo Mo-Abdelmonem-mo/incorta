@@ -79,3 +79,50 @@ export interface Attachment {
   mediaType: string;
   size: number;
 }
+
+export type TurnStatus = 'running' | 'awaiting_answer' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+
+/** What a turn used and how long it took. Every measurement may be missing. */
+export interface TurnUsage {
+  id: string;
+  assistantMessageId: string;
+  status: TurnStatus;
+  agentId: string;
+  modelId: string;
+  /** Token counts as the agent reported them. Null when it reported none. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  /** The reported tokens at the price table, in millionths of a US dollar: an estimate. */
+  usageCostMicroUsd: number | null;
+  /** Reservation accounting: what the turn counts against the spending limit. */
+  chargedMicroUsd: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+  /** Running time without the time spent waiting for answers. Null while the turn runs. */
+  activeMs: number | null;
+  waitingMs: number;
+  firstOutputMs: number | null;
+  sandboxReadyMs: number | null;
+  sandboxCreated: boolean | null;
+}
+
+export const PROFILE_IDS = ['fast', 'balanced', 'quality', 'economy'] as const;
+export type ProfileId = (typeof PROFILE_IDS)[number];
+
+export const PROFILE_LABELS: Readonly<Record<ProfileId, string>> = {
+  fast: 'Fast',
+  balanced: 'Balanced',
+  quality: 'Quality',
+  economy: 'Economy',
+};
+
+/** A preset an administrator maintains. One whose pair is out of use is not listed at all. */
+export interface ProfileOption {
+  id: ProfileId;
+  agentId: string;
+  modelId: string;
+  /** Whether the provider's credential is configured on the server. */
+  available: boolean;
+}

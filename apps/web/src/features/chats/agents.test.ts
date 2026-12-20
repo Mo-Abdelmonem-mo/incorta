@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentOption } from '@/api/types';
-import { chatIdFromPath, chatPath } from '@/lib/router';
-import { defaultSelection, describeChatAgent, selectAgent, titleFromPrompt } from './agents';
+import { adminPath, chatIdFromPath, chatPath, routeFromPath } from '@/lib/router';
+import { defaultSelection, describeChatAgent, profileChoices, selectAgent, titleFromPrompt } from './agents';
 
 const model = (id: string, available: boolean) => ({ id, label: id.toUpperCase(), provider: 'P', available });
 const agents: AgentOption[] = [
@@ -47,5 +47,42 @@ describe('chat routes', () => {
 
   it('treats every other path as "no chat"', () => {
     for (const path of ['/', '/c', '/c/', '/c/a/b', '/files', '/c/%E0%A4%A']) expect(chatIdFromPath(path)).toBeNull();
+  });
+});
+
+describe('control center routes', () => {
+  it('maps the four screens to paths and back', () => {
+    for (const screen of ['overview', 'agents', 'playground', 'limits'] as const) {
+      expect(routeFromPath(adminPath(screen))).toEqual({ kind: 'admin', screen });
+    }
+    expect(adminPath('overview')).toBe('/admin');
+    expect(routeFromPath('/admin/')).toEqual({ kind: 'admin', screen: 'overview' });
+    expect(routeFromPath('/admin/unknown')).toEqual({ kind: 'admin', screen: 'overview' });
+  });
+
+  it('leaves every other path to the workspace', () => {
+    for (const path of ['/', '/c/abc', '/administrator', '/admin/agents/extra', '/c/admin']) expect(routeFromPath(path)).toEqual({ kind: 'workspace' });
+  });
+});
+
+describe('profile shortcuts', () => {
+  it('always lists the four profiles in order, with what each one sets', () => {
+    const choices = profileChoices(
+      [
+        { id: 'balanced', agentId: 'opencode', modelId: 'gpt', available: true },
+        { id: 'fast', agentId: 'opencode', modelId: 'gpt', available: true },
+      ],
+      agents,
+    );
+    expect(choices.map((choice) => choice.label)).toEqual(['Fast', 'Balanced', 'Quality', 'Economy']);
+    expect(choices[0]).toMatchObject({ selection: { agentId: 'opencode', modelId: 'gpt' }, detail: 'OpenCode \u00b7 GPT', unavailable: null });
+  });
+
+  it('disables a profile the server did not send, or whose provider has no credential, and says why', () => {
+    const choices = profileChoices([{ id: 'quality', agentId: 'claude-code', modelId: 'sonnet', available: false }], agents);
+    expect(choices.find((choice) => choice.id === 'quality')).toMatchObject({ selection: null, unavailable: 'P is not configured' });
+    expect(choices.find((choice) => choice.id === 'fast')).toMatchObject({ selection: null, detail: null, unavailable: 'Not offered right now' });
+    // A profile that names a model the agent list no longer has cannot be picked either.
+    expect(profileChoices([{ id: 'fast', agentId: 'opencode', modelId: 'gone', available: true }], agents)[0]?.selection).toBeNull();
   });
 });

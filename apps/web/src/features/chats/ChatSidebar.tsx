@@ -1,12 +1,12 @@
-import { EllipsisIcon, MessagesSquareIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
-import { type MouseEvent, useState } from 'react';
+import { EllipsisIcon, MessagesSquareIcon, PencilIcon, PlusIcon, SlidersHorizontalIcon, Trash2Icon } from 'lucide-react';
+import { useState } from 'react';
 import { describeError } from '@/api/errors';
 import type { AgentOption, Chat } from '@/api/types';
 import { EmptyState, ErrorState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
-import { chatPath } from '@/lib/router';
+import { adminPath, chatPath, isPlainClick as plainClick, navigateTo } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { describeChatAgent } from './agents';
 import { DeleteChatDialog, RenameChatDialog } from './ChatDialogs';
@@ -19,14 +19,13 @@ interface ChatSidebarProps {
   openChatId: string | null;
   /** Known only for the open chat: the chat list itself carries no turn state. */
   openChatState: TurnState | null;
+  /** Adds the link to the control center. The API decides who may use it. */
+  isAdmin: boolean;
   onOpen: (chatId: string | null) => void;
   onDeleted: (chatId: string) => void;
 }
 
-const plainClick = (event: MouseEvent): boolean =>
-  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-
-export function ChatSidebar({ chats, agents, openChatId, openChatState, onOpen, onDeleted }: ChatSidebarProps) {
+export function ChatSidebar({ chats, agents, openChatId, openChatState, isAdmin, onOpen, onDeleted }: ChatSidebarProps) {
   const [renaming, setRenaming] = useState<Chat | null>(null);
   const [deleting, setDeleting] = useState<Chat | null>(null);
 
@@ -133,6 +132,23 @@ export function ChatSidebar({ chats, agents, openChatId, openChatState, onOpen, 
           </ul>
         )}
       </div>
+      {isAdmin && (
+        <div className="border-t px-3 py-3">
+          <Button asChild className="w-full justify-start" variant="ghost">
+            <a
+              href={adminPath('overview')}
+              onClick={(event) => {
+                if (!plainClick(event)) return;
+                event.preventDefault();
+                navigateTo(adminPath('overview'));
+              }}
+            >
+              <SlidersHorizontalIcon aria-hidden />
+              Control Center
+            </a>
+          </Button>
+        </div>
+      )}
       {renaming !== null && (
         <RenameChatDialog
           chat={renaming}

@@ -27,13 +27,25 @@ export async function toApiError(response: Response): Promise<ApiError> {
   );
 }
 
-let session: Promise<void> | undefined;
+/** Who the browser is to the API. Mirrors `Principal` in apps/api. */
+export interface Principal {
+  userId: string;
+  role: 'user' | 'admin';
+  /** Null for a browser that has not signed in. */
+  email: string | null;
+}
 
-/** Creates the anonymous session once, however many requests discover they need it. */
-function ensureSession(): Promise<void> {
+let session: Promise<Principal> | undefined;
+
+/**
+ * Reads the browser's account, creating an anonymous one on first use. One request serves
+ * every caller that asks at the same time, so a first visit never creates two accounts.
+ */
+export function ensureSession(): Promise<Principal> {
   session ??= fetch('/api/session', { method: 'POST', credentials: 'same-origin' })
     .then(async (response) => {
       if (!response.ok) throw await toApiError(response);
+      return (await response.json()) as Principal;
     })
     .finally(() => {
       // A later 401 (an expired session) must be able to create a new one.
@@ -57,7 +69,7 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   json?: unknown;
   signal?: AbortSignal | undefined;
 }

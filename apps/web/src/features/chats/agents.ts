@@ -1,4 +1,4 @@
-import type { AgentOption, Chat, ModelOption } from '@/api/types';
+import { type AgentOption, type Chat, type ModelOption, PROFILE_IDS, PROFILE_LABELS, type ProfileId, type ProfileOption } from '@/api/types';
 
 export interface Selection {
   agentId: string;
@@ -38,4 +38,35 @@ export function titleFromPrompt(text: string): string {
   const line = text.trim().split(/\s*\n\s*/)[0]?.replace(/\s+/g, ' ') ?? '';
   if (line === '') return 'New chat';
   return line.length <= 60 ? line : `${line.slice(0, 57).trimEnd()}...`;
+}
+
+export interface ProfileChoice {
+  id: ProfileId;
+  label: string;
+  /** What the shortcut sets, when it can be used. */
+  selection: Selection | null;
+  /** "Claude Code · Claude Haiku 5.5", when the combination is known. */
+  detail: string | null;
+  /** Why the shortcut cannot be used, in words for the user. Null when it can. */
+  unavailable: string | null;
+}
+
+/**
+ * The four profile shortcuts, always all four and in the same order. One whose combination an
+ * administrator has taken out of use is not sent by the server; one whose provider has no
+ * credential is sent as not available. Both are shown, disabled, with the reason.
+ */
+export function profileChoices(profiles: ReadonlyArray<ProfileOption>, agents: ReadonlyArray<AgentOption>): ProfileChoice[] {
+  return PROFILE_IDS.map((id) => {
+    const label = PROFILE_LABELS[id];
+    const profile = profiles.find((candidate) => candidate.id === id);
+    const agent = agents.find((candidate) => candidate.id === profile?.agentId);
+    const model = agent?.models.find((candidate) => candidate.id === profile?.modelId);
+    if (profile === undefined || agent === undefined || model === undefined) {
+      return { id, label, selection: null, detail: null, unavailable: 'Not offered right now' };
+    }
+    const detail = `${agent.label} \u00b7 ${model.label}`;
+    if (!profile.available) return { id, label, selection: null, detail, unavailable: `${model.provider} is not configured` };
+    return { id, label, selection: { agentId: profile.agentId, modelId: profile.modelId }, detail, unavailable: null };
+  });
 }

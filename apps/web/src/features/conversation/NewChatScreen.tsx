@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
-import { createChat } from '@/api/chats';
+import { createChat, listProfiles } from '@/api/chats';
 import { describeError } from '@/api/errors';
 import type { AgentOption, Chat } from '@/api/types';
 import { Suggestion } from '@/components/ai-elements/suggestion';
 import { defaultSelection, findModel, type Selection, titleFromPrompt } from '@/features/chats/agents';
-import type { Resource } from '@/lib/use-resource';
+import { type Resource, useResource } from '@/lib/use-resource';
 import { AgentPicker } from './AgentPicker';
 import { ScreenHeader } from './ChatScreen';
 import { Composer } from './Composer';
 import { type Draft, EMPTY_DRAFT } from './draft';
+import { ProfileShortcuts } from './ProfileShortcuts';
 import { PROMPT_SUGGESTIONS } from './suggestions';
 
 interface NewChatScreenProps {
@@ -24,6 +25,8 @@ export function NewChatScreen({ agents, onOpenSidebar, onCreated }: NewChatScree
   const [selection, setSelection] = useState<Selection | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Shortcuts only: the screen works without them, so a failure to load them is not shown.
+  const profiles = useResource((signal) => listProfiles(signal), []);
 
   const catalog = agents.data;
   useEffect(() => {
@@ -83,6 +86,9 @@ export function NewChatScreen({ agents, onOpenSidebar, onCreated }: NewChatScree
             />
           ))}
         </div>
+        {catalog !== undefined && profiles.data !== undefined && (
+          <ProfileShortcuts agents={catalog} onPick={setSelection} profiles={profiles.data} selection={selection} />
+        )}
       </div>
       {(error !== null || agents.status === 'error') && (
         <p className="mx-auto w-full max-w-3xl px-5 pb-2 text-destructive text-sm" role="alert">

@@ -1,10 +1,13 @@
 import { api } from './client';
-import type { AgentOption, Chat, OpenChat } from './types';
+import type { AgentOption, Chat, OpenChat, ProfileOption, TurnUsage } from './types';
 
 const chatPath = (chatId: string): string => `/chats/${encodeURIComponent(chatId)}`;
 
 export const listAgents = (signal?: AbortSignal): Promise<AgentOption[]> =>
   api('/agents', { signal });
+
+export const listProfiles = (signal?: AbortSignal): Promise<ProfileOption[]> =>
+  api('/agents/profiles', { signal });
 
 export const listChats = (signal?: AbortSignal): Promise<Chat[]> => api('/chats', { signal });
 
@@ -26,6 +29,10 @@ export const stopTurn = (chatId: string, turnId: string): Promise<void> =>
 /** Answers the question a turn is waiting on. The turn's own stream then continues. */
 export const answerTurn = (chatId: string, turnId: string, toolCallId: string, output: unknown): Promise<void> =>
   api(`${chatPath(chatId)}/turns/${encodeURIComponent(turnId)}/answer`, { method: 'POST', json: { toolCallId, output } });
+
+/** What each turn of the chat used and how long it took, oldest first. */
+export const listTurns = (chatId: string, signal?: AbortSignal): Promise<TurnUsage[]> =>
+  api(`${chatPath(chatId)}/turns`, { signal });
 
 export const turnsUrl = (chatId: string): string => `/api${chatPath(chatId)}/turns`;
 export const streamUrl = (chatId: string): string => `/api${chatPath(chatId)}/stream`;

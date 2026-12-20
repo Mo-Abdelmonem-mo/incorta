@@ -3,7 +3,6 @@ import { listAgents } from '@/api/chats';
 import type { Chat } from '@/api/types';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { ChatSidebar } from '@/features/chats/ChatSidebar';
 import { type TurnState, turnStateText } from '@/features/chats/turn-state';
 import { useChats } from '@/features/chats/use-chats';
@@ -14,8 +13,13 @@ import { useChatRoute } from '@/lib/router';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useResource } from '@/lib/use-resource';
 
+interface AppProps {
+  /** Shows the link to the control center. Hiding it is a convenience; the API enforces the role. */
+  isAdmin: boolean;
+}
+
 /** The three-panel workspace: chats, the conversation, and the sandbox's preview and files. */
-export function App() {
+export function App({ isAdmin }: AppProps) {
   const { chatId, navigate } = useChatRoute();
   const chats = useChats();
   const agents = useResource((signal) => listAgents(signal), []);
@@ -65,6 +69,7 @@ export function App() {
     <ChatSidebar
       agents={agents.data}
       chats={chats}
+      isAdmin={isAdmin}
       onDeleted={(deletedId) => {
         if (deletedId === chatId) navigate(null, { replace: true });
       }}
@@ -75,7 +80,7 @@ export function App() {
   );
 
   return (
-    <TooltipProvider>
+    <>
       <a
         className="sr-only rounded-lg bg-paper px-3 py-2 font-semibold text-heading focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
         href="#main"
@@ -120,6 +125,6 @@ export function App() {
           </ErrorBoundary>
         </main>
       </div>
-    </TooltipProvider>
+    </>
   );
 }

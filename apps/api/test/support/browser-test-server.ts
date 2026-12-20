@@ -1,3 +1,4 @@
+import { Sessions } from '../../src/auth/principal.js';
 import { Database } from '../../src/database/database.js';
 import { HarnessAgentRunner } from '../../src/turns/harness-agent-runner.js';
 import { resetTestData, startApi, testConfig } from './backend.js';
@@ -9,12 +10,19 @@ import { ScriptedProvider, STAND_IN_ORIGIN } from './scripted-provider.js';
  * sandboxes, on the test database, with the model replaced by the local scripted provider.
  * Nothing here calls a real provider, and the key it holds is a synthetic value.
  *
+ * It also creates one administrator for the control-center tests. The address and password are
+ * synthetic, exist only in the test database and are repeated in apps/web/e2e/support.ts.
+ *
  * Run with `pnpm --filter @incorta/api browser-test-server`; it stops on Ctrl+C.
  */
 const config = testConfig({
   ANTHROPIC_API_KEY: `canary-browser-test-${crypto.randomUUID()}`,
   WEB_PORT: process.env['BROWSER_TEST_WEB_PORT'] ?? '5273',
+  // Every test signs in again from the same address; the limit has its own backend test.
+  RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: '100000',
 });
+const ADMIN_EMAIL = 'admin@example.test';
+const ADMIN_PASSWORD = 'a synthetic test password';
 const port = Number(process.env['BROWSER_TEST_API_PORT'] ?? '3901');
 
 // A run that was killed could not clean up (on Windows the process gets no signal), so the
@@ -32,6 +40,13 @@ try {
 const provider = new ScriptedProvider();
 await provider.start();
 await resetTestData(config);
+// Before the API listens, so the account exists by the time a browser can ask for it.
+const accounts = new Database(config);
+try {
+  await new Sessions(accounts).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+} finally {
+  await accounts.close();
+}
 const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { anthropic: { origin: STAND_IN_ORIGIN } }), port);
 console.log(`Browser-test API listening on ${api.url}`);
 

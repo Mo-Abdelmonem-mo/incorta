@@ -1,6 +1,7 @@
 import { CircleAlertIcon, MessageSquareTextIcon, XIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import type { AgentOption, OpenChat } from '@/api/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listTurns } from '@/api/chats';
+import type { AgentOption, OpenChat, TurnUsage } from '@/api/types';
 import { Suggestion, Suggestions } from '@/components/ai-elements/suggestion';
 import { EmptyState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
@@ -29,7 +30,19 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
   const loadDraft = (draft: Draft): void => {
     setSeed((current) => ({ version: current.version + 1, draft }));
   };
-  const turn = useTurn(chatId, opened, { onSettled, onRejected: loadDraft });
+  // What each turn used. Read when the chat opens and again when a turn ends; a failure only
+  // means the lines under the answers are missing.
+  const [usage, setUsage] = useState<ReadonlyArray<TurnUsage>>([]);
+  const refreshUsage = useCallback(() => {
+    listTurns(chatId).then(setUsage, () => undefined);
+  }, [chatId]);
+  useEffect(refreshUsage, [refreshUsage]);
+  const usageByMessage = useMemo(() => new Map(usage.map((entry) => [entry.assistantMessageId, entry])), [usage]);
+  const settled = useCallback(() => {
+    refreshUsage();
+    onSettled();
+  }, [refreshUsage, onSettled]);
+  const turn = useTurn(chatId, opened, { onSettled: settled, onRejected: loadDraft });
   const { send } = turn;
 
   const sendRef = useRef(send);
@@ -56,6 +69,13 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
   useEffect(() => {
     onTurnState(state);
   }, [state, onTurnState]);
+
+  // The newest turn, if it failed or was stopped before it wrote anything: it has no message.
+  const newest = usage.at(-1);
+  const unanswered =
+    newest !== undefined && turn.messages.at(-1)?.role === 'user' && !turn.messages.some((message) => message.id === newest.assistantMessageId)
+      ? newest
+      : undefined;
 
   const isEmpty = turn.messages.length === 0 && !turn.isBusy && !turn.isUploading;
   return (
@@ -85,6 +105,8 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
           messages={turn.messages}
           onAnswer={turn.answer}
           submittedAnswers={turn.submittedAnswers}
+          unanswered={unanswered}
+          usage={usageByMessage}
         />
       )}
       {turn.notice !== null && (
