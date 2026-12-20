@@ -101,6 +101,20 @@ export async function inspectContainer(sandboxId: string): Promise<{
   return container;
 }
 
+/**
+ * Everything the trusted containers around a sandbox have logged: its egress sidecar, which
+ * handles the credential, and the OpenSandbox server.
+ */
+export async function infrastructureLogs(sandboxId: string): Promise<string> {
+  const logs = async (container: string): Promise<string> => {
+    const { stdout, stderr } = await promisify(execFile)('docker', ['logs', container], { maxBuffer: 256 * 1024 * 1024 });
+    return stdout + stderr;
+  };
+  const sidecar = await logs(`sandbox-egress-${sandboxId}`);
+  if (sidecar.length === 0) throw new Error('The egress sidecar logged nothing, so its log proves nothing.');
+  return sidecar + (await logs('incorta-opensandbox-1'));
+}
+
 /** First line of every probe report: proves the probe itself can make a request. */
 export const PROBE_CONTROL = 'control REACHED 200';
 

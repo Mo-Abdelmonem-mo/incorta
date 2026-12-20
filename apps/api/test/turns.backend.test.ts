@@ -198,7 +198,7 @@ describe('turn lifecycle with a scripted agent', () => {
     expect(await turns(chat.id)).toMatchObject([{ status: 'completed' }]);
   });
 
-  it('ends and records a stopped turn even when the agent never returns, and revokes its credential', async () => {
+  it('ends and records a stopped turn even when the agent never returns, and removes its sandbox', async () => {
     const chat = await user.createChat();
     const stream = await user.send(chat.id, 'stuck');
     const turnId = stream.headers.get('x-turn-id') ?? '';
@@ -210,8 +210,10 @@ describe('turn lifecycle with a scripted agent', () => {
     expect((await readStream(stream)).at(-1)).toEqual({ type: 'abort' });
     // No usage was reported, so the whole reservation is charged.
     expect(await turns(chat.id)).toMatchObject([{ status: 'cancelled', cost_microusd: '500000' }]);
-    expect(runner.revoked).toContain(sandboxId);
+    // The sandbox, with its credential rule, is gone, and the next turn starts in a fresh one.
+    expect(runner.destroyed).toContain(sandboxId);
     expect(textOf(await readStream(await user.send(chat.id, 'unblocked')))).toContain('unblocked');
+    expect(runner.runs.at(-1)).toMatchObject({ sandboxId: undefined, agentSession: undefined });
   }, 40_000);
 
   it('deletes a chat that is running a turn: the turn is stopped, kept for accounting, and the chat is gone', async () => {
@@ -242,7 +244,7 @@ describe('turn lifecycle with a scripted agent', () => {
     expect(textOf(await readStream(await user.send(chat.id, 'recovered')))).toContain('recovered');
   });
 
-  it('does not put the provider credential in any stream, stored row or event log', async () => {
+  it('does not put the provider credential in any stream, stored row, event log or application log', async () => {
     const tables = await api.database.query<{ dump: string }>(
       `select coalesce(string_agg(row_to_json(t)::text, ''), '') as dump from (
          select to_jsonb(chats) as j from chats union all select to_jsonb(messages) from messages
@@ -253,6 +255,11 @@ describe('turn lifecycle with a scripted agent', () => {
     const eventLogs = await dumpTestRedis(config);
     expect(eventLogs.length).toBeGreaterThan(1000);
     expect(eventLogs).not.toContain(TEST_API_KEY);
+    // The failed turn above was logged, without the text of the error that caused it.
+    const logged = api.logs.join('\n');
+    expect(logged).toMatch(/Turn .+ failed/);
+    expect(logged).not.toContain(TEST_API_KEY);
+    expect(logged).not.toContain('sk-not-a-real-key');
     // The runner did receive it: the check above is not vacuous.
     expect(runner.runs.every((run) => run.apiKey === TEST_API_KEY)).toBe(true);
   });

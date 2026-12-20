@@ -2,8 +2,8 @@ import { SandboxApiException } from '@alibaba-group/opensandbox';
 import type { UIMessage } from 'ai';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
-import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
-import { countInSandbox, credentialRules, sandboxes } from './support/sandbox.js';
+import { dumpTestRedis, readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
+import { countInSandbox, credentialRules, infrastructureLogs, sandboxes } from './support/sandbox.js';
 import { ASK, REPLY, ScriptedProvider, SLOW, STAND_IN_ORIGIN } from './support/scripted-provider.js';
 
 /**
@@ -147,7 +147,7 @@ describe('agent turns through the harness, with a scripted provider', () => {
       expect(textOf(chunks)).toContain('Thanks, noted.');
     });
 
-    it('never exposed the credential to the sandbox, the database or the client', async () => {
+    it('never exposed the credential to the sandbox, the database, the event log, any log or the client', async () => {
       const session = await sandboxes.resume(await sandboxOf(chatId), { allowedHosts: [] });
       try {
         expect(await countInSandbox(session, ANTHROPIC_CANARY)).toBe('0');
@@ -161,6 +161,12 @@ describe('agent turns through the harness, with a scripted provider', () => {
       expect(stored.rows[0]?.dump.length).toBeGreaterThan(500);
       expect(stored.rows[0]?.dump).not.toContain(ANTHROPIC_CANARY);
       expect(await (await user.request('GET', `/chats/${chatId}`)).text()).not.toContain(ANTHROPIC_CANARY);
+      const events = await dumpTestRedis(config);
+      expect(events.length).toBeGreaterThan(500);
+      expect(events).not.toContain(ANTHROPIC_CANARY);
+      // The sidecar that injected the credential, the OpenSandbox server, and this application.
+      expect(await infrastructureLogs(await sandboxOf(chatId))).not.toContain(ANTHROPIC_CANARY);
+      expect(api.logs.join('\n')).not.toContain(ANTHROPIC_CANARY);
     });
   });
 
@@ -190,6 +196,9 @@ describe('agent turns through the harness, with a scripted provider', () => {
       } finally {
         await session.close();
       }
+      const logs = (await infrastructureLogs(sandboxId)) + api.logs.join('\n');
+      expect(logs).not.toContain(ANTHROPIC_CANARY);
+      expect(logs).not.toContain(OPENAI_CANARY);
     });
   });
 

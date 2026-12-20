@@ -126,6 +126,10 @@ export class HarnessAgentRunner implements AgentRunner {
     }
   }
 
+  destroySandbox(sandboxId: string): Promise<void> {
+    return this.sandboxes.destroy(sandboxId);
+  }
+
   /** Reattaches to the chat's sandbox, or creates one when there is none or it no longer exists. */
   private async openSandbox(
     request: AgentTurnRequest,

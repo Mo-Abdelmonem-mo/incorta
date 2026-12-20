@@ -45,4 +45,6 @@ export interface AgentRunner {
   run(request: AgentTurnRequest): Promise<AgentTurnOutcome>;
   /** Removes any provider credential still held for a sandbox whose turn did not end cleanly. */
   revokeCredentials(sandboxId: string): Promise<void>;
+  /** Removes a sandbox whose agent can no longer be trusted to have stopped. */
+  destroySandbox(sandboxId: string): Promise<void>;
 }

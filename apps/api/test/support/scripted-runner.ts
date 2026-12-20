@@ -14,6 +14,7 @@ import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest } from '../../src/
 export class ScriptedRunner implements AgentRunner {
   readonly runs: AgentTurnRequest[] = [];
   readonly revoked: string[] = [];
+  readonly destroyed: string[] = [];
   /** Number of "hold" turns that have emitted their first word and are now waiting. */
   holding = 0;
   private gate = Promise.withResolvers<undefined>();
@@ -25,6 +26,11 @@ export class ScriptedRunner implements AgentRunner {
 
   revokeCredentials(sandboxId: string): Promise<void> {
     this.revoked.push(sandboxId);
+    return Promise.resolve();
+  }
+
+  destroySandbox(sandboxId: string): Promise<void> {
+    this.destroyed.push(sandboxId);
     return Promise.resolve();
   }
 

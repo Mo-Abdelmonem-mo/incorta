@@ -86,6 +86,8 @@ export interface TestApi {
   app: INestApplication;
   url: string;
   database: Database;
+  /** Every line the application logged, at any level. */
+  logs: string[];
   close(): Promise<void>;
 }
 
@@ -98,7 +100,11 @@ export async function startApi(config: AppConfig, runner: AgentRunner): Promise<
     .useValue(runner)
     .compile();
   const app = moduleRef.createNestApplication();
-  app.useLogger(false);
+  const logs: string[] = [];
+  const capture = (...parts: unknown[]): void => {
+    logs.push(parts.map((part) => (part instanceof Error ? `${part.message} ${part.stack ?? ''}` : String(part))).join(' '));
+  };
+  app.useLogger({ log: capture, error: capture, warn: capture, debug: capture, verbose: capture, fatal: capture });
   app.setGlobalPrefix('api');
   await app.get(Database).migrate();
   await app.listen(0, '127.0.0.1');
@@ -106,6 +112,7 @@ export async function startApi(config: AppConfig, runner: AgentRunner): Promise<
     app,
     url: await app.getUrl(),
     database: app.get(Database),
+    logs,
     close: () => app.close(),
   };
 }

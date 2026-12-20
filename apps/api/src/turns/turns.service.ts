@@ -257,17 +257,31 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       clearTimeout(deadline);
     }
 
-    if (runner.abandoned && sandboxId !== undefined) {
-      // The runner revokes the credential when it returns. It did not return.
-      const stuck = sandboxId;
-      await this.runner.revokeCredentials(stuck).catch(() => {
-        this.logger.error(`The credential of sandbox ${stuck} could not be revoked.`);
-      });
-    }
+    if (runner.abandoned && sandboxId !== undefined) await this.discardSandbox(chatId, sandboxId);
     // The turn stays registered until it is recorded, so a stop that arrives now waits for the record.
     await this.finish(turn, chatId, chunks, ended, outcome);
     this.active.delete(turn.id);
     await this.closeLog(turn.id, ended);
+  }
+
+  /**
+   * An agent that ignored a stop may still be running, with a credential rule in place. Its
+   * sandbox is removed, rule and all, and the chat starts a fresh one on its next turn, so
+   * nothing the old agent does later can touch a newer turn.
+   */
+  private async discardSandbox(chatId: string, sandboxId: string): Promise<void> {
+    try {
+      await this.database.query(
+        'update chats set sandbox_id = null, agent_session = null where id = $1 and sandbox_id = $2',
+        [chatId, sandboxId],
+      );
+      await this.runner.destroySandbox(sandboxId);
+    } catch {
+      this.logger.error(`Sandbox ${sandboxId} could not be removed after its agent ignored a stop.`);
+      await this.runner.revokeCredentials(sandboxId).catch(() => {
+        this.logger.error(`The credential of sandbox ${sandboxId} could not be revoked.`);
+      });
+    }
   }
 
   /**
