@@ -76,7 +76,9 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const values = parsed.data;
   return {
     apiPort: values.API_PORT,
-    webOrigins: [`http://localhost:${values.WEB_PORT}`, `http://127.0.0.1:${values.WEB_PORT}`],
+    // Only `localhost`: sandbox previews are published on 127.0.0.1, and cookies ignore the
+    // port, so a session started on 127.0.0.1 would be sent to pages an agent wrote.
+    webOrigins: [`http://localhost:${values.WEB_PORT}`],
     databaseUrl: `postgresql://incorta:${encodeURIComponent(values.POSTGRES_PASSWORD)}@127.0.0.1:${values.POSTGRES_PORT}/${values.POSTGRES_DB}`,
     redisUrl: `redis://:${encodeURIComponent(values.REDIS_PASSWORD)}@127.0.0.1:${values.REDIS_PORT}`,
     redisKeyPrefix: values.REDIS_KEY_PREFIX,

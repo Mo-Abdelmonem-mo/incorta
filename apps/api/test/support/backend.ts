@@ -5,6 +5,7 @@ import type { UIMessageChunk } from 'ai';
 import pg from 'pg';
 import { createClient } from 'redis';
 import { AppModule } from '../../src/app.module.js';
+import { configureHttp } from '../../src/app-setup.js';
 import { APP_CONFIG, type AppConfig, loadAppConfig } from '../../src/config/app-config.js';
 import { Database } from '../../src/database/database.js';
 import { AGENT_RUNNER, type AgentRunner } from '../../src/turns/agent-runner.js';
@@ -30,7 +31,7 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     REDIS_KEY_PREFIX: TEST_REDIS_PREFIX,
     ANTHROPIC_API_KEY: TEST_API_KEY,
     OPENAI_API_KEY: '',
-    ANTHROPIC_SPEND_LIMIT_USD: '5',
+    ANTHROPIC_SPEND_LIMIT_USD: '500',
     OPENAI_SPEND_LIMIT_USD: '0',
     TURN_RESERVATION_USD: '0.5',
     MAX_TURN_SECONDS: '600',
@@ -92,7 +93,7 @@ export interface TestApi {
 }
 
 /** Starts the real application on a free port, with the given agent runner in place of the harness. */
-export async function startApi(config: AppConfig, runner: AgentRunner): Promise<TestApi> {
+export async function startApi(config: AppConfig, runner: AgentRunner, port = 0): Promise<TestApi> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(APP_CONFIG)
     .useValue(config)
@@ -105,9 +106,9 @@ export async function startApi(config: AppConfig, runner: AgentRunner): Promise<
     logs.push(parts.map((part) => (part instanceof Error ? `${part.message} ${part.stack ?? ''}` : String(part))).join(' '));
   };
   app.useLogger({ log: capture, error: capture, warn: capture, debug: capture, verbose: capture, fatal: capture });
-  app.setGlobalPrefix('api');
+  configureHttp(app);
   await app.get(Database).migrate();
-  await app.listen(0, '127.0.0.1');
+  await app.listen(port, '127.0.0.1');
   return {
     app,
     url: await app.getUrl(),
@@ -130,11 +131,13 @@ export class TestUser {
     return user;
   }
 
-  request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  /** `body` is sent as JSON; `bytes` is sent as it is. */
+  request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, bytes?: Uint8Array): Promise<Response> {
     return fetch(`${this.baseUrl}/api${path}`, {
       method,
       headers: { cookie: this.cookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(bytes === undefined ? {} : { body: bytes }),
     });
   }
 

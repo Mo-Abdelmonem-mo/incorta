@@ -14,6 +14,8 @@ export interface AgentTurnRequest {
   /** The provider credential. It may be given to the credential broker and to nothing else. */
   apiKey: string;
   prompt: string;
+  /** Files the user attached to this message. They are copied into the workspace. */
+  attachments: ReadonlyArray<{ id: string; name: string; data: Uint8Array }>;
   /** The chat's sandbox and agent session from earlier turns; undefined on the first turn. */
   sandboxId: string | undefined;
   agentSession: unknown;

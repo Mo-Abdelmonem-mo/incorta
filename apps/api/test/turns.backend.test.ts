@@ -1,6 +1,7 @@
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import type { UIMessage } from 'ai';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { TurnEvents } from '../src/turns/turn-events.js';
 import {
   dumpTestRedis,
   readStream,
@@ -18,7 +19,8 @@ import { ScriptedRunner } from './support/scripted-runner.js';
 interface TurnRow {
   status: string;
   error_code: string | null;
-  cost_microusd: string | null;
+  charged_microusd: string | null;
+  usage_cost_microusd: string | null;
   input_tokens: string | null;
   pricing_version: string | null;
 }
@@ -73,7 +75,8 @@ describe('turn lifecycle with a scripted agent', () => {
     ]);
     // 1000 input and 500 output tokens of Claude Sonnet 5.5 at 2 and 10 USD per million.
     expect(await turns(chat.id)).toMatchObject([
-      { status: 'completed', error_code: null, cost_microusd: '7000', input_tokens: '1000', pricing_version: '2026-12-20' },
+      // 1000 input and 500 output tokens are priced at 0.007 USD; the turn is charged its 0.50 reservation.
+      { status: 'completed', error_code: null, usage_cost_microusd: '7000', charged_microusd: '500000', input_tokens: '1000', pricing_version: '2026-12-20' },
     ]);
   });
 
@@ -209,7 +212,7 @@ describe('turn lifecycle with a scripted agent', () => {
     expect((await user.request('POST', `/chats/${chat.id}/turns/${turnId}/stop`)).status).toBe(204);
     expect((await readStream(stream)).at(-1)).toEqual({ type: 'abort' });
     // No usage was reported, so the whole reservation is charged.
-    expect(await turns(chat.id)).toMatchObject([{ status: 'cancelled', cost_microusd: '500000' }]);
+    expect(await turns(chat.id)).toMatchObject([{ status: 'cancelled', charged_microusd: '500000' }]);
     // The sandbox, with its credential rule, is gone, and the next turn starts in a fresh one.
     expect(runner.destroyed).toContain(sandboxId);
     expect(textOf(await readStream(await user.send(chat.id, 'unblocked')))).toContain('unblocked');
@@ -239,7 +242,7 @@ describe('turn lifecycle with a scripted agent', () => {
     expect(messageText(messages[1])).toBe('partial ');
     expect(JSON.stringify(messages)).not.toContain('sk-not-a-real-key');
     // The agent reported no usage, so the turn costs its full reservation.
-    expect(await turns(chat.id)).toMatchObject([{ status: 'failed', error_code: 'agent_failed', cost_microusd: '500000', input_tokens: null }]);
+    expect(await turns(chat.id)).toMatchObject([{ status: 'failed', error_code: 'agent_failed', charged_microusd: '500000', input_tokens: null }]);
     // The chat is not stuck.
     expect(textOf(await readStream(await user.send(chat.id, 'recovered')))).toContain('recovered');
   });
@@ -283,15 +286,79 @@ describe('limits', () => {
       expect(await third.json()).toMatchObject({ code: 'spend_limit_reached' });
       expect(runner.runs).toHaveLength(2);
 
-      // Finished turns are charged their actual cost (0.007 each), which frees the reservation.
+      // Finishing does not free the reservations: each turn stays charged 0.50 although its
+      // reported usage is priced at 0.007, so the third turn still does not fit.
       runner.release();
       await Promise.all([readStream(first), readStream(second)]);
-      expect((await user.send(c.id, 'hello')).status).toBe(200);
+      expect((await user.send(c.id, 'hello')).status).toBe(403);
+      expect(runner.runs).toHaveLength(2);
     } finally {
       runner.release();
       await api.close();
     }
   });
+
+  it('never charges less than the reservation, however little usage the agent reports', async () => {
+    const config = testConfig({ ANTHROPIC_SPEND_LIMIT_USD: '1.7', TURN_RESERVATION_USD: '0.5' });
+    await resetTestData(config);
+    const runner = new ScriptedRunner();
+    const api = await startApi(config, runner);
+    try {
+      const user = await TestUser.signIn(api.url);
+      const chat = await user.createChat();
+      // An agent that under-reports: one token in, one out, and a reported cost of a millionth of a dollar.
+      await readStream(await user.send(chat.id, 'usage:1:1'));
+      // An agent whose reported usage is worth more than the reservation: 200k output tokens at 10 USD per million.
+      await readStream(await user.send(chat.id, 'usage:0:200000'));
+      const rows = await api.database.query<TurnRow & { reported_cost_microusd: string }>('select * from turns order by started_at');
+      expect(rows.rows).toMatchObject([
+        { usage_cost_microusd: '12', reported_cost_microusd: '1', charged_microusd: '500000' },
+        { usage_cost_microusd: '2000000', charged_microusd: '2000000' },
+      ]);
+      // 2.50 is now charged against a limit of 1.70.
+      expect((await user.send(chat.id, 'hello')).status).toBe(403);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('grants exactly as many simultaneous reservations as the limit holds', async () => {
+    const config = testConfig({ ANTHROPIC_SPEND_LIMIT_USD: '1.2', TURN_RESERVATION_USD: '0.5', MAX_ACTIVE_TURNS: '10' });
+    await resetTestData(config);
+    const runner = new ScriptedRunner();
+    const api = await startApi(config, runner);
+    try {
+      const user = await TestUser.signIn(api.url);
+      const chats = await Promise.all(Array.from({ length: 6 }, () => user.createChat()));
+      const responses = await Promise.all(chats.map((chat) => user.send(chat.id, 'hold')));
+      expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 403, 403, 403, 403]);
+      await until(() => runner.runs.length === 2);
+      expect(runner.runs).toHaveLength(2);
+      const reserved = await api.database.query<{ total: string }>('select sum(reserved_microusd) as total from turns');
+      expect(reserved.rows[0]?.total).toBe('1000000');
+      for (const response of responses) await response.body?.cancel();
+    } finally {
+      runner.release();
+      await api.close();
+    }
+  });
+
+  it('stops a turn that produces more output than the event log may hold', async () => {
+    const config = testConfig();
+    await resetTestData(config);
+    const api = await startApi(config, new ScriptedRunner());
+    try {
+      const user = await TestUser.signIn(api.url);
+      const chat = await user.createChat();
+      const chunks = await readStream(await user.send(chat.id, 'flood'));
+      expect(chunks.at(-1)).toEqual({ type: 'error', errorText: 'The turn produced more output than is allowed and was stopped.' });
+      expect(chunks.length).toBeLessThan(50_010);
+      const rows = await api.database.query<TurnRow>('select * from turns');
+      expect(rows.rows).toMatchObject([{ status: 'failed', error_code: 'output_limit_exceeded' }]);
+    } finally {
+      await api.close();
+    }
+  }, 120_000);
 
   it('allows no spending when no limit is configured, and never falls back to another provider', async () => {
     const config = testConfig({ ANTHROPIC_SPEND_LIMIT_USD: '0', OPENAI_API_KEY: '' });
@@ -341,6 +408,62 @@ describe('limits', () => {
 });
 
 describe('recovery', () => {
+  it('delivers the whole turn to a browser that reconnects before the turn has opened its event log', async () => {
+    const config = testConfig();
+    await resetTestData(config);
+    const api = await startApi(config, new ScriptedRunner());
+    const events = api.app.get(TurnEvents);
+    const open = events.open.bind(events);
+    const slowOpen = vi.spyOn(events, 'open').mockImplementation(async (turnId) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await open(turnId);
+    });
+    try {
+      const user = await TestUser.signIn(api.url);
+      const chat = await user.createChat();
+      const sending = user.send(chat.id, 'hello');
+      // The turn exists in the database but has no event log yet.
+      await until(async () => (await api.database.query('select 1 from turns')).rowCount === 1);
+      expect(slowOpen).toHaveBeenCalledTimes(1);
+      const reconnected = await user.request('GET', `/chats/${chat.id}/stream`);
+      expect(reconnected.status).toBe(200);
+      const [replayed, original] = await Promise.all([readStream(reconnected), readStream(await sending)]);
+      expect(replayed).toEqual(original);
+      expect(textOf(replayed)).toContain('hello');
+    } finally {
+      slowOpen.mockRestore();
+      await api.close();
+    }
+  });
+
+  it('records a finished turn even when the first attempts to write its final state fail', async () => {
+    const config = testConfig();
+    await resetTestData(config);
+    const api = await startApi(config, new ScriptedRunner());
+    const query = api.database.query.bind(api.database);
+    let failures = 0;
+    const flaky = vi.spyOn(api.database, 'query').mockImplementation((text: string, values?: unknown[]) => {
+      if (text.includes('update turns set status = $2') && failures < 2) {
+        failures += 1;
+        return Promise.reject(new Error('connection lost'));
+      }
+      return query(text, values);
+    });
+    try {
+      const user = await TestUser.signIn(api.url);
+      const chat = await user.createChat();
+      expect(textOf(await readStream(await user.send(chat.id, 'hello')))).toContain('hello');
+      expect(failures).toBe(2);
+      const rows = await api.database.query<TurnRow>('select * from turns');
+      expect(rows.rows).toMatchObject([{ status: 'completed', usage_cost_microusd: '7000' }]);
+      // The chat was never left blocked by a turn stuck in "running".
+      expect(textOf(await readStream(await user.send(chat.id, 'again')))).toContain('again');
+    } finally {
+      flaky.mockRestore();
+      await api.close();
+    }
+  });
+
   it('marks a turn that lost its process as interrupted, revokes its credential and never re-runs it', async () => {
     const config = testConfig();
     await resetTestData(config);
@@ -364,7 +487,7 @@ describe('recovery', () => {
       const restarted = new TestUser(api.url);
       Object.assign(restarted, { cookie: (user as unknown as { cookie: string }).cookie });
       const rows = await api.database.query<TurnRow>(`select * from turns where client_request_id = 'lost-request'`);
-      expect(rows.rows).toMatchObject([{ status: 'interrupted', error_code: 'api_stopping', cost_microusd: '500000' }]);
+      expect(rows.rows).toMatchObject([{ status: 'interrupted', error_code: 'api_stopping', charged_microusd: '500000' }]);
       expect(runner.revoked).toEqual([sandbox.rows[0]?.sandbox_id]);
       expect(runner.runs).toHaveLength(0);
 
@@ -462,7 +585,7 @@ describe('Redis interruption', () => {
       expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([503, 'stream_unavailable']);
       expect(runner.runs).toHaveLength(1);
       const charged = await api.database.query<TurnRow>(`select * from turns where client_request_id <> $1 order by started_at desc limit 1`, ['x']);
-      expect(charged.rows[0]).toMatchObject({ status: 'failed', cost_microusd: '0' });
+      expect(charged.rows[0]).toMatchObject({ status: 'failed', charged_microusd: '0' });
 
       await startRelay();
       await until(async () => {

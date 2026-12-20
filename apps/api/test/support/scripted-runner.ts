@@ -10,6 +10,8 @@ import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest } from '../../src/
  *   "ask"      asks the user a question and echoes the answer
  *   "crash"    emits one word and throws
  *   "stuck"    emits one word and never returns, even when stopped
+ *   "usage:I:O" replies and reports I input and O output tokens
+ *   "flood"    emits text chunks without end
  */
 export class ScriptedRunner implements AgentRunner {
   readonly runs: AgentTurnRequest[] = [];
@@ -71,6 +73,17 @@ export class ScriptedRunner implements AgentRunner {
       const output = await request.askUser({ toolCallId, input });
       await request.emit({ type: 'tool-output-available', toolCallId, output });
       await say('t1', [`answer=${JSON.stringify(output)}`]);
+    } else if (script === 'flood') {
+      await request.emit({ type: 'text-start', id: 't1' });
+      for (;;) await request.emit({ type: 'text-delta', id: 't1', delta: 'x'.repeat(4096) });
+    } else if (script === 'usage') {
+      await say('t1', ['reported ']);
+      const [, input, output] = request.prompt.split(':');
+      return {
+        agentSession: turnNumber,
+        usage: { inputTokens: Number(input), outputTokens: Number(output), cacheReadTokens: 0, cacheWriteTokens: 0 },
+        reportedCostMicroUsd: 1,
+      };
     } else if (script === 'stuck') {
       await say('t1', ['stuck ']);
       this.holding += 1;

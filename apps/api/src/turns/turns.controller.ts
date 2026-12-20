@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { CurrentPrincipal, type Principal, PrincipalGuard } from '../auth/principal.js';
 import { parseInput } from '../common/api-error.js';
-import { TurnsService } from './turns.service.js';
+import { MAX_ATTACHMENTS_PER_MESSAGE, TurnsService } from './turns.service.js';
 
 const MAX_PROMPT_CHARS = 20_000;
 
@@ -13,6 +13,7 @@ const sendSchema = z.object({
     // Chosen by the client. It doubles as the idempotency key of the request.
     id: z.string().min(1).max(100),
     text: z.string().trim().min(1).max(MAX_PROMPT_CHARS),
+    attachmentIds: z.array(z.uuid()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
   }),
 });
 const answerSchema = z.object({ toolCallId: z.string().min(1).max(200), output: z.unknown() });

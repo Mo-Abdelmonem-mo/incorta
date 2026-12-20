@@ -14,11 +14,14 @@ import { HarnessAgentRunner } from './turns/harness-agent-runner.js';
 import { TurnEvents } from './turns/turn-events.js';
 import { TurnsController } from './turns/turns.controller.js';
 import { TurnsService } from './turns/turns.service.js';
+import { AttachmentsService } from './workspace/attachments.service.js';
+import { WorkspaceController } from './workspace/workspace.controller.js';
+import { WorkspaceService } from './workspace/workspace.service.js';
 
 // Dependencies are injected by explicit token (`@Inject`) throughout, so the code does not
 // rely on emitted decorator metadata and behaves the same under tsc, tsx and Vitest.
 @Module({
-  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController],
+  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController],
   providers: [
     { provide: APP_CONFIG, useFactory: () => loadAppConfig() },
     Database,
@@ -29,6 +32,8 @@ import { TurnsService } from './turns/turns.service.js';
     ChatsService,
     TurnEvents,
     TurnsService,
+    WorkspaceService,
+    AttachmentsService,
     HarnessAgentRunner,
     { provide: AGENT_RUNNER, useExisting: HarnessAgentRunner },
   ],

@@ -48,23 +48,60 @@ export class OpenSandboxService {
     return this.toSession(sandbox, access);
   }
 
-  /** Reattaches to an existing sandbox, waking it if it was paused. Never creates one. */
+  /**
+   * Reattaches to an existing sandbox, waking it if it was paused. Never creates one.
+   *
+   * The server deletes a sandbox when its time runs out, whether or not it is in use, so every
+   * reattachment restarts the clock: a sandbox lives for the configured time after the last
+   * turn that used it began.
+   */
   async resume(sandboxId: string, access: SandboxAccess): Promise<OpenSandboxSession> {
     const options = { connectionConfig: this.connection, sandboxId };
     // A paused sandbox cannot answer a health check, so look at its state before waiting on it.
-    const handle = await Sandbox.connect({ ...options, skipHealthCheck: true });
+    let sandbox = await Sandbox.connect({ ...options, skipHealthCheck: true });
     try {
-      const { status } = await handle.getInfo();
-      if (status.state !== 'Paused') {
-        await handle.waitUntilReady({ readyTimeoutSeconds: 60, pollingIntervalMillis: 200 });
-        return this.toSession(handle, access);
+      const { status } = await sandbox.getInfo();
+      if (status.state === 'Paused') {
+        await sandbox.close();
+        sandbox = await Sandbox.resume(options);
+      } else {
+        await sandbox.waitUntilReady({ readyTimeoutSeconds: 60, pollingIntervalMillis: 200 });
       }
+      await sandbox.renew(this.config.sandbox.timeoutSeconds);
     } catch (error) {
-      await handle.close();
+      await sandbox.close();
       throw error;
     }
-    await handle.close();
-    return this.toSession(await Sandbox.resume(options), access);
+    return this.toSession(sandbox, access);
+  }
+
+  /**
+   * Reattaches to a running sandbox for reading only: no network access is granted and no
+   * credential can be brokered through the returned session.
+   */
+  async attach(sandboxId: string): Promise<OpenSandboxSession> {
+    const handle = await Sandbox.connect({ connectionConfig: this.connection, sandboxId, skipHealthCheck: true });
+    return this.toSession(handle, { allowedHosts: [] });
+  }
+
+  /** The state of a sandbox and where its preview port is published. Undefined when it no longer exists. */
+  async inspect(sandboxId: string): Promise<{ state: string; previewUrl: string; expiresAt: Date | null } | undefined> {
+    let handle: Sandbox;
+    try {
+      handle = await Sandbox.connect({ connectionConfig: this.connection, sandboxId, skipHealthCheck: true });
+    } catch (error) {
+      if (error instanceof SandboxApiException && error.statusCode === 404) return undefined;
+      throw error;
+    }
+    try {
+      const [info, endpoint] = await Promise.all([handle.getInfo(), handle.getEndpoint(PREVIEW_PORT)]);
+      return { state: info.status.state, previewUrl: `http://${endpoint.endpoint}/`, expiresAt: info.expiresAt };
+    } catch (error) {
+      if (error instanceof SandboxApiException && error.statusCode === 404) return undefined;
+      throw error;
+    } finally {
+      await handle.close();
+    }
   }
 
   /** Deletes a sandbox by id, for when no session handle is held. A missing sandbox is not an error. */

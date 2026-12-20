@@ -12,7 +12,13 @@ import { ChatsService } from '../chats/chats.service.js';
 import { ApiError } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database, isForeignKeyViolation, isUniqueViolation } from '../database/database.js';
-import { AGENT_RUNNER, type AgentRunner, type AgentTurnOutcome, type PendingQuestion } from './agent-runner.js';
+import {
+  AGENT_RUNNER,
+  type AgentRunner,
+  type AgentTurnOutcome,
+  type AgentTurnRequest,
+  type PendingQuestion,
+} from './agent-runner.js';
 import { TurnEvents } from './turn-events.js';
 
 export type TurnStatus = 'running' | 'awaiting_answer' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
@@ -32,6 +38,10 @@ const PERSIST_INTERVAL_MS = 2000;
 /** How long a stopped agent gets to wind down before the turn is recorded without it. */
 const STOP_GRACE_MS = 15_000;
 const RECORD_ATTEMPTS = 5;
+/** Bounds on one turn's event log, so a runaway agent cannot fill Redis. */
+const MAX_TURN_EVENTS = 50_000;
+const MAX_TURN_EVENT_BYTES = 32 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Why a turn was ended from outside the agent. Carried as the abort reason. */
@@ -48,6 +58,7 @@ class TurnEnded extends Error {
 const USER_MESSAGES: Readonly<Record<string, string>> = {
   deadline_exceeded: 'The turn ran longer than allowed and was stopped.',
   stream_unavailable: 'The live stream was lost, so the turn was stopped.',
+  output_limit_exceeded: 'The turn produced more output than is allowed and was stopped.',
   api_stopping: 'The server restarted while this turn was running.',
   agent_failed: 'The agent could not complete this turn.',
 };
@@ -99,7 +110,11 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
    * Starts a turn for a user message, or returns the turn that the same request already
    * started. A repeated request never runs the agent again.
    */
-  async start(principal: Principal, chatId: string, message: { id: string; text: string }): Promise<TurnSummary> {
+  async start(
+    principal: Principal,
+    chatId: string,
+    message: { id: string; text: string; attachmentIds?: ReadonlyArray<string> | undefined },
+  ): Promise<TurnSummary> {
     const chat = await this.chats.get(principal, chatId);
     const repeated = await this.findByRequest(chatId, message.id);
     if (repeated !== undefined) return repeated;
@@ -122,7 +137,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         // One budget decision at a time per provider, so two requests cannot both take the last of it.
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [`spend:${selection.provider.id}`]);
         const totals = await client.query<{ spent: string; running: string }>(
-          `select coalesce(sum(coalesce(cost_microusd, reserved_microusd)) filter (where provider_id = $1), 0) as spent,
+          `select coalesce(sum(coalesce(charged_microusd, reserved_microusd)) filter (where provider_id = $1), 0) as spent,
                   count(*) filter (where status in ${ACTIVE}) as running
            from turns`,
           [selection.provider.id],
@@ -134,10 +149,31 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         if (Number(totals.rows[0]?.running ?? 0) >= this.config.turns.maxActive) {
           throw new ApiError(429, 'too_many_active_turns', 'Too many turns are running. Try again shortly.');
         }
-        await client.query(
-          `insert into messages (chat_id, id, role, parts) values ($1, $2, 'user', $3)`,
-          [chatId, message.id, JSON.stringify([{ type: 'text', text: message.text }])],
+        // An attachment is sent with exactly one message, and only by the chat's owner.
+        const attachmentIds = [...new Set(message.attachmentIds ?? [])];
+        const attached = await client.query<{ id: string; name: string; mediaType: string }>(
+          `update attachments set message_id = $4
+           where chat_id = $1 and owner_id = $2 and id = any($3::uuid[]) and message_id is null
+           returning id, name, media_type as "mediaType"`,
+          [chatId, principal.userId, attachmentIds, message.id],
         );
+        if (attached.rowCount !== attachmentIds.length) {
+          throw new ApiError(422, 'attachment_not_found', 'An attached file is no longer available. Attach it again.');
+        }
+        const parts = [
+          { type: 'text', text: message.text },
+          ...attached.rows.map((file) => ({
+            type: 'file',
+            mediaType: file.mediaType,
+            filename: file.name,
+            url: `/api/chats/${chatId}/attachments/${file.id}`,
+          })),
+        ];
+        await client.query(`insert into messages (chat_id, id, role, parts) values ($1, $2, 'user', $3)`, [
+          chatId,
+          message.id,
+          JSON.stringify(parts),
+        ]);
         const inserted = await client.query<TurnSummary>(
           `insert into turns (chat_id, owner_id, client_request_id, status, assistant_message_id,
                               agent_id, provider_id, model_id, reserved_microusd)
@@ -162,17 +198,19 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       throw error;
     }
 
+    // Registered before its log exists: a browser that reconnects in between waits for the
+    // log instead of concluding that the turn is over.
+    const abort = new AbortController();
+    const entry: ActiveTurn = { chatId, abort, done: Promise.resolve() };
+    this.active.set(turn.id, entry);
     try {
       await this.events.open(turn.id);
     } catch {
       // Nothing has been sent to the agent, so nothing is charged.
       await this.finish(turn, chatId, [], new TurnEnded('failed', 'stream_unavailable'), undefined, 0);
+      this.active.delete(turn.id);
       throw new ApiError(503, 'stream_unavailable', 'The live stream is unavailable. Nothing was run.');
     }
-
-    const abort = new AbortController();
-    const entry: ActiveTurn = { chatId, abort, done: Promise.resolve() };
-    this.active.set(turn.id, entry);
     entry.done = this.run(turn, entry, { selection, apiKey, prompt: message.text });
     return turn;
   }
@@ -180,7 +218,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
   private async run(
     turn: TurnSummary,
     entry: ActiveTurn,
-    input: Pick<Parameters<AgentRunner['run']>[0], 'selection' | 'apiKey' | 'prompt'>,
+    input: Pick<AgentTurnRequest, 'selection' | 'apiKey' | 'prompt'>,
   ): Promise<void> {
     const { abort, chatId } = entry;
     const chunks: UIMessageChunk[] = [];
@@ -195,8 +233,14 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       abort.abort(new TurnEnded('failed', 'deadline_exceeded'));
     }, this.config.turns.maxSeconds * 1000);
 
+    let eventBytes = 0;
     const emit = async (chunk: UIMessageChunk): Promise<void> => {
       abort.signal.throwIfAborted();
+      eventBytes += JSON.stringify(chunk).length;
+      if (chunks.length >= MAX_TURN_EVENTS || eventBytes > MAX_TURN_EVENT_BYTES) {
+        abort.abort(new TurnEnded('failed', 'output_limit_exceeded'));
+        abort.signal.throwIfAborted();
+      }
       try {
         await this.events.append(turn.id, chunk);
       } catch {
@@ -218,8 +262,15 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       );
       sandboxId = state.rows[0]?.sandboxId ?? undefined;
       await emit({ type: 'start', messageId: turn.assistantMessageId });
+      const attachments = await this.database.query<{ id: string; name: string; data: Buffer }>(
+        `select attachments.id, attachments.name, attachments.data from attachments
+         join turns on turns.chat_id = attachments.chat_id and turns.client_request_id = attachments.message_id
+         where turns.id = $1 order by attachments.created_at`,
+        [turn.id],
+      );
       const running = this.runner.run({
         ...input,
+        attachments: attachments.rows,
         sandboxId,
         agentSession: state.rows[0]?.agentSession ?? undefined,
         abortSignal: abort.signal,
@@ -327,14 +378,14 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     );
     const selection = row.rows[0] === undefined ? undefined : resolveSelection(row.rows[0].agentId, row.rows[0].modelId);
     const reserved = Number(row.rows[0]?.reserved ?? 0);
-    const priced = usage !== undefined && selection !== undefined ? costMicroUsd(selection.model.pricing, usage) : undefined;
-    // Usage the agent did not report cannot be priced, so the whole reservation is charged. A turn
-    // that did not complete may have used more than it reported, so it is never charged less.
-    const cost = chargeMicroUsd ?? (priced === undefined ? reserved : ended === undefined ? priced : Math.max(priced, reserved));
+    // Priced from what the agent reported. The report comes from inside the sandbox, so it is
+    // kept as information and never lowers what the turn is charged against the limit.
+    const usageCost = usage !== undefined && selection !== undefined ? costMicroUsd(selection.model.pricing, usage) : null;
+    const charged = chargeMicroUsd ?? Math.max(usageCost ?? 0, reserved);
     await this.database.query(
       `update turns set status = $2, error_code = $3, pending_question = null, finished_at = now(),
          input_tokens = $4, output_tokens = $5, cache_read_tokens = $6, cache_write_tokens = $7,
-         reported_cost_microusd = $8, cost_microusd = $9, pricing_version = $10
+         reported_cost_microusd = $8, charged_microusd = $9, pricing_version = $10, usage_cost_microusd = $11
        where id = $1`,
       [
         turnId,
@@ -345,8 +396,9 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         usage?.cacheReadTokens ?? null,
         usage?.cacheWriteTokens ?? null,
         outcome?.reportedCostMicroUsd ?? null,
-        cost,
+        charged,
         PRICING_VERSION,
+        usageCost,
       ],
     );
     if (outcome !== undefined) {
@@ -481,7 +533,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
   async onApplicationBootstrap(): Promise<void> {
     const { rows } = await this.database.query<{ id: string; sandboxId: string | null }>(
       `update turns set status = 'interrupted', error_code = 'api_stopping', pending_question = null,
-         finished_at = now(), cost_microusd = turns.reserved_microusd, pricing_version = $1
+         finished_at = now(), charged_microusd = turns.reserved_microusd, pricing_version = $1
        from turns as before left join chats on chats.id = before.chat_id
        where turns.id = before.id and before.status in ${ACTIVE}
        returning turns.id, chats.sandbox_id as "sandboxId"`,

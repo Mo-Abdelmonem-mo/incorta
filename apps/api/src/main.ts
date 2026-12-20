@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
+import { configureHttp } from './app-setup.js';
 import { APP_CONFIG, type AppConfig } from './config/app-config.js';
 import { Database } from './database/database.js';
 
@@ -15,8 +16,7 @@ const config = app.get<AppConfig>(APP_CONFIG);
 // Before the application is initialised: start-up recovery reads the turns table.
 await app.get(Database).migrate();
 
-app.setGlobalPrefix('api');
-app.enableCors({ origin: config.webOrigins, credentials: true });
+configureHttp(app);
 app.enableShutdownHooks();
 
 // Local development only: never listen beyond loopback.

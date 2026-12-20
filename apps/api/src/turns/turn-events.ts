@@ -91,8 +91,8 @@ export class TurnEvents implements OnModuleInit, OnApplicationShutdown {
       while (!abortSignal.aborted) {
         const reply = (await reader.xRead({ key, id: lastId }, { BLOCK: BLOCK_MS, COUNT: 200 })) as StreamReply;
         const messages = reply?.[0]?.messages ?? [];
-        // Nothing new, and either no log at all (expired, or never existed) or nobody to extend it.
-        if (messages.length === 0 && (!isLive() || (await reader.exists(key)) === 0)) return;
+        // Nothing new and nobody who could still write: the log is finished, expired or was never made.
+        if (messages.length === 0 && !isLive()) return;
         for (const { id, message } of messages) {
           lastId = id;
           if (message['end'] !== undefined) return;
