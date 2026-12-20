@@ -22,6 +22,18 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.browser } },
   },
   {
+    // Vendored by the shadcn and AI Elements CLIs. Kept close to upstream so it can be
+    // re-generated; it is still compiled under the project's strict TypeScript settings.
+    files: ['apps/web/src/components/ui/**', 'apps/web/src/components/ai-elements/**'],
+    ...tseslint.configs.disableTypeChecked,
+    rules: {
+      ...tseslint.configs.disableTypeChecked.rules,
+      '@typescript-eslint/no-unused-vars': 'off',
+      '@typescript-eslint/no-non-null-assertion': 'off',
+      '@typescript-eslint/no-dynamic-delete': 'off',
+    },
+  },
+  {
     files: ['**/*.mjs', '**/*.js'],
     ...tseslint.configs.disableTypeChecked,
   },

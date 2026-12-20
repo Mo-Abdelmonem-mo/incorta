@@ -1,0 +1,154 @@
+@import "tailwindcss";
+@import "@fontsource/mulish/400.css";
+@import "@fontsource/mulish/600.css";
+@import "@fontsource/mulish/700.css";
+
+/* Streamdown ships its markdown styles as Tailwind classes inside its bundle. */
+@source "../node_modules/streamdown/dist/*.js";
+@source "../node_modules/@streamdown/code/dist/*.js";
+
+/*
+ * Incorta reference tokens (docs/design-reference/Incorta.css), mapped onto the variables
+ * shadcn/ui and AI Elements read. Light theme only. `--caption` is decorative: it does not
+ * reach 4.5:1 on white, so no text uses it.
+ */
+:root {
+  --action: #4854fe;
+  --heading: #241c55;
+  --ink: #15152b;
+  --secondary-text: #5e5c78;
+  --caption: #818192;
+  --surface: #f3f5f6;
+  --line: #e9ebf2;
+  --paper: #ffffff;
+
+  --success: #0b6b3a;
+  --warning: #8a5200;
+  --danger: #b42318;
+
+  --radius: 8px;
+  --background: var(--surface);
+  --foreground: var(--ink);
+  --card: var(--paper);
+  --card-foreground: var(--ink);
+  --popover: var(--paper);
+  --popover-foreground: var(--ink);
+  --primary: var(--action);
+  --primary-foreground: #ffffff;
+  --secondary: var(--surface);
+  --secondary-foreground: var(--heading);
+  --muted: var(--surface);
+  --muted-foreground: var(--secondary-text);
+  --accent: #e9ebf2;
+  --accent-foreground: var(--heading);
+  --destructive: var(--danger);
+  --border: var(--line);
+  --input: #c9cddb;
+  --ring: var(--heading);
+  --sidebar: var(--surface);
+}
+
+@theme inline {
+  --font-sans: "Mulish", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: var(--radius);
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-heading: var(--heading);
+  --color-paper: var(--paper);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    color: var(--heading);
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
+/*
+ * Outside any layer on purpose, so these win over the components' own focus utilities:
+ * one focus treatment everywhere, the reference's 3px solid heading-colour outline.
+ */
+:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  --tw-ring-shadow: 0 0 #0000;
+}
+[data-slot="input-group-control"]:focus-visible {
+  outline: none;
+}
+[data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible) {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  --tw-ring-shadow: 0 0 #0000;
+}
+
+/* Borders, not shadows. */
+[data-slot="button"],
+[data-slot="input"],
+[data-slot="input-group"],
+[data-slot="select-trigger"],
+[data-slot="tabs-trigger"] {
+  box-shadow: none;
+}
+
+/* Primary actions darken to the heading colour, as the reference buttons do. */
+[data-slot="button"][data-variant="default"]:hover:not(:disabled),
+[data-slot="button"][data-variant="default"]:active:not(:disabled) {
+  background: var(--heading);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

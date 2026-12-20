@@ -1,0 +1,143 @@
+import type { FileUIPart, UIMessage } from 'ai';
+import { getToolName, isToolUIPart } from 'ai';
+import { FileIcon } from 'lucide-react';
+import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation';
+import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message';
+import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning';
+import { QuestionCard, type QuestionMode } from './QuestionCard';
+import { QUESTIONS_TOOL, type QuestionsOutput } from './questions';
+import { ToolCall, type ToolPart } from './ToolCall';
+
+const INLINE_IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+/**
+ * Whether a file part points at one of this chat's own attachments. Anything else (a URL a
+ * model produced, a `data:` URL) is named but never loaded or linked.
+ */
+export function isOwnAttachment(part: Pick<FileUIPart, 'url'>, chatId: string): boolean {
+  const prefix = `/api/chats/${encodeURIComponent(chatId)}/attachments/`;
+  return part.url.startsWith(prefix) && /^[0-9a-f-]+$/i.test(part.url.slice(prefix.length));
+}
+
+function FilePart({ part, chatId }: { part: FileUIPart; chatId: string }) {
+  const name = part.filename ?? 'Attachment';
+  if (!isOwnAttachment(part, chatId)) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-md border bg-paper px-2 py-1 text-muted-foreground text-xs">
+        <FileIcon aria-hidden className="size-3.5" />
+        {name}
+      </span>
+    );
+  }
+  if (INLINE_IMAGE_TYPES.has(part.mediaType)) {
+    return <img alt={name} className="max-h-48 max-w-full rounded-md border bg-paper object-contain" loading="lazy" src={part.url} />;
+  }
+  return (
+    <a className="inline-flex items-center gap-1.5 rounded-md border bg-paper px-2 py-1 font-semibold text-heading text-xs underline" download={name} href={part.url}>
+      <FileIcon aria-hidden className="size-3.5" />
+      {name}
+    </a>
+  );
+}
+
+interface MessageListProps {
+  chatId: string;
+  messages: ReadonlyArray<UIMessage>;
+  /** A turn is running: the last assistant message is still being written. */
+  isBusy: boolean;
+  isStarting: boolean;
+  submittedAnswers: ReadonlySet<string>;
+  onAnswer: (toolCallId: string, output: QuestionsOutput) => Promise<void>;
+}
+
+/** Whether the turn is waiting on a question in this message that has not been answered here. */
+export function hasOpenQuestion(message: UIMessage | undefined, submittedAnswers: ReadonlySet<string>): boolean {
+  return (
+    message?.role === 'assistant' &&
+    message.parts.some(
+      (part) =>
+        isToolUIPart(part) && getToolName(part) === QUESTIONS_TOOL && part.state === 'input-available' && !submittedAnswers.has(part.toolCallId),
+    )
+  );
+}
+
+export function MessageList({ chatId, messages, isBusy, isStarting, submittedAnswers, onAnswer }: MessageListProps) {
+  const lastId = messages.at(-1)?.id;
+  return (
+    <Conversation aria-label="Conversation" className="min-h-0 flex-1">
+      <ConversationContent className="mx-auto w-full max-w-3xl gap-6 px-4 py-6">
+        {messages.map((message) => (
+          <ChatMessage
+            chatId={chatId}
+            key={message.id}
+            message={message}
+            onAnswer={onAnswer}
+            submittedAnswers={submittedAnswers}
+            turnIsLive={isBusy && message.id === lastId}
+          />
+        ))}
+        {isStarting && (
+          <p className="text-muted-foreground text-sm" role="status">
+            Starting the turn...
+          </p>
+        )}
+      </ConversationContent>
+      <ConversationScrollButton aria-label="Scroll to the latest message" />
+    </Conversation>
+  );
+}
+
+interface ChatMessageProps {
+  chatId: string;
+  message: UIMessage;
+  turnIsLive: boolean;
+  submittedAnswers: ReadonlySet<string>;
+  onAnswer: (toolCallId: string, output: QuestionsOutput) => Promise<void>;
+}
+
+function questionMode(part: ToolPart, turnIsLive: boolean, submittedAnswers: ReadonlySet<string>): QuestionMode {
+  if (!turnIsLive) return 'closed';
+  return submittedAnswers.has(part.toolCallId) ? 'submitted' : 'open';
+}
+
+function ChatMessage({ chatId, message, turnIsLive, submittedAnswers, onAnswer }: ChatMessageProps) {
+  const isUser = message.role === 'user';
+  return (
+    <Message className={isUser ? 'max-w-[85%]' : 'max-w-full'} from={message.role}>
+      <span className="sr-only">{isUser ? 'You' : 'Agent'}</span>
+      <MessageContent className="text-[15px] leading-6 group-[.is-assistant]:w-full">
+        {message.parts.map((part, index) => {
+          const key = `${message.id}-${index}`;
+          if (part.type === 'text') {
+            // The user's own text is shown as typed. Model output is markdown, rendered by
+            // Streamdown, which sanitises it: no raw HTML, scripts or javascript: links.
+            return isUser ? (
+              <p className="whitespace-pre-wrap break-words" key={key}>
+                {part.text}
+              </p>
+            ) : (
+              <MessageResponse key={key}>{part.text}</MessageResponse>
+            );
+          }
+          if (part.type === 'reasoning') {
+            if (part.text.trim() === '') return null;
+            return (
+              <Reasoning className="mb-0" isStreaming={turnIsLive && part.state === 'streaming'} key={key}>
+                <ReasoningTrigger />
+                <ReasoningContent>{part.text}</ReasoningContent>
+              </Reasoning>
+            );
+          }
+          if (part.type === 'file') return <FilePart chatId={chatId} key={key} part={part} />;
+          if (isToolUIPart(part)) {
+            if (getToolName(part) === QUESTIONS_TOOL && part.state !== 'input-streaming') {
+              return <QuestionCard key={key} mode={questionMode(part, turnIsLive, submittedAnswers)} onAnswer={onAnswer} part={part} />;
+            }
+            return <ToolCall key={key} part={part} turnIsLive={turnIsLive} />;
+          }
+          return null;
+        })}
+      </MessageContent>
+    </Message>
+  );
+}

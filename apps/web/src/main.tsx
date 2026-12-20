@@ -1,12 +1,27 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App.js';
+import { App } from './App';
+import './index.css';
 
-const root = document.getElementById('root');
-if (root === null) throw new Error('Missing #root element.');
+/**
+ * The app runs on `localhost` only. Sandbox previews are framed from `127.0.0.1`, and the
+ * session cookie is host-only, so on `localhost` it is never sent to a page an agent wrote.
+ * Opened under any other host name (127.0.0.1 included), the app moves itself to `localhost`.
+ */
+function ensureAppHost(): boolean {
+  if (window.location.hostname === 'localhost') return true;
+  const url = new URL(window.location.href);
+  url.hostname = 'localhost';
+  window.location.replace(url);
+  return false;
+}
 
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+if (ensureAppHost()) {
+  const root = document.getElementById('root');
+  if (root === null) throw new Error('Missing #root element.');
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
