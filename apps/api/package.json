@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
     "test:backend": "vitest run --project backend",
-    "test:integration": "vitest run --project integration"
+    "test:integration": "vitest run --project integration",
+    "test:tls": "vitest run --project tls"
   },
   "dependencies": {
     "@ai-sdk/harness": "1.0.211",

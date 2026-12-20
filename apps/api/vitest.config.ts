@@ -28,6 +28,17 @@ export default defineConfig({
           fileParallelism: false,
         },
       },
+      {
+        // Restarts the local OpenSandbox server with a test egress image, so it is run on its own.
+        test: {
+          name: 'tls',
+          include: ['test/**/*.tls.test.ts'],
+          environment: 'node',
+          testTimeout: 180_000,
+          hookTimeout: 300_000,
+          fileParallelism: false,
+        },
+      },
     ],
   },
 });
