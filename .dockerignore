@@ -1,0 +1,27 @@
+# Build contexts must never see private material, secrets or host artifacts.
+_incorta-local/
+docs/design-reference/
+.git/
+.github/
+.claude/
+.vscode/
+.idea/
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+**/node_modules/
+**/dist/
+**/coverage/
+**/*.log
+logs/
+traces/
+tmp/
+test-results/

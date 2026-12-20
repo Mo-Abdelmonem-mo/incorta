@@ -1,0 +1,46 @@
+# Private local material: assignment brief, operating notes, design references
+/_incorta-local/
+/docs/design-reference/
+
+# Secrets and credentials. Only reviewed placeholder-only .env.example files are tracked.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+secrets/
+credentials*.json
+
+# Local assistant and IDE settings
+.claude/
+.cursor/
+.vscode/
+.idea/
+.antigravity/
+*.code-workspace
+
+# Dependencies and build output
+node_modules/
+.pnpm-store/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+
+# Logs, traces and temporary artifacts
+*.log
+logs/
+traces/
+tmp/
+.tmp/
+test-results/
+playwright-report/
+gitleaks-report*
+.DS_Store
+Thumbs.db
