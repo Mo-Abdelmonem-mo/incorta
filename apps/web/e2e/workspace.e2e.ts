@@ -11,7 +11,10 @@ const REPLY = 'Hello from the scripted provider.';
 
 const SHOTS = fileURLToPath(new URL('../../../docs/screenshots/', import.meta.url));
 mkdirSync(SHOTS, { recursive: true });
-const shot = (page: Page, name: string): Promise<Buffer> => page.screenshot({ path: `${SHOTS}${name}.png` });
+/** Screenshots are rewritten only when asked for (`SCREENSHOTS=1`), so a test run leaves the tree clean. */
+const shot = async (page: Page, name: string): Promise<void> => {
+  if (process.env['SCREENSHOTS'] === '1') await page.screenshot({ path: `${SHOTS}${name}.png` });
+};
 
 /** WCAG 2.x A and AA rules that axe can check automatically, on the app's own markup. */
 async function expectNoAccessibilityViolations(page: Page): Promise<void> {
@@ -59,9 +62,10 @@ test.afterEach(async ({ page }) => {
 });
 
 test('builds a page: reasoning, tool calls, files, viewer and live preview', async ({ page, context }) => {
-  const previewRequests: Array<{ url: string; cookie: string | undefined }> = [];
+  // Every request the browser makes, with the headers it really sent (cookies included).
+  const sent: Array<Promise<{ url: string; cookie: string | undefined }>> = [];
   page.on('request', (request) => {
-    if (request.url().startsWith('http://127.0.0.1:')) previewRequests.push({ url: request.url(), cookie: request.headers()['cookie'] });
+    sent.push(request.allHeaders().then((headers) => ({ url: request.url(), cookie: headers['cookie'] }), () => ({ url: request.url(), cookie: undefined })));
   });
 
   await page.goto('/');
@@ -86,10 +90,24 @@ test('builds a page: reasoning, tool calls, files, viewer and live preview', asy
   const frame = page.locator('iframe[title="Application preview"]');
   expect(await frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
   expect(await frame.getAttribute('src')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
-  expect(previewRequests.length).toBeGreaterThan(0);
-  expect(previewRequests.filter((request) => request.cookie !== undefined)).toEqual([]);
-  const session = (await context.cookies()).filter((cookie) => cookie.domain !== 'localhost');
-  expect(session).toEqual([]);
+  // The agent's page asks the app's API for the user's chats, with credentials.
+  const previewFrame = page.frames().find((candidate) => candidate.url().startsWith('http://127.0.0.1:'));
+  const appOrigin = new URL(page.url()).origin;
+  const stolen = await previewFrame?.evaluate(
+    (url) => fetch(url, { credentials: 'include' }).then(async (response) => `answered ${String(response.status)} ${await response.text()}`, () => 'refused'),
+    `${appOrigin}/api/chats`,
+  );
+  expect(stolen).toBe('refused');
+
+  const requests = await Promise.all(sent);
+  // The check can see cookies: the app's own API requests carry the session.
+  expect(requests.some((request) => request.url.startsWith(`${appOrigin}/api/`) && request.cookie !== undefined)).toBe(true);
+  // Nothing sent to the agent's page carried a cookie, and the page's own request to the API carried none.
+  const toPreview = requests.filter((request) => request.url.startsWith('http://127.0.0.1:'));
+  expect(toPreview.length).toBeGreaterThan(0);
+  expect(toPreview.filter((request) => request.cookie !== undefined)).toEqual([]);
+  expect(requests.filter((request) => request.url === `${appOrigin}/api/chats` && request.cookie === undefined).length).toBeGreaterThan(0);
+  expect((await context.cookies()).filter((cookie) => cookie.domain !== 'localhost')).toEqual([]);
   await shot(page, '02-turn-with-tools-and-preview');
   await expectNoAccessibilityViolations(page);
 

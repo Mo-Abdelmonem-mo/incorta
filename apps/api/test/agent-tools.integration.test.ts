@@ -119,6 +119,8 @@ describe('Claude Code reasoning and tool calls through the harness, with a scrip
     const requests = agentRequests();
     // Thinking and Write, then Bash, then the final text: one request each.
     expect(requests).toHaveLength(3);
+    // The agent was told where the preview port is and that nothing can be installed.
+    expect(provider.modelRequests().find((request) => request.body.includes('"tools":[{'))?.body).toContain('serve it on 0.0.0.0:8080');
     const tools = new Map(requests[0]?.tools?.map((tool) => [tool.name, tool.input_schema]));
     expect(tools.get('Write')?.required).toEqual(['file_path', 'content']);
     expect(tools.get('Bash')?.required).toEqual(['command']);

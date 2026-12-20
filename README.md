@@ -68,7 +68,7 @@ at least its reservation against the limit, so they are accounting, not actual c
 cap at the provider. Also bound each key at the provider: a dedicated key on a
 prepaid balance with automatic top-up off, or a project budget that is confirmed to block
 requests and not merely alert. That is the only limit code running in a sandbox cannot get
-around. See [DECISIONS.md](DECISIONS.md), choice 13.
+around. See [DECISIONS.md](DECISIONS.md), choice 11.
 
 ## Architecture
 

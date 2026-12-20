@@ -44,6 +44,23 @@ describe('markdown from the model', () => {
   });
 });
 
+describe('links to this computer in model output', () => {
+  const render = (markdown: string): string => renderToStaticMarkup(<MessageResponse>{markdown}</MessageResponse>);
+
+  it('are shown as text, because the session cookie would follow them to a sandbox preview port', () => {
+    const html = render(
+      ['[open](http://localhost:40827/api/x)', '[b](http://LOCALHOST:1/api)', '[c](http://127.0.0.1:40827/)', '[d](http://2130706433/)', '[e](http://[::1]:9/)', '<a href="http://localhost:5/api">raw</a>'].join('\n\n'),
+    );
+    // Streamdown renders a link as a button carrying the address; none is left for these.
+    expect(html).not.toMatch(/<a\b|data-href|href=/i);
+    expect(html).toContain('open');
+  });
+
+  it('leaves ordinary links alone', () => {
+    expect(render('[docs](https://example.com/localhost)')).toContain('data-href="https://example.com/localhost"');
+  });
+});
+
 describe('isOwnAttachment', () => {
   it('accepts only attachment URLs of the same chat', () => {
     expect(isOwnAttachment({ url: `/api/chats/${CHAT}/attachments/0f0f0f0f-0000-4000-8000-00000000000a` }, CHAT)).toBe(true);

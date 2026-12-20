@@ -42,13 +42,14 @@ in [docs/screenshots](docs/screenshots).
   WCAG; no screen reader was used and 200% zoom was not checked.
 
 **Preview isolation.** The preview frame loads from `127.0.0.1:<port>`, sandboxed without
-same-origin rights. The browser test asserts that no request to the preview carried a cookie
-and that the session cookie exists for `localhost` only. The API refuses any origin other than
-`http://localhost:<port>`.
+same-origin rights. The browser test reads the headers the browser really sent: the app's own
+API requests carry the session cookie, no request to the preview does, and a credentialed
+request from inside the agent's page to the app's API is refused and carries no cookie. The API
+refuses any origin other than `http://localhost:<port>`.
 
 **Workspace API** (backend and integration tests): another user gets 404 for sandbox status,
-files and attachments. Paths with `..`, absolute paths, a symlink pointing out of the workspace,
-a symlinked directory and a missing file are all refused the same way. Files come back as JSON;
+files and attachments. A path that leaves the workspace by `..` is refused as invalid; a symlink
+pointing out of the workspace and a missing file both answer "not found". Files come back as JSON;
 SVG and HTML are text, only PNG, JPEG, GIF and WebP (judged by content) are shown as images.
 Uploads over 5 MB, empty uploads, a fifth file on one message and a ninth unsent file are
 refused; hostile file names are reduced to a safe set; an attachment is never served as a page.
@@ -128,6 +129,12 @@ Still open:
 - **Provider-side hard caps were read about, not tried.** Both providers document limits that
   block requests, both monthly, neither exact under concurrency. The wording must be re-read on
   the provider's pages when the key is created.
+- **Cookies ignore ports.** A preview is also reachable as `localhost:<port>`. If a user opens
+  `http://localhost:<preview port>/api/...` by hand, the browser sends the session cookie to the
+  agent's server. Links to this machine in model output are not clickable for that reason, but
+  an agent can still ask the user to type one. The cookie alone is of no use from inside a
+  sandbox (it cannot reach the API). Closing this needs previews on a separate registrable
+  domain, or a session that is not a cookie.
 - The preview port is open to anything on this machine. Previews are untrusted pages; the frame
   is sandboxed and holds no session, but a preview can show anything, including a fake login.
 - Attachments uploaded and then removed from a draft stay in the database for 24 hours.
@@ -154,7 +161,7 @@ Still open:
 - OpenCode in the browser (covered by integration tests only).
 - Firefox and Safari. A screen reader. 200% zoom. 768 px and 1024 px widths.
 - A start from a fresh clone on a second machine. Native Linux Docker.
-- A real application build inside a sandbox: there is no package registry access (decision 19).
+- A real application build inside a sandbox: there is no package registry access (decision 4).
 
 ## Not built
 

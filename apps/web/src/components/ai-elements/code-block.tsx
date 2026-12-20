@@ -141,11 +141,10 @@ const tokensCache = new Map<string, TokenizedCode>();
 // Subscribers for async token updates
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
 
-const getTokensCacheKey = (code: string, language: BundledLanguage) => {
-  const start = code.slice(0, 100);
-  const end = code.length > 100 ? code.slice(-100) : "";
-  return `${language}:${code.length}:${start}:${end}`;
-};
+// Changed from upstream: the key is the whole text. Upstream keys on the length and the first
+// and last 100 characters, so two tool outputs that differ only in the middle showed as one.
+const getTokensCacheKey = (code: string, language: BundledLanguage) =>
+  `${language}:${code}`;
 
 const getHighlighter = (
   language: BundledLanguage
@@ -226,6 +225,11 @@ export const highlightCode = (
 
       // Cache the result
       tokensCache.set(tokensCacheKey, tokenized);
+      // Changed from upstream: bounded, oldest first, so a long session does not keep every output.
+      if (tokensCache.size > 200) {
+        const oldest = tokensCache.keys().next().value;
+        if (oldest !== undefined) tokensCache.delete(oldest);
+      }
 
       // Notify all subscribers
       const subs = subscribers.get(tokensCacheKey);

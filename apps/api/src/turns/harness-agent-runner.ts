@@ -7,7 +7,7 @@ import { toUIMessageStream, type LanguageModelUsage } from 'ai';
 import type { AgentSelection, ProviderId, TokenUsage } from '../agents/catalog.js';
 import type { CredentialPolicy } from '../sandbox/credential-vault-mapping.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
-import { OpenSandboxService, type SandboxAccess } from '../sandbox/opensandbox.service.js';
+import { OpenSandboxService, PREVIEW_PORT, type SandboxAccess } from '../sandbox/opensandbox.service.js';
 import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest, PendingQuestion } from './agent-runner.js';
 
 /**
@@ -39,6 +39,13 @@ function addUsage(total: TokenUsage | undefined, usage: LanguageModelUsage): Tok
   };
 }
 
+/** What an agent cannot find out by looking around, and needs to know to be useful here. */
+export const WORKSPACE_INSTRUCTIONS = [
+  'You are working in an isolated sandbox. Keep the project in /workspace.',
+  `The user sees a live preview of whatever listens on port ${PREVIEW_PORT}. To show an app, serve it on 0.0.0.0:${PREVIEW_PORT} and leave it running in the background.`,
+  'There is no internet access and no package registry: npm install and similar commands fail. Build with Node.js and what is already installed, and say so when a request needs a package you cannot install.',
+].join('\n');
+
 /**
  * Runs a turn with a real coding agent in the chat's OpenSandbox sandbox, through the AI SDK
  * harness.
@@ -65,6 +72,7 @@ export class HarnessAgentRunner implements AgentRunner {
       const agent = new HarnessAgent({
         harness: this.harness(selection, request.apiKey, standIn),
         model: selection.agent.id === 'opencode' ? `${selection.provider.id}/${selection.model.id}` : selection.model.id,
+        instructions: WORKSPACE_INSTRUCTIONS,
       });
       const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
       const session = await agent.createSession({

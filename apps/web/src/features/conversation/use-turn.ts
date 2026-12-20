@@ -170,6 +170,11 @@ export function useTurn(chatId: string, opened: OpenChat, { onSettled, onRejecte
       // Aborting the fetch alone would leave the agent running: the server is told to stop.
       if (id !== undefined) await stopTurn(chatId, id);
       await abortStream();
+      // Pressed before the server had created the turn: it may exist now, and must not run on.
+      if (id === undefined) {
+        const late = (await openChat(chatId)).activeTurn?.id;
+        if (late !== undefined) await stopTurn(chatId, late);
+      }
       await sync.current();
     } catch (error) {
       if (alive.current) setNotice({ message: `The turn could not be stopped. ${describeError(error)}`, canReconnect: false });

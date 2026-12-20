@@ -105,7 +105,7 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     await sandbox.destroy().catch(() => undefined);
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    // Back to the pinned, unmodified egress image.
+    // Back to the egress image without the test authority.
     await restartOpenSandbox();
     await run('docker', ['image', 'rm', TEST_IMAGE]).catch(() => undefined);
     await rm(work, { recursive: true, force: true });

@@ -122,7 +122,8 @@ export const ToolInput = ({ className, input, ...props }: ToolInputProps) => (
       Parameters
     </h4>
     <div className="rounded-md bg-muted/50">
-      <CodeBlock code={JSON.stringify(input, null, 2)} language="json" />
+      {/* Changed from upstream: the input is undefined while it is still streaming. */}
+      <CodeBlock code={JSON.stringify(input ?? null, null, 2)} language="json" />
     </div>
   </div>
 );
@@ -144,7 +145,7 @@ export const ToolOutput = ({
 
   let Output = <div>{output as ReactNode}</div>;
 
-  if (typeof output === "object" && !isValidElement(output)) {
+  if (output !== null && typeof output === "object" && !isValidElement(output)) {
     Output = (
       <CodeBlock code={JSON.stringify(output, null, 2)} language="json" />
     );
