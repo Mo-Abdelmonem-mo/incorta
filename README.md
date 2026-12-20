@@ -3,11 +3,14 @@
 A chat workspace that runs real coding agents (Claude Code, OpenCode) inside isolated
 [OpenSandbox](https://github.com/alibaba/OpenSandbox) containers through the AI SDK harness.
 
-> **Status: backend checkpoint.** Sandboxes, credential containment, chats, streaming turns,
-> stop, questions and recovery are implemented and tested. The real agent CLIs have run complete
-> turns inside sandboxes against a **scripted local stand-in for the provider**. No request has
-> been sent to a real model yet, and the workspace UI is not built.
+> **Status: the workspace works end to end against a scripted provider.** Chats, streaming
+> turns with reasoning and tool calls, stop, refresh recovery, agent questions, the file tree,
+> the live preview and attachments run in the browser against the real API, real sandboxes and
+> the real Claude Code CLI. The model itself is still a **scripted local stand-in**: no request
+> has been sent to a real provider yet, because that needs a key and an approved spending limit.
 > [CURRENT_STATE.md](CURRENT_STATE.md) lists exactly what is proven and what is not.
+
+![The workspace: chats, a turn with reasoning and tool calls, and the live preview](docs/screenshots/02-turn-with-tools-and-preview.png)
 
 ## Run it
 
@@ -19,8 +22,13 @@ pnpm dev
 ```
 
 `pnpm dev` creates `.env` with generated local-only infrastructure secrets, builds the sandbox
-runtime image, starts PostgreSQL, Redis and the OpenSandbox server, then runs the API
-(`http://127.0.0.1:3001/api/health`) and the web app (`http://127.0.0.1:5173`).
+and egress images, starts PostgreSQL, Redis and the OpenSandbox server, then runs the API
+(`http://127.0.0.1:3001/api/health`) and the web app.
+
+Open **`http://localhost:5173`**. Use `localhost`, not `127.0.0.1`: previews of what an agent
+builds are served on `127.0.0.1`, and keeping the app on a different host name is what keeps
+its session cookie away from those pages. To send a message you need a provider key and a
+spending limit in `.env` (next section); without them the app runs and says what is missing.
 
 The first run builds the sandbox image and pulls the runtime images, which takes a few minutes.
 Later runs reuse them.
@@ -33,6 +41,7 @@ Later runs reuse them.
 | `pnpm test:backend` | The API against PostgreSQL and Redis with a scripted agent (needs `pnpm infra:up`) |
 | `pnpm test:integration` | Real sandboxes and real agent CLIs against a scripted provider (needs `pnpm infra:up`, free host port 80) |
 | `pnpm test:tls` | Credential injection over HTTPS; restarts the local OpenSandbox server (free host port 443) |
+| `pnpm test:browser` | The web app in Chromium against the real API, real sandboxes and a scripted provider, with accessibility checks (needs `pnpm infra:up`, free host ports 80, 3901, 5273; first run: `pnpm --filter @incorta/web exec playwright install chromium`) |
 | `pnpm scan:secrets` | Redacted secret scan of staged changes (`--history` for all commits) |
 
 Native Linux Docker: set `OPENSANDBOX_ENDPOINT_HOST` and `OPENSANDBOX_PUBLISH_HOST` in `.env` to
@@ -54,8 +63,9 @@ MAX_TURN_SECONDS=600
 MAX_ACTIVE_TURNS=2
 ```
 
-The limits above are enforced by this application before a turn starts. They are accounting
-based on what the agent reports, so also bound each key at the provider: a dedicated key on a
+The limits above are enforced by this application before a turn starts. Every turn is charged
+at least its reservation against the limit, so they are accounting, not actual cost and not a
+cap at the provider. Also bound each key at the provider: a dedicated key on a
 prepaid balance with automatic top-up off, or a project budget that is confirmed to block
 requests and not merely alert. That is the only limit code running in a sandbox cannot get
 around. See [DECISIONS.md](DECISIONS.md), choice 13.
@@ -65,7 +75,7 @@ around. See [DECISIONS.md](DECISIONS.md), choice 13.
 ```
 Browser (React, Vite)
    │  /api
-NestJS API ── PostgreSQL (users, chats, messages, turns and their cost)
+NestJS API ── PostgreSQL (users, chats, messages, attachments, turns and their charges)
    │        └ Redis (one replayable event stream per turn)
    │  OpenSandbox SDK                       trusted
 ───┼──────────────────────────────────────────────────
@@ -79,7 +89,11 @@ OpenSandbox container, one per chat
 - `apps/api/src/sandbox/` is the heart of the task: the AI SDK harness sandbox interface
   (`HarnessV1NetworkSandboxSession`) implemented on OpenSandbox.
 - `apps/api/src/turns/` is the one turn lifecycle: start, stream, stop, answer, record, recover.
+- `apps/api/src/workspace/` serves sandbox status, the read-only file tree and attachments.
 - `apps/api/src/agents/catalog.ts` lists the allowed agent, provider and model combinations.
+- `apps/web/src/features/` is the UI: `chats` (sidebar), `conversation` (`useChat` on a
+  server-owned turn, AI Elements for messages, reasoning and tools), `workspace` (preview, files).
+- `egress/` rebuilds the credential-holding sidecar with two vulnerable packages replaced.
 - `sandbox/` is the runtime image. Both agent bridges are installed at build time, so a sandbox
   needs no package-registry access when a chat starts.
 - `docker-compose.yml` pins every image by tag and digest and binds every port to `127.0.0.1`.
@@ -93,13 +107,24 @@ Must-haves from the brief:
 
 | Area | Requirement | State |
 |---|---|---|
-| Sandboxes | One OpenSandbox sandbox per chat implementing the harness sandbox interface | Done and tested |
-| Sandboxes | Follow-ups continue the same agent session | Tested with the real CLIs against a scripted provider, including across an API restart |
-| Sandboxes | Sandbox status visible | Not started |
-| Chats | Create, open, rename, delete; stored in PostgreSQL | API done and tested; no UI |
-| Chats | Pick agent and model per chat | API done and tested (Claude Code, OpenCode; Anthropic, OpenAI); no UI |
-| Agent turns | Stream text, reasoning, tool calls; stop; resume; questions | API done and tested offline; not yet run against a real model |
-| Workspace | File tree, live preview, attachments | Preview port reachable from the host; no API or UI |
+| Chats | Sidebar: create, open, rename, delete | Done; browser-tested |
+| Chats | Stored in PostgreSQL; nothing lost on reload or restart | Done; tested (reload in the browser, restart at the API) |
+| Chats | Pick agent and model per chat | Done (Claude Code; OpenCode with Anthropic or OpenAI models) |
+| Agent turns | Stream text, reasoning and tool calls with AI Elements | Done; browser-tested with the real Claude Code CLI and a scripted model |
+| Agent turns | Stop ends the turn cleanly and keeps the partial answer | Done; browser-tested |
+| Agent turns | A refresh mid-answer resumes the stream through Redis | Done; browser-tested, no repeated text |
+| Agent turns | An agent question is shown and answering continues the turn | Done; browser-tested, including across a refresh |
+| Sandboxes | One OpenSandbox sandbox per chat implementing the harness sandbox interface | Done; tested |
+| Sandboxes | Follow-ups continue the same agent session | Done; tested, including across an API restart |
+| Sandboxes | Sandbox status visible (starting, ready, error) | Done; "ready" and "none" seen in browser tests, the others only in code |
+| Workspace | File tree with a read-only viewer | Done; browser-tested |
+| Workspace | Live preview of the dev server | Done; browser-tested |
+| Workspace | Attach an image or file to a message | Done; browser-tested with a text file |
+
+Not yet shown with a live model: everything above ran with the scripted provider.
 
 Stretch goal with groundwork in place: **keys never enter the sandbox** (verified with
 synthetic credentials over HTTP and HTTPS, not yet with a real key).
+
+Numbers so far: a sandbox takes about 20 s to start cold on the test machine. Time to first
+token and cost per turn need a live model and are not measured.

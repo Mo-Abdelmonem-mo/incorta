@@ -47,21 +47,42 @@ untrusted input to the API and the browser.
    between turns and is destroyed with its chat. Cost: one API process only.
 8. **File access is pinned to uid 1000 and fails closed** if the SDK cannot apply that identity.
    The adapter does not restrict paths to `/workspace` because the harness keeps its own state
-   under `$HOME`. The user-facing file API must enforce the workspace root itself (not built yet).
+   under `$HOME`. The user-facing file API enforces the workspace root itself: the path is
+   checked in the API, passed to the sandbox as data (never as command text), and resolved again
+   there through symlinks before anything is read. Files are returned as JSON, never as a page.
 9. **Local-only ports.** Every published port, including sandbox previews, binds to `127.0.0.1`.
 10. **`ws` forced to 8.23.4** through a pnpm override, because the OpenCode adapter pins a version
     with a known memory-exhaustion advisory (GHSA-37g9-w4hg-h9qr). Remove when upstream updates.
-11. **Images pinned by tag and digest, dependencies exact, lockfile committed.** The egress
-    image can be overridden by an environment variable; only the HTTPS test uses that.
+11. **Images pinned by tag and digest, dependencies exact, lockfile committed.** One exception
+    is built locally: the egress sidecar is the pinned upstream image with Brotli and h11 moved
+    to fixed releases, pinned by hash (`egress/Dockerfile`), because it holds the credential and
+    upstream has no fixed release. Cost: we carry a patch until upstream does.
 12. **Git author uses the GitHub no-reply address.**
 13. **Spending is limited by reservation, not by estimate.** A fixed amount is reserved against
-    the provider's limit, under a lock, before a turn starts; the default limit is 0. Afterwards
-    the turn is charged its priced usage, or the reservation when usage is unknown. One turn per
-    chat, a concurrency cap and a deadline bound each reservation. Limit: usage is reported from
-    inside the sandbox, so this is accounting. Only a hard cap at the provider is beyond its reach.
+    the provider's limit, under a lock, before a turn starts; the default limit is 0. Every turn
+    that reached the agent is charged at least its reservation, and more if its priced usage is
+    higher, so an agent that under-reports cannot stretch the limit. Reported usage is stored
+    separately and shown as such. Limit: this is accounting inside the application, not actual
+    cost and not a provider cap. Only a hard cap at the provider is beyond a sandbox's reach.
 14. **Anonymous browser identity.** An HttpOnly, SameSite=Strict cookie whose hash is stored;
     every query is scoped to the owner. A role column is ready for an admin surface. No login yet.
-15. **Plain SQL migrations and `pg`, no ORM.** Five tables do not need one.
+15. **Plain SQL migrations and `pg`, no ORM.** Six tables do not need one.
+16. **Previews load straight from the sandbox, on another site than the app.** The app is served
+    on `localhost` and accepts no other origin; previews are on `127.0.0.1`. The session cookie
+    is host-only, so a page an agent wrote is never sent it, and the preview frame is sandboxed
+    without same-origin rights. Previews are never proxied through the API. Cost: the app must
+    be opened as `localhost`, and anything on this machine can open a preview port.
+17. **Attachments live in PostgreSQL** (5 MB each, four per message), are copied into
+    `/workspace/.attachments` when the turn starts and named in the prompt. This works for every
+    agent and file type; images are not also sent to the model as image input yet.
+18. **A sandbox lives 60 minutes after its last turn began.** Each turn restarts the clock. When
+    it has expired the next turn gets a new, empty sandbox: the conversation is kept, files and
+    the agent's own memory are not.
+19. **Sandboxes have no package-registry access.** An agent can build with what the image holds
+    (Node.js 24, npm, pnpm, git) but `npm install` fails. Opening a registry would also open a
+    way out for data, so it waits for a filtered mirror.
+20. **OpenCode's session-title request is switched off;** its five automatic retries cannot be
+    (hard-coded in OpenCode 1.19.6). The deadline and the reservation bound what they can cost.
 
 ## Known limits
 
