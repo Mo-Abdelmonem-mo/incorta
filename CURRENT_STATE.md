@@ -23,7 +23,7 @@ Against the real OpenSandbox Docker runtime (`pnpm test:integration`, 20 tests):
 - Destroy removes the container; no containers left after the suite.
 
 Offline: lint, typecheck, 16 unit tests, build, dependency audit (no known advisories),
-redacted secret scan of every commit. `GET /api/health` reports PostgreSQL, Redis and
+redacted secret scan of every commit. The same offline checks pass in CI on GitHub. `GET /api/health` reports PostgreSQL, Redis and
 OpenSandbox, and returns 503 without crashing when one is down.
 
 ## Not verified
@@ -31,7 +31,6 @@ OpenSandbox, and returns 503 without crashing when one is down.
 - **Any real agent turn.** Blocked: no provider key is configured and no spending limit has been
   approved. Until then streaming, tool events, session continuity, agent questions, stop and
   stream resume are unproven.
-- CI has not run yet (workflow added in this milestone).
 - Vulnerability scan of the sandbox image.
 - Native Linux Docker.
 
