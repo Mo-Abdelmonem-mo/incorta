@@ -1,0 +1,4 @@
+# Applied by the OpenSandbox runtime (execd) to every command it launches in the sandbox:
+# drops all effective capabilities, sets no_new_privs and installs a syscall denylist.
+[hardening]
+enabled = true

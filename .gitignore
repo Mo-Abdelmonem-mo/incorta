@@ -44,3 +44,6 @@ playwright-report/
 gitleaks-report*
 .DS_Store
 Thumbs.db
+
+# Generated sandbox image build context
+/sandbox/.bootstrap/
