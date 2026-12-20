@@ -28,7 +28,7 @@ describe('agent turns through the harness, with a scripted provider', () => {
     OPENAI_SPEND_LIMIT_USD: '5',
   });
   const provider = new ScriptedProvider();
-  const newRunner = () => new HarnessAgentRunner(sandboxes, { anthropic: { origin: STAND_IN_ORIGIN }, openai: { origin: STAND_IN_ORIGIN } });
+  const newRunner = () => new HarnessAgentRunner(sandboxes, config, { anthropic: { origin: STAND_IN_ORIGIN }, openai: { origin: STAND_IN_ORIGIN } });
   let api: TestApi;
   let user: TestUser;
   const chatIds: string[] = [];

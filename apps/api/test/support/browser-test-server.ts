@@ -32,7 +32,7 @@ try {
 const provider = new ScriptedProvider();
 await provider.start();
 await resetTestData(config);
-const api = await startApi(config, new HarnessAgentRunner(sandboxes, { anthropic: { origin: STAND_IN_ORIGIN } }), port);
+const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { anthropic: { origin: STAND_IN_ORIGIN } }), port);
 console.log(`Browser-test API listening on ${api.url}`);
 
 let stopping = false;

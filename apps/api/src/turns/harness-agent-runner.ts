@@ -5,6 +5,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
 import { toUIMessageStream, type LanguageModelUsage } from 'ai';
 import type { AgentSelection, ProviderId, TokenUsage } from '../agents/catalog.js';
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import type { CredentialPolicy } from '../sandbox/credential-vault-mapping.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { OpenSandboxService, PREVIEW_PORT, type SandboxAccess } from '../sandbox/opensandbox.service.js';
@@ -40,11 +41,15 @@ function addUsage(total: TokenUsage | undefined, usage: LanguageModelUsage): Tok
 }
 
 /** What an agent cannot find out by looking around, and needs to know to be useful here. */
-export const WORKSPACE_INSTRUCTIONS = [
-  'You are working in an isolated sandbox. Keep the project in /workspace.',
-  `The user sees a live preview of whatever listens on port ${PREVIEW_PORT}. To show an app, serve it on 0.0.0.0:${PREVIEW_PORT} and leave it running in the background.`,
-  'There is no internet access and no package registry: npm install and similar commands fail. Build with Node.js and what is already installed, and say so when a request needs a package you cannot install.',
-].join('\n');
+export function workspaceInstructions(packageMirror: boolean): string {
+  return [
+    'You are working in an isolated sandbox. Keep the project in /workspace.',
+    `The user sees a live preview of whatever listens on port ${PREVIEW_PORT}. To show an app, serve it on 0.0.0.0:${PREVIEW_PORT} and leave it running in the background.`,
+    packageMirror
+      ? 'There is no internet access. npm and pnpm can install published packages through a read-only mirror that is already configured; git, URL and GitHub dependencies, downloads and publishing do not work. Say so when a request needs something you cannot fetch.'
+      : 'There is no internet access and no package registry: npm install and similar commands fail. Build with Node.js and what is already installed, and say so when a request needs a package you cannot install.',
+  ].join('\n');
+}
 
 /**
  * Runs a turn with a real coding agent in the chat's OpenSandbox sandbox, through the AI SDK
@@ -59,6 +64,7 @@ export const WORKSPACE_INSTRUCTIONS = [
 export class HarnessAgentRunner implements AgentRunner {
   constructor(
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Optional() @Inject(PROVIDER_STAND_INS) private readonly standIns: ProviderStandIns = {},
   ) {}
 
@@ -73,8 +79,9 @@ export class HarnessAgentRunner implements AgentRunner {
       const agent = new HarnessAgent({
         harness: this.harness(selection, request.apiKey, standIn),
         model: selection.agent.id === 'opencode' ? `${selection.provider.id}/${selection.model.id}` : selection.model.id,
-        instructions:
-          request.instructions === undefined ? WORKSPACE_INSTRUCTIONS : `${WORKSPACE_INSTRUCTIONS}\n\n${request.instructions}`,
+        instructions: [workspaceInstructions(this.config.sandbox.packageRegistry !== undefined), request.instructions]
+          .filter((part) => part !== undefined)
+          .join('\n\n'),
       });
       const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
       const session = await agent.createSession({

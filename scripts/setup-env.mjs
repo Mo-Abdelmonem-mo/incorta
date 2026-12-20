@@ -1,5 +1,6 @@
 // Creates .env from .env.example and fills the local-only infrastructure secrets.
 // Existing values are kept, so the script is safe to run again. No value is printed.
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,23 @@ const examplePath = fileURLToPath(new URL('.env.example', root));
 const envPath = fileURLToPath(new URL('.env', root));
 
 const PLACEHOLDER = 'GENERATE_ME';
+const DETECT = 'DETECT_ME';
+// Any small image that is already pinned for the stack and has `getent`.
+const PROBE_IMAGE = 'postgres:18.1-alpine@sha256:aa6eb304ddb6dd26df23d05db4e5cb05af8951cda3e0dc57731b771e0ef4ab29';
+
+/** The IPv4 address containers on the default bridge use to reach this host. Empty when Docker cannot tell. */
+function hostAddressSeenFromContainers() {
+  try {
+    const output = execFileSync(
+      'docker',
+      ['run', '--rm', '--add-host', 'host.docker.internal:host-gateway', '--entrypoint', 'getent', PROBE_IMAGE, 'ahostsv4', 'host.docker.internal'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 120_000 },
+    );
+    return /^(\d{1,3}(?:\.\d{1,3}){3})\s/m.exec(output)?.[1] ?? '';
+  } catch {
+    return '';
+  }
+}
 
 function parse(text) {
   const values = new Map();
@@ -31,7 +49,13 @@ const lines = readFileSync(examplePath, 'utf8')
     const [, key, exampleValue] = match;
     templateKeys.add(key);
     const current = existing.get(key);
-    if (current !== undefined && current !== PLACEHOLDER) return `${key}=${current}`;
+    if (current !== undefined && current !== PLACEHOLDER && current !== DETECT) return `${key}=${current}`;
+    if (exampleValue === DETECT) {
+      const address = hostAddressSeenFromContainers();
+      const registryPort = existing.get('REGISTRY_PORT') ?? '4873';
+      generated.push(address === '' ? `${key} (not detected, left empty)` : key);
+      return `${key}=${address === '' ? '' : `http://${address}:${registryPort}`}`;
+    }
     if (exampleValue !== PLACEHOLDER) return line;
     generated.push(key);
     return `${key}=${randomBytes(24).toString('hex')}`;

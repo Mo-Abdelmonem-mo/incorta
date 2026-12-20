@@ -21,6 +21,13 @@ const envSchema = z.object({
   OPENSANDBOX_PORT: port.default(8090),
   OPENSANDBOX_API_KEY: z.string().min(1),
   SANDBOX_IMAGE: z.string().min(1).default('incorta-sandbox:local'),
+  // Where sandboxes reach the read-only package mirror. A port can only be allowed on an
+  // address, never on a name, so this must be `http://<IPv4 address>:<port>`. Empty: no mirror.
+  PACKAGE_REGISTRY_URL: z
+    .string()
+    .optional()
+    .transform((value) => (value === undefined || value.trim() === '' ? undefined : value.trim()))
+    .refine((value) => value === undefined || /^http:\/\/(\d{1,3}\.){3}\d{1,3}:\d{2,5}$/.test(value)),
   ANTHROPIC_API_KEY: optionalSecret,
   OPENAI_API_KEY: optionalSecret,
   // No limit configured means no spending is allowed.
@@ -56,6 +63,8 @@ export interface AppConfig {
     /** Hard limits applied to every sandbox container. */
     resource: { cpu: string; memory: string };
     timeoutSeconds: number;
+    /** The read-only package mirror sandboxes may reach, and nothing else at that address. */
+    packageRegistry: { url: string; address: string; port: number } | undefined;
   };
   providers: Record<ProviderId, ProviderSettings>;
   turns: {
@@ -92,6 +101,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid or missing configuration: ${names}. Run \`pnpm setup:env\`.`);
   }
   const values = parsed.data;
+  const registry = values.PACKAGE_REGISTRY_URL === undefined ? undefined : new URL(values.PACKAGE_REGISTRY_URL);
   return {
     apiPort: values.API_PORT,
     // Only `localhost`: sandbox previews are published on 127.0.0.1, and cookies ignore the
@@ -108,6 +118,8 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       image: values.SANDBOX_IMAGE,
       resource: { cpu: '1', memory: '2Gi' },
       timeoutSeconds: 60 * 60,
+      packageRegistry:
+        registry === undefined ? undefined : { url: registry.origin, address: registry.hostname, port: Number(registry.port) },
     },
     providers: {
       anthropic: {

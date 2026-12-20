@@ -60,7 +60,7 @@ describe('Claude Code reasoning and tool calls through the harness, with a scrip
   beforeAll(async () => {
     await provider.start();
     await resetTestData(config);
-    api = await startApi(config, new HarnessAgentRunner(sandboxes, { anthropic: { origin: STAND_IN_ORIGIN } }));
+    api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { anthropic: { origin: STAND_IN_ORIGIN } }));
     user = await TestUser.signIn(api.url);
   });
 

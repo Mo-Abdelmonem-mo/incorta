@@ -31,6 +31,7 @@ export class OpenSandboxService {
   }
 
   async create(access: SandboxAccess, abortSignal?: AbortSignal): Promise<OpenSandboxSession> {
+    const registry = this.config.sandbox.packageRegistry;
     const sandbox = await Sandbox.create({
       connectionConfig: this.connection,
       image: this.config.sandbox.image,
@@ -39,8 +40,23 @@ export class OpenSandboxService {
       readyTimeoutSeconds: 120,
       networkPolicy: {
         defaultAction: 'deny',
-        egress: access.allowedHosts.map((target) => ({ action: 'allow' as const, target })),
+        egress: [
+          ...access.allowedHosts.map((target) => ({ action: 'allow' as const, target })),
+          // One port on one address: the package mirror, and no other service on that host.
+          ...(registry === undefined ? [] : [{ action: 'allow' as const, target: registry.address, ports: [registry.port] }]),
+        ],
       },
+      ...(registry === undefined
+        ? {}
+        : {
+            env: {
+              npm_config_registry: `${registry.url}/`,
+              // The mirror is read-only: these would only produce refused requests.
+              npm_config_audit: 'false',
+              npm_config_fund: 'false',
+              npm_config_update_notifier: 'false',
+            },
+          }),
       // Real credentials are injected by the egress sidecar, outside the workload.
       credentialProxy: { enabled: true },
       ...(abortSignal === undefined ? {} : { signal: abortSignal }),
