@@ -48,8 +48,10 @@ configs:
       mode = "direct"
 
       [egress]
-      # Overridden only by the HTTPS credential test, which adds a throwaway test authority.
-      image = "${OPENSANDBOX_EGRESS_IMAGE:-opensandbox/egress:release-1.3.1@sha256:848590c0e39639f6054337834b200bbc610e3cb3a0769bad5faf978b2956c9dd}"
+      # Built by `pnpm egress:build` from egress/Dockerfile: the upstream image pinned by digest,
+      # with two vulnerable Python packages replaced. Overridden only by the HTTPS credential
+      # test, which adds a throwaway test authority on top of it.
+      image = "${OPENSANDBOX_EGRESS_IMAGE:-incorta-egress:local}"
       # dns+nft enforces IP rules as well as DNS and is required for the Credential Vault.
       mode = "dns+nft"
       readiness_timeout_seconds = 60.0

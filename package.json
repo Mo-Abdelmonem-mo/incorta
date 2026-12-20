@@ -8,7 +8,7 @@
   },
   "scripts": {
     "setup:env": "node scripts/setup-env.mjs",
-    "infra:up": "node scripts/setup-env.mjs && pnpm sandbox:build && docker compose up -d --wait",
+    "infra:up": "node scripts/setup-env.mjs && pnpm sandbox:build && pnpm egress:build && docker compose up -d --wait",
     "infra:down": "docker compose down",
     "dev": "pnpm infra:up && pnpm --parallel --recursive dev",
     "build": "pnpm --recursive build",
@@ -19,6 +19,7 @@
     "test:integration": "pnpm --filter @incorta/api test:integration",
     "test:tls": "pnpm --filter @incorta/api test:tls",
     "scan:secrets": "node scripts/secret-scan.mjs",
+    "egress:build": "docker build --tag incorta-egress:local egress",
     "sandbox:build": "pnpm --filter @incorta/api exec tsx scripts/export-harness-bootstrap.ts && docker build --tag incorta-sandbox:local sandbox"
   },
   "devDependencies": {

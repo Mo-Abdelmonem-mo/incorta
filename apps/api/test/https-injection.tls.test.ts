@@ -51,6 +51,8 @@ async function restartOpenSandbox(egressImage?: string): Promise<void> {
 
 describe('credential injection over HTTPS with a controlled TLS fixture', () => {
   const seen: Array<{ method: string; path: string; credential: string | undefined }> = [];
+  /** The Host header of each request the server received. */
+  const hosts: Array<string | undefined> = [];
   let work: string;
   let server: Server;
   let sandbox: OpenSandboxSession;
@@ -80,6 +82,7 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
 
     server = createServer({ key: await material('trusted-key.pem'), cert: await material('trusted-cert.pem') }, (incoming, response) => {
       const credential = incoming.headers['x-api-key'];
+      hosts.push(incoming.headers.host);
       seen.push({
         method: incoming.method ?? '',
         path: (incoming.url ?? '').split('?')[0] ?? '',
@@ -129,6 +132,17 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     // A known limit of the sidecar, recorded here so that a change in it is noticed. It is why
     // the broker only acts on the one provider path that is known not to return the key.
     expect(await request('POST', '/v1/messages?echo-in-body', PLACEHOLDER)).toContain(`echo ${CANARY}`);
+  });
+
+  it('does not inject into a request that names another site in its Host header', async () => {
+    // The TLS connection is made to the allowed host, but the request asks for another site.
+    const output = await sh(
+      sandbox,
+      `node -e "const r=require('https').request({host:'${HOST}',servername:'${HOST}',path:'/v1/messages',method:'POST',headers:{host:'other.example','x-api-key':'${PLACEHOLDER}'}},s=>{s.resume();console.log('status',s.statusCode)});r.on('error',e=>console.log('failed',e.code??e.message));r.end()"`,
+    );
+    // Passed on, but with the placeholder: a server sharing an address with the provider is not sent the key.
+    expect(output).toBe('status 200');
+    expect([hosts.at(-1), seen.at(-1)?.credential]).toEqual(['other.example', PLACEHOLDER]);
   });
 
   it('stops injecting once the credential is revoked', async () => {
