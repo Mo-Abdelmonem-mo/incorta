@@ -59,9 +59,11 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
     this.ports = options.ports;
     this.allowedHosts = new Set(options.allowedHosts);
     this.brokeredScheme = options.brokeredScheme ?? 'https';
-    this.files =
-      options.sandbox.files.withIdentity?.(SANDBOX_USER.uid, SANDBOX_USER.gid) ??
-      options.sandbox.files;
+    if (options.sandbox.files.withIdentity === undefined) {
+      // Without it file operations would run as root. Refuse rather than widen privileges.
+      throw new Error('This OpenSandbox runtime cannot perform file operations as the sandbox user.');
+    }
+    this.files = options.sandbox.files.withIdentity(SANDBOX_USER.uid, SANDBOX_USER.gid);
     this.description =
       `Isolated Linux container. Work inside ${WORKSPACE_ROOT}. ` +
       'A web server listening on port 8080 is shown to the user as the live preview. ' +
@@ -222,16 +224,26 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
       scheme: this.brokeredScheme,
     });
     if (request.bindings.length === 0) return;
+    const vault = this.sandbox.credentialVault;
     try {
-      await this.sandbox.credentialVault.create(request);
+      await vault.create(request);
+      return;
     } catch (error) {
-      // A vault already exists for this sandbox: replace the same-named entries in place.
       if (!(error instanceof SandboxApiException) || error.statusCode !== 409) throw error;
-      await this.sandbox.credentialVault.patch({
-        credentials: { upsert: request.credentials },
-        bindings: { upsert: request.bindings },
-      });
     }
+    // A vault already exists: replace entries with the same name and add the rest.
+    const [credentialNames, bindingNames] = await Promise.all([
+      vault.listCredentials().then((items) => new Set(items.map((item) => item.name))),
+      vault.listBindings().then((items) => new Set(items.map((item) => item.name))),
+    ]);
+    const split = <T extends { name: string }>(items: T[], existing: ReadonlySet<string>) => ({
+      add: items.filter((item) => !existing.has(item.name)),
+      replace: items.filter((item) => existing.has(item.name)),
+    });
+    await vault.patch({
+      credentials: split(request.credentials, credentialNames),
+      bindings: split(request.bindings, bindingNames),
+    });
   };
 
   /** Pauses the container. Its filesystem and identity are kept for a later resume. */
