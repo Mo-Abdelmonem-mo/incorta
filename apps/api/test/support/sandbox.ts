@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { ConnectionConfig, Sandbox } from '@alibaba-group/opensandbox';
 import { loadAppConfig } from '../../src/config/app-config.js';
 import type { OpenSandboxSession } from '../../src/sandbox/opensandbox-session.js';
@@ -40,6 +42,34 @@ export async function credentialRules(
 export async function sh(session: OpenSandboxSession, command: string): Promise<string> {
   const result = await session.run({ command });
   return result.stdout.trim();
+}
+
+/** Host ports of the local OpenSandbox API, PostgreSQL and Redis: real listeners to probe. */
+export const HOST_SERVICE_PORTS: ReadonlyArray<number> = [
+  Number(config.openSandbox.domain.split(':')[1]),
+  Number(new URL(config.databaseUrl).port),
+  Number(new URL(config.redisUrl).port),
+];
+
+/** A Node one-liner that prints `<port> OPEN` or `<port> CLOSED <reason>` for each TCP port. */
+export function tcpProbeCommand(host: string, ports: ReadonlyArray<number>): string {
+  const script =
+    `Promise.all(${JSON.stringify(ports)}.map(p=>new Promise(d=>{` +
+    `const s=require('net').connect({host:${JSON.stringify(host)},port:p,timeout:5000},()=>{s.destroy();d(p+' OPEN')});` +
+    `s.on('error',e=>d(p+' CLOSED '+e.code));s.on('timeout',()=>{s.destroy();d(p+' CLOSED TIMEOUT')})})))` +
+    `.then(l=>console.log(l.join('\\n')))`;
+  return `node -e ${JSON.stringify(script)}`;
+}
+
+/**
+ * Runs a shell command in a plain container of the sandbox image, outside OpenSandbox and
+ * without any egress policy. Used as the control for "blocked" results.
+ */
+export async function runUnrestricted(command: string): Promise<string> {
+  const { stdout } = await promisify(execFile)('docker', [
+    'run', '--rm', '--entrypoint', 'sh', config.sandbox.image, '-c', command,
+  ]);
+  return stdout.trim();
 }
 
 /** First line of every probe report: proves the probe itself can make a request. */

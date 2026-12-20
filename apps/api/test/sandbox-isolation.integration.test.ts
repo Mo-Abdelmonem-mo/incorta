@@ -2,7 +2,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PREVIEW_PORT } from '../src/sandbox/opensandbox.service.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
-import { parseProbe, PROBE_CONTROL, probeCommand, sandboxes, sh } from './support/sandbox.js';
+import {
+  HOST_SERVICE_PORTS,
+  parseProbe,
+  PROBE_CONTROL,
+  probeCommand,
+  runUnrestricted,
+  sandboxes,
+  sh,
+  tcpProbeCommand,
+} from './support/sandbox.js';
 
 describe('sandbox isolation', () => {
   let first: OpenSandboxSession;
@@ -59,6 +68,19 @@ describe('sandbox isolation', () => {
     expect(probe.control).toBe(PROBE_CONTROL);
     expect(probe.results).toHaveLength(7);
     expect(probe.results.filter((line) => line.includes(' BLOCKED '))).toHaveLength(7);
+  });
+
+  it('cannot open the host services that an unrestricted container can', async () => {
+    // Control: a container without an egress policy reaches the OpenSandbox API, PostgreSQL and Redis.
+    const hostIp = await runUnrestricted("getent hosts host.docker.internal | awk '{print $1}'");
+    expect(hostIp).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+    const open = HOST_SERVICE_PORTS.map((port) => `${port} OPEN`);
+    expect((await runUnrestricted(tcpProbeCommand(hostIp, HOST_SERVICE_PORTS))).split('\n')).toEqual(open);
+
+    // The same address and ports from inside a sandbox, by IP so that DNS blocking plays no part.
+    const fromSandbox = (await sh(first, tcpProbeCommand(hostIp, HOST_SERVICE_PORTS))).split('\n');
+    expect(fromSandbox).toHaveLength(HOST_SERVICE_PORTS.length);
+    for (const line of fromSandbox) expect(line).toMatch(/^\d+ CLOSED /);
   });
 
   it('does not let the workload change its own egress policy or read the credential vault', async () => {
