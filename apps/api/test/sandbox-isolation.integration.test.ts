@@ -4,6 +4,7 @@ import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
 import {
   HOST_SERVICE_PORTS,
+  inspectContainer,
   parseProbe,
   PROBE_CONTROL,
   probeCommand,
@@ -68,6 +69,33 @@ describe('sandbox isolation', () => {
     expect(probe.control).toBe(PROBE_CONTROL);
     expect(probe.results).toHaveLength(7);
     expect(probe.results.filter((line) => line.includes(' BLOCKED '))).toHaveLength(7);
+  });
+
+  it('is confined by the container runtime, as configured on the host', async () => {
+    const { Config, HostConfig, Mounts } = await inspectContainer(first.id);
+    expect(Config.User).toBe('node');
+    expect(HostConfig.Privileged).toBe(false);
+    expect(HostConfig.CapAdd ?? []).toEqual([]);
+    // Every capability is dropped; the runtime also names NET_ADMIN explicitly.
+    expect(HostConfig.CapDrop).toContain('ALL');
+    expect(HostConfig.SecurityOpt).toEqual(['no-new-privileges=true']);
+    expect(HostConfig.Devices ?? []).toEqual([]);
+    // One CPU, 2 GiB and 512 processes.
+    expect(HostConfig.NanoCpus).toBe(1_000_000_000);
+    expect(HostConfig.Memory).toBe(2 * 1024 ** 3);
+    expect(HostConfig.PidsLimit).toBe(512);
+    // Its network is the egress sidecar's, never the host's, and it shares no other host namespace.
+    expect(HostConfig.NetworkMode).toMatch(/^container:[0-9a-f]{64}$/);
+    expect(HostConfig.PidMode).toBe('');
+    expect(['', 'private']).toContain(HostConfig.IpcMode);
+    // No host directory and no Docker socket: only the runtime's own per-sandbox volume.
+    expect(Mounts.map((mount) => [mount.Type, mount.Name, mount.Destination])).toEqual([
+      ['volume', `opensandbox-runtime-${first.id}`, '/opt/opensandbox'],
+    ]);
+    // The same limits as the kernel enforces them, read from inside.
+    expect(await sh(first, 'cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max')).toBe(
+      ['100000 100000', String(2 * 1024 ** 3), '512'].join('\n'),
+    );
   });
 
   it('cannot open the host services that an unrestricted container can', async () => {

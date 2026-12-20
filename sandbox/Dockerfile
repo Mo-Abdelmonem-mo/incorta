@@ -1,7 +1,7 @@
 # Runtime image for agent sandboxes.
 # The agent bridges (Claude Code, OpenCode) are installed at build time so a sandbox
 # needs no package-registry access when a chat starts. No credential is used or stored here.
-FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git procps ripgrep \
