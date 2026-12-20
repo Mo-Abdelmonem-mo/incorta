@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  ws: 8.23.4
+
 importers:
 
   .:
@@ -28,7 +31,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.211
-        version: 1.0.211(ws@8.21.0)(zod@4.6.7)
+        version: 1.0.211(ws@8.23.4)(zod@4.6.7)
       '@ai-sdk/harness-claude-code':
         specifier: 1.0.215
         version: 1.0.215(zod@4.6.7)
@@ -66,8 +69,8 @@ importers:
         specifier: 7.8.2
         version: 7.8.2
       ws:
-        specifier: 8.21.0
-        version: 8.21.0
+        specifier: 8.23.4
+        version: 8.23.4
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -152,7 +155,7 @@ packages:
     resolution: {integrity: sha512-2MRvpxpJTPBNbFQI19otIf3vOrM/jlZGbYyLK9/oKaAIXFjwZR57H2sGNWhMDWBz1+WGxo+fNdVpi6yk2lZP3A==}
     engines: {node: '>=22'}
     peerDependencies:
-      ws: ^8.21.0
+      ws: 8.23.4
       zod: ^3.25.76 || ^4.1.8
     peerDependenciesMeta:
       ws:
@@ -1736,8 +1739,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1770,10 +1773,10 @@ snapshots:
 
   '@ai-sdk/harness-claude-code@1.0.215(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/harness': 1.0.211(ws@8.21.0)(zod@4.6.7)
+      '@ai-sdk/harness': 1.0.211(ws@8.23.4)(zod@4.6.7)
       '@ai-sdk/provider': 4.0.41
       '@ai-sdk/provider-utils': 5.0.93(zod@4.6.7)
-      ws: 8.21.0
+      ws: 8.23.4
       zod: 4.6.7
     transitivePeerDependencies:
       - bufferutil
@@ -1781,23 +1784,23 @@ snapshots:
 
   '@ai-sdk/harness-opencode@1.0.214(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/harness': 1.0.211(ws@8.21.0)(zod@4.6.7)
+      '@ai-sdk/harness': 1.0.211(ws@8.23.4)(zod@4.6.7)
       '@ai-sdk/provider': 4.0.41
       '@ai-sdk/provider-utils': 5.0.93(zod@4.6.7)
-      ws: 8.21.0
+      ws: 8.23.4
       zod: 4.6.7
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@ai-sdk/harness@1.0.211(ws@8.21.0)(zod@4.6.7)':
+  '@ai-sdk/harness@1.0.211(ws@8.23.4)(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.41
       '@ai-sdk/provider-utils': 5.0.93(zod@4.6.7)
       ai: 7.1.7(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
-      ws: 8.21.0
+      ws: 8.23.4
 
   '@ai-sdk/provider-utils@5.0.93(zod@4.6.7)':
     dependencies:
@@ -3214,7 +3217,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.21.0: {}
+  ws@8.23.4: {}
 
   xtend@4.0.2: {}
 

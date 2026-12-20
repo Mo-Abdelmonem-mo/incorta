@@ -1,2 +1,9 @@
 packages:
   - apps/*
+
+# Security triage: @ai-sdk/harness-opencode 1.0.214 pins ws 8.21.0, which is affected by
+# GHSA-37g9-w4hg-h9qr (memory exhaustion through automatic pong responses). The API is the
+# WebSocket client of a bridge running in an untrusted sandbox, so the advisory applies.
+# 8.23.4 is inside the range the harness packages declare (^8.21.0).
+overrides:
+  ws: 8.23.4
