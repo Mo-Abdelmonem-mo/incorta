@@ -162,6 +162,8 @@ export async function readStream(response: Response): Promise<UIMessageChunk[]> 
   const chunks: UIMessageChunk[] = [];
   const text = await response.text();
   for (const line of text.split('\n\n')) {
+    // Comment lines keep the connection moving and carry nothing.
+    if (line.startsWith(':')) continue;
     const data = line.replace(/^data: /, '').trim();
     if (data !== '' && data !== '[DONE]') chunks.push(JSON.parse(data) as UIMessageChunk);
   }

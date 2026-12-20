@@ -7,6 +7,7 @@ import { parseInput } from '../common/api-error.js';
 import { MAX_ATTACHMENTS_PER_MESSAGE, TurnsService } from './turns.service.js';
 
 const MAX_PROMPT_CHARS = 20_000;
+const KEEP_ALIVE_MS = 1000;
 
 const sendSchema = z.object({
   message: z.object({
@@ -74,6 +75,12 @@ export class TurnsController {
       disconnected.abort();
     });
     response.writeHead(200, { ...UI_MESSAGE_STREAM_HEADERS, 'x-turn-id': turnId });
+    // A comment line, ignored by event-stream readers. Something between the API and some
+    // browsers holds back a response that goes quiet (seen with Edge and Chrome while a turn
+    // waited for an answer); a steady trickle keeps what was already sent moving.
+    const keepAlive = setInterval(() => {
+      response.write(': keep-alive\n\n');
+    }, KEEP_ALIVE_MS);
     try {
       for await (const chunk of this.turns.read(turnId, disconnected.signal)) {
         response.write(`data: ${JSON.stringify(chunk)}\n\n`);
@@ -83,6 +90,7 @@ export class TurnsController {
       // The log became unreadable mid-stream. The turn itself decides what happens to it;
       // this connection just ends, and the client reloads the chat to see the saved result.
     } finally {
+      clearInterval(keepAlive);
       response.end();
     }
   }

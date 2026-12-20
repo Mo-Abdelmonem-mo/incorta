@@ -8,7 +8,7 @@ scripted local stand-in. Nothing below is a claim about live model behaviour.
 
 | Suite | What is real | What is scripted |
 |---|---|---|
-| `pnpm test` (47 API, 44 web) | Pure logic and component logic | n/a |
+| `pnpm test` (47 API, 46 web) | Pure logic and component logic | n/a |
 | `pnpm test:backend` (36) | API, PostgreSQL, Redis | The agent |
 | `pnpm test:integration` (44) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness | The provider (plain HTTP on the host) |
 | `pnpm test:tls` (5) | OpenSandbox and its egress sidecar, over HTTPS | The provider; the sidecar additionally trusts one throwaway test authority |
@@ -37,6 +37,10 @@ in [docs/screenshots](docs/screenshots).
   visitor's chat and an empty list.
 - At 390 px nothing is wider than the screen and the chat list opens on demand. The first Tab
   stop is a skip link and a message can be sent from the keyboard alone.
+- The same seven tests pass in installed Microsoft Edge. Edge first failed one: after a refresh
+  it held back the replayed stream of a turn that was waiting for an answer. The API now sends a
+  keep-alive comment every second on turn streams, which cured it; the cause (something on
+  this machine between the API and the browser) was not identified.
 - axe-core reports no WCAG 2.x A or AA violation on the new-chat screen, a finished turn, the
   file viewer, an open question and the narrow chat list. Automated rules cover only part of
   WCAG; no screen reader was used and 200% zoom was not checked.
@@ -159,7 +163,7 @@ Still open:
 - Sandbox states "starting" and "error" in the browser; an image attachment in the browser; a
   failed turn in the browser (each is covered at the API or in component tests only).
 - OpenCode in the browser (covered by integration tests only).
-- Firefox and Safari. A screen reader. 200% zoom. 768 px and 1024 px widths.
+- Firefox, Safari and installed Chrome. A screen reader. 200% zoom. 768 px and 1024 px widths.
 - A start from a fresh clone on a second machine. Native Linux Docker.
 - A real application build inside a sandbox: there is no package registry access (decision 4).
 

@@ -23,6 +23,8 @@ export default defineConfig({
     baseURL: `http://localhost:${WEB_PORT}`,
     viewport: { width: 1440, height: 900 },
     trace: 'retain-on-failure',
+    // BROWSER_CHANNEL=msedge or chrome runs the tests in an installed browser instead.
+    ...(process.env['BROWSER_CHANNEL'] === undefined ? {} : { channel: process.env['BROWSER_CHANNEL'] }),
   },
   webServer: [
     {
