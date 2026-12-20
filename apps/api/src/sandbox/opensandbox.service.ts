@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ConnectionConfig, Sandbox } from '@alibaba-group/opensandbox';
+import { ConnectionConfig, Sandbox, SandboxApiException } from '@alibaba-group/opensandbox';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
-import type { BrokeredScheme } from './credential-vault-mapping.js';
+import type { CredentialPolicy } from './credential-vault-mapping.js';
 import { OpenSandboxSession } from './opensandbox-session.js';
 
 /** Port the agent bridge listens on inside the sandbox. */
@@ -12,7 +12,8 @@ export const PREVIEW_PORT = 8080;
 export interface SandboxAccess {
   /** Hosts the sandbox may reach. Everything else is denied. */
   allowedHosts: ReadonlyArray<string>;
-  brokeredScheme?: BrokeredScheme;
+  /** Set when the sandbox may use a provider credential, and only for these requests. */
+  credentialPolicy?: CredentialPolicy;
 }
 
 /** Creates, reattaches and removes OpenSandbox sandboxes with the product's fixed limits. */
@@ -66,12 +67,24 @@ export class OpenSandboxService {
     return this.toSession(await Sandbox.resume(options), access);
   }
 
+  /** Deletes a sandbox by id, for when no session handle is held. A missing sandbox is not an error. */
+  async destroy(sandboxId: string): Promise<void> {
+    const handle = await Sandbox.connect({
+      connectionConfig: this.connection,
+      sandboxId,
+      skipHealthCheck: true,
+    }).catch((error: unknown) => {
+      if (error instanceof SandboxApiException && error.statusCode === 404) return undefined;
+      throw error;
+    });
+    if (handle !== undefined) await this.toSession(handle, { allowedHosts: [] }).destroy();
+  }
+
   private toSession(sandbox: Sandbox, access: SandboxAccess): OpenSandboxSession {
     return new OpenSandboxSession({
       sandbox,
       ports: [BRIDGE_PORT, PREVIEW_PORT],
-      allowedHosts: access.allowedHosts,
-      ...(access.brokeredScheme === undefined ? {} : { brokeredScheme: access.brokeredScheme }),
+      ...(access.credentialPolicy === undefined ? {} : { credentialPolicy: access.credentialPolicy }),
     });
   }
 }

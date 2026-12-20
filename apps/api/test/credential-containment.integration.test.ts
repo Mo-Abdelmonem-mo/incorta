@@ -1,136 +1,126 @@
-import { createServer, type Server } from 'node:http';
-import { HarnessAgent } from '@ai-sdk/harness/agent';
-import { createClaudeCode } from '@ai-sdk/harness-claude-code';
-import { createOpenCode } from '@ai-sdk/harness-opencode';
+import type { HarnessV1RequestTransformation } from '@ai-sdk/harness';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CredentialPolicy } from '../src/sandbox/credential-vault-mapping.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
-import { credentialRules, sandboxes, sh } from './support/sandbox.js';
+import { countInSandbox, credentialRules, sandboxes, sh } from './support/sandbox.js';
+import { ScriptedProvider, STAND_IN_HOST } from './support/scripted-provider.js';
 
-// A synthetic credential. It is never a real provider key and no model request is made.
-const CANARY = `canary-${crypto.randomUUID()}-${crypto.randomUUID()}`;
-const PLACEHOLDER = 'placeholder-inside-sandbox';
-const FIXTURE_HOST = 'host.docker.internal';
+// Synthetic credentials. They are never real provider keys and no provider is contacted.
+const ANTHROPIC_CANARY = `canary-anthropic-${crypto.randomUUID()}`;
+const OPENAI_CANARY = `canary-openai-${crypto.randomUUID()}`;
+const placeholder = (): string => `aisdkhc_${crypto.randomUUID().replaceAll('-', '')}${'x'.repeat(11)}`;
 
-/** Counts occurrences of the canary anywhere the workload could look. */
-const countCanaryInSandbox = (session: OpenSandboxSession): Promise<string> =>
-  sh(
-    session,
-    `{ env; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n'; ` +
-      `grep -rhs -- '${CANARY}' /workspace /home/node /tmp /etc /opt/opensandbox 2>/dev/null; } | grep -c -- '${CANARY}' || true`,
-  );
+const policies = {
+  anthropic: { host: STAND_IN_HOST, methods: ['POST'], paths: ['/v1/messages'], header: 'x-api-key', scheme: 'http' },
+  openai: { host: STAND_IN_HOST, methods: ['POST'], paths: ['/v1/responses'], header: 'authorization', scheme: 'http' },
+} as const satisfies Record<string, CredentialPolicy>;
 
-describe('credential containment with a synthetic canary', () => {
-  describe('brokered request to a controlled local destination', () => {
-    const received: Array<{ path: string; key: string | undefined }> = [];
-    let fixture: Server;
-    let session: OpenSandboxSession;
+/** The rule shape the harness adapters send, as captured from the pinned packages. */
+const rule = (header: string, sandboxValue: string, realValue: string, host = STAND_IN_HOST): HarnessV1RequestTransformation => ({
+  match: { host, headers: [{ key: { exact: header }, value: { exact: sandboxValue } }] },
+  transform: { headers: { [header]: realValue } },
+});
 
-    const request = (path: string) =>
-      sh(
-        session,
-        `node -e "fetch('http://${FIXTURE_HOST}${path}',{headers:{'x-api-key':'${PLACEHOLDER}'}})` +
-          `.then(async r=>console.log(r.status, r.headers.get('x-echo'), await r.text()))"`,
-      );
+describe('credential containment with synthetic credentials', () => {
+  const provider = new ScriptedProvider();
+  let anthropic: OpenSandboxSession;
+  let openai: OpenSandboxSession;
+  let unbrokered: OpenSandboxSession;
+  const anthropicPlaceholder = placeholder();
+  const openaiPlaceholder = placeholder();
 
-    beforeAll(async () => {
-      // Stands in for the provider API: records the credential it was sent and echoes it back.
-      fixture = createServer((req, res) => {
-        const key = req.headers['x-api-key'];
-        received.push({ path: req.url ?? '', key: typeof key === 'string' ? key : undefined });
-        res.setHeader('x-echo', String(key));
-        res.end('ok');
-      });
-      await new Promise<void>((resolve, reject) => {
-        fixture.once('error', reject);
-        fixture.listen(80, '0.0.0.0', resolve);
-      });
-      session = await sandboxes.create({ allowedHosts: [FIXTURE_HOST], brokeredScheme: 'http' });
-    });
+  /** Makes a request from inside a sandbox and returns what the stand-in saw as the credential. */
+  async function send(session: OpenSandboxSession, method: string, path: string, header: string, value: string) {
+    const output = await sh(
+      session,
+      `node -e "fetch('http://${STAND_IN_HOST}${path}',{method:'${method}',headers:{'${header}':'${value}'}})` +
+        `.then(async r=>console.log(r.status, r.headers.get('x-echo'), await r.text()))"`,
+    );
+    return { seen: provider.requests.at(-1)?.credential, output };
+  }
 
-    afterAll(async () => {
-      await session.destroy();
-      await new Promise((resolve) => fixture.close(resolve));
-    });
-
-    it('sends only the placeholder while no broker rule is configured', async () => {
-      expect(await request('/v1/messages')).toContain('200');
-      expect(received.at(-1)).toEqual({ path: '/v1/messages', key: PLACEHOLDER });
-    });
-
-    it('refuses to broker a credential for a destination that was not allowed at creation', async () => {
-      await expect(
-        session.addRequestTransformations([
-          { match: { host: 'attacker.example' }, transform: { headers: { 'x-api-key': CANARY } } },
-        ]),
-      ).rejects.toThrow(/not an allowed destination/);
-    });
-
-    it('injects the credential outside the sandbox, only on the matching path', async () => {
-      await session.addRequestTransformations([
-        {
-          match: { host: FIXTURE_HOST, path: { startsWith: '/v1' } },
-          transform: { headers: { 'x-api-key': CANARY } },
-        },
-      ]);
-
-      const brokered = await request('/v1/messages');
-      expect(received.at(-1)).toEqual({ path: '/v1/messages', key: CANARY });
-      // The destination echoed the credential in a response header; the sandbox must not see it.
-      expect(brokered).not.toContain(CANARY);
-
-      await request('/other');
-      expect(received.at(-1)).toEqual({ path: '/other', key: PLACEHOLDER });
-    });
-
-    it('accepts the same rule again without duplicating it', async () => {
-      const before = await credentialRules(session.id);
-      expect(before.bindings).toHaveLength(1);
-      expect(before.credentials).toHaveLength(1);
-      await session.addRequestTransformations([
-        {
-          match: { host: FIXTURE_HOST, path: { startsWith: '/v1' } },
-          transform: { headers: { 'x-api-key': CANARY } },
-        },
-      ]);
-      expect(await credentialRules(session.id)).toEqual(before);
-      await request('/v1/again');
-      expect(received.at(-1)?.key).toBe(CANARY);
-    });
-
-    it('leaves no trace of the credential in the sandbox environment or files', async () => {
-      expect(await countCanaryInSandbox(session)).toBe('0');
-    });
+  beforeAll(async () => {
+    await provider.start();
+    [anthropic, openai, unbrokered] = await Promise.all([
+      sandboxes.create({ allowedHosts: [STAND_IN_HOST], credentialPolicy: policies.anthropic }),
+      sandboxes.create({ allowedHosts: [STAND_IN_HOST], credentialPolicy: policies.openai }),
+      sandboxes.create({ allowedHosts: [STAND_IN_HOST] }),
+    ]);
   });
 
-  describe.each([
-    { name: 'Claude Code', harness: createClaudeCode({ auth: { ANTHROPIC_API_KEY: CANARY } }), bridge: 'claude-code' },
-    { name: 'OpenCode', harness: createOpenCode({ auth: { ANTHROPIC_API_KEY: CANARY } }), bridge: 'opencode' },
-  ])('$name bridge started through the AI SDK harness', ({ harness, bridge }) => {
-    let sandboxSession: OpenSandboxSession | undefined;
+  afterAll(async () => {
+    await Promise.all([anthropic, openai, unbrokered].map((session) => session.destroy()));
+    await provider.stop();
+  });
 
-    afterAll(async () => {
-      await sandboxSession?.destroy();
-    });
+  it('sends only the placeholder while no credential is stored', async () => {
+    const { seen } = await send(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder);
+    expect(seen).toBe(anthropicPlaceholder);
+  });
 
-    it('starts the in-sandbox bridge offline and keeps the real credential outside', async () => {
-      const created = await sandboxes.create({ allowedHosts: ['api.anthropic.com'] });
-      sandboxSession = created;
-      const agent = new HarnessAgent({ harness });
+  it('fails closed when the broker is missing or the request for it is wrong', async () => {
+    const good = rule('x-api-key', anthropicPlaceholder, ANTHROPIC_CANARY);
+    await expect(unbrokered.addRequestTransformations([good])).rejects.toThrow(/no credential policy/);
+    await expect(
+      anthropic.addRequestTransformations([rule('x-api-key', anthropicPlaceholder, ANTHROPIC_CANARY, 'attacker.example')]),
+    ).rejects.toThrow(/not the provider destination/);
+    await expect(
+      anthropic.addRequestTransformations([rule('authorization', `Bearer ${anthropicPlaceholder}`, `Bearer ${ANTHROPIC_CANARY}`)]),
+    ).rejects.toThrow(/only the x-api-key header/);
+    await expect(anthropic.addRequestTransformations([good, good])).rejects.toThrow(/exactly one rule/);
+    // None of the refused requests left anything behind.
+    expect(await credentialRules(anthropic.id)).toEqual({ credentials: [], bindings: [] });
+    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
+  });
 
-      // Installs nothing from the network, spawns the bridge and completes the
-      // authenticated WebSocket handshake. No prompt is sent, so no model is called.
-      const session = await agent.createSession({ sandboxSession: created });
-      try {
-        expect(await sh(created, `pgrep -f '${bridge}/bridge[.]mjs' | wc -l`)).not.toBe('0');
-        // The harness handed the credential to the broker rather than dropping it or passing it in.
-        const rules = await credentialRules(created.id);
-        expect(rules.bindings.length).toBeGreaterThan(0);
-        expect(rules.credentials.length).toBeGreaterThan(0);
-        expect(await countCanaryInSandbox(created)).toBe('0');
-      } finally {
-        await session.destroy();
-      }
-      expect(await sh(created, `pgrep -f '${bridge}/bridge[.]mjs' | wc -l`)).toBe('0');
-    });
+  it('injects each provider credential only for its own method, path and placeholder', async () => {
+    await anthropic.addRequestTransformations([rule('x-api-key', anthropicPlaceholder, ANTHROPIC_CANARY)]);
+    await openai.addRequestTransformations([rule('Authorization', `Bearer ${openaiPlaceholder}`, `Bearer ${OPENAI_CANARY}`)]);
+
+    // Authorised requests carry the real value when they arrive.
+    const brokered = await send(anthropic, 'POST', '/v1/messages?beta=true', 'x-api-key', anthropicPlaceholder);
+    expect(brokered.seen).toBe(ANTHROPIC_CANARY);
+    expect((await send(openai, 'POST', '/v1/responses', 'authorization', `Bearer ${openaiPlaceholder}`)).seen).toBe(`Bearer ${OPENAI_CANARY}`);
+    // The destination echoed the credential in a response header; the sandbox must not see it.
+    expect(brokered.output).not.toContain(ANTHROPIC_CANARY);
+
+    // Wrong method, wrong path, or a value that is not this sandbox's placeholder: nothing is injected.
+    expect((await send(anthropic, 'GET', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
+    expect((await send(anthropic, 'DELETE', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
+    expect((await send(anthropic, 'POST', '/v1/files', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
+    expect((await send(anthropic, 'POST', '/v1/messages/batches', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
+    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', 'guessed-value')).seen).toBe('guessed-value');
+    expect((await send(openai, 'POST', '/v1/chat/completions', 'authorization', `Bearer ${openaiPlaceholder}`)).seen).toBe(`Bearer ${openaiPlaceholder}`);
+  });
+
+  it('keeps the two providers apart', async () => {
+    // A placeholder is bound to the sandbox it was issued for.
+    expect((await send(openai, 'POST', '/v1/responses', 'authorization', `Bearer ${anthropicPlaceholder}`)).seen).toBe(`Bearer ${anthropicPlaceholder}`);
+    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', openaiPlaceholder)).seen).toBe(openaiPlaceholder);
+    // The Anthropic sandbox has no rule for the OpenAI endpoint, and the other way round.
+    expect((await send(anthropic, 'POST', '/v1/responses', 'authorization', `Bearer ${anthropicPlaceholder}`)).seen).toBe(`Bearer ${anthropicPlaceholder}`);
+    expect((await send(openai, 'POST', '/v1/messages', 'x-api-key', openaiPlaceholder)).seen).toBe(openaiPlaceholder);
+    // Neither sandbox holds either credential.
+    for (const session of [anthropic, openai]) {
+      expect(await countInSandbox(session, ANTHROPIC_CANARY)).toBe('0');
+      expect(await countInSandbox(session, OPENAI_CANARY)).toBe('0');
+    }
+  });
+
+  it('replaces the credential on a repeat instead of accumulating entries', async () => {
+    const rotated = `${ANTHROPIC_CANARY}-rotated`;
+    await anthropic.addRequestTransformations([rule('x-api-key', anthropicPlaceholder, rotated)]);
+    expect(await credentialRules(anthropic.id)).toEqual({ credentials: ['provider'], bindings: ['provider'] });
+    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(rotated);
+  });
+
+  it('stops injecting as soon as the credential is revoked', async () => {
+    await anthropic.revokeCredentials();
+    expect(await credentialRules(anthropic.id)).toEqual({ credentials: [], bindings: [] });
+    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
+    // Revoking twice, or with nothing stored, is not an error.
+    await anthropic.revokeCredentials();
+    // The other sandbox is unaffected.
+    expect((await send(openai, 'POST', '/v1/responses', 'authorization', `Bearer ${openaiPlaceholder}`)).seen).toBe(`Bearer ${OPENAI_CANARY}`);
   });
 });

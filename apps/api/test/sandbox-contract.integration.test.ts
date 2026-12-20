@@ -140,8 +140,10 @@ describe('harness sandbox interface on a real OpenSandbox sandbox', () => {
     // Stop keeps the sandbox identity and files; resume brings it back.
     await reattached.stop();
     await reattached.stop();
+    await reattached.close();
     const resumed = await sandboxes.resume(session.id, { allowedHosts: [] });
     expect(await resumed.readTextFile({ path: 'site/index.html' })).toBe(marker);
     expect((await resumed.run({ command: 'echo alive' })).stdout).toBe('alive\n');
+    await resumed.close();
   });
 });

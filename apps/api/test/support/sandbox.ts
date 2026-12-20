@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ConnectionConfig, Sandbox } from '@alibaba-group/opensandbox';
+import { ConnectionConfig, Sandbox, SandboxApiException } from '@alibaba-group/opensandbox';
 import { loadAppConfig } from '../../src/config/app-config.js';
 import type { OpenSandboxSession } from '../../src/sandbox/opensandbox-session.js';
 import { OpenSandboxService } from '../../src/sandbox/opensandbox.service.js';
@@ -25,9 +25,15 @@ export async function credentialRules(
     skipHealthCheck: true,
   });
   try {
+    // A sandbox that has never held a credential has no vault at all.
+    const list = <T>(items: Promise<T[]>): Promise<T[]> =>
+      items.catch((error: unknown) => {
+        if (error instanceof SandboxApiException && error.statusCode === 404) return [];
+        throw error;
+      });
     const [credentials, bindings] = await Promise.all([
-      handle.credentialVault.listCredentials(),
-      handle.credentialVault.listBindings(),
+      list(handle.credentialVault.listCredentials()),
+      list(handle.credentialVault.listBindings()),
     ]);
     return {
       credentials: credentials.map((item) => item.name),
@@ -72,6 +78,29 @@ export async function runUnrestricted(command: string): Promise<string> {
   return stdout.trim();
 }
 
+/** The container's settings as the Docker daemon holds them, which the workload cannot alter or misreport. */
+export async function inspectContainer(sandboxId: string): Promise<{
+  Config: { User: string };
+  HostConfig: {
+    Privileged: boolean;
+    CapAdd: string[] | null;
+    CapDrop: string[] | null;
+    SecurityOpt: string[] | null;
+    NanoCpus: number;
+    Memory: number;
+    PidsLimit: number;
+    NetworkMode: string;
+    PidMode: string;
+    IpcMode: string;
+    Devices: unknown[] | null;
+  };
+  Mounts: Array<{ Type: string; Name?: string; Source: string; Destination: string }>;
+}> {
+  const { stdout } = await promisify(execFile)('docker', ['inspect', `sandbox-${sandboxId}`]);
+  const [container] = JSON.parse(stdout) as [Awaited<ReturnType<typeof inspectContainer>>];
+  return container;
+}
+
 /** First line of every probe report: proves the probe itself can make a request. */
 export const PROBE_CONTROL = 'control REACHED 200';
 
@@ -95,3 +124,16 @@ export function parseProbe(report: string): { control: string | undefined; resul
   const [control, ...results] = report.split('\n');
   return { control, results };
 }
+
+/**
+ * Counts occurrences of a value anywhere the workload could look: environment and arguments of
+ * every process, and files. The pattern is written so that it cannot match its own command line.
+ */
+export const countInSandbox = (session: OpenSandboxSession, value: string): Promise<string> => {
+  const pattern = `[${value[0] ?? ''}]${value.slice(1)}`;
+  return sh(
+    session,
+    `{ env; cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n'; ` +
+      `grep -rhs -- '${pattern}' /workspace /home/node /tmp /etc /opt/opensandbox 2>/dev/null; } | grep -c -- '${pattern}' || true`,
+  );
+};

@@ -10,7 +10,7 @@ import type {
   Experimental_WritableSandboxProcess as WritableSandboxProcess,
 } from '@ai-sdk/provider-utils';
 import { SandboxApiException, type Sandbox, type SandboxFiles } from '@alibaba-group/opensandbox';
-import { type BrokeredScheme, toCredentialVaultRequest } from './credential-vault-mapping.js';
+import { type CredentialPolicy, toCredentialVaultRequest } from './credential-vault-mapping.js';
 import { spawnSandboxProcess } from './sandbox-process.js';
 
 /** The unprivileged account every agent command and file operation runs as. */
@@ -26,10 +26,8 @@ export interface OpenSandboxSessionOptions {
   sandbox: Sandbox;
   /** Ports exposed to the API process. The first one is used by the agent bridge. */
   ports: ReadonlyArray<number>;
-  /** Destinations fixed when the sandbox was created. Brokering never widens them. */
-  allowedHosts: ReadonlyArray<string>;
-  /** Plain HTTP exists only so tests can use a local fixture as the trusted destination. */
-  brokeredScheme?: BrokeredScheme;
+  /** The only requests a provider credential may be attached to. Without it, brokering is refused. */
+  credentialPolicy?: CredentialPolicy;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -50,15 +48,13 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
 
   private readonly sandbox: Sandbox;
   private readonly files: SandboxFiles;
-  private readonly allowedHosts: ReadonlySet<string>;
-  private readonly brokeredScheme: BrokeredScheme;
+  private readonly credentialPolicy: CredentialPolicy | undefined;
   private destroying: Promise<void> | undefined;
 
   constructor(options: OpenSandboxSessionOptions) {
     this.sandbox = options.sandbox;
     this.ports = options.ports;
-    this.allowedHosts = new Set(options.allowedHosts);
-    this.brokeredScheme = options.brokeredScheme ?? 'https';
+    this.credentialPolicy = options.credentialPolicy;
     if (options.sandbox.files.withIdentity === undefined) {
       // Without it file operations would run as root. Refuse rather than widen privileges.
       throw new Error('This OpenSandbox runtime cannot perform file operations as the sandbox user.');
@@ -215,35 +211,25 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
     return result;
   };
 
+  /**
+   * Stores the provider credential in the egress sidecar, replacing any earlier one.
+   * The harness adapter calls this each time it starts a session.
+   */
   addRequestTransformations = async (
     transformations: ReadonlyArray<HarnessV1RequestTransformation>,
   ): Promise<void> => {
-    const request = toCredentialVaultRequest({
-      transformations,
-      allowedHosts: this.allowedHosts,
-      scheme: this.brokeredScheme,
-    });
-    if (request.bindings.length === 0) return;
-    const vault = this.sandbox.credentialVault;
+    const request = toCredentialVaultRequest(transformations, this.credentialPolicy);
+    await this.revokeCredentials();
+    await this.sandbox.credentialVault.create(request);
+  };
+
+  /** Removes the provider credential from the egress sidecar. Safe when none is stored. */
+  revokeCredentials = async (): Promise<void> => {
     try {
-      await vault.create(request);
-      return;
+      await this.sandbox.credentialVault.delete();
     } catch (error) {
-      if (!(error instanceof SandboxApiException) || error.statusCode !== 409) throw error;
+      if (!isNotFound(error)) throw error;
     }
-    // A vault already exists: replace entries with the same name and add the rest.
-    const [credentialNames, bindingNames] = await Promise.all([
-      vault.listCredentials().then((items) => new Set(items.map((item) => item.name))),
-      vault.listBindings().then((items) => new Set(items.map((item) => item.name))),
-    ]);
-    const split = <T extends { name: string }>(items: T[], existing: ReadonlySet<string>) => ({
-      add: items.filter((item) => !existing.has(item.name)),
-      replace: items.filter((item) => existing.has(item.name)),
-    });
-    await vault.patch({
-      credentials: split(request.credentials, credentialNames),
-      bindings: split(request.bindings, bindingNames),
-    });
   };
 
   /** Pauses the container. Its filesystem and identity are kept for a later resume. */
@@ -251,6 +237,9 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
     const info = await this.sandbox.getInfo();
     if (info.status.state === 'Running') await this.sandbox.pause();
   };
+
+  /** Releases this handle's connections. The container keeps running. */
+  close = (): Promise<void> => this.sandbox.close();
 
   /** Deletes the container. Repeated and concurrent calls share one delete; a failed one can be retried. */
   destroy = (): Promise<void> => {

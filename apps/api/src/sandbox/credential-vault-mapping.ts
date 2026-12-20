@@ -1,67 +1,93 @@
-import { createHash } from 'node:crypto';
 import type { HarnessV1RequestTransformation } from '@ai-sdk/harness';
 import type { CredentialVaultCreateRequest } from '@alibaba-group/opensandbox';
 
 export type BrokeredScheme = 'https' | 'http';
 
-/**
- * Translates harness request transformations into OpenSandbox Credential Vault entries.
- *
- * The harness gives the sandbox a placeholder and asks the sandbox provider to swap in
- * the real header value after the request has left the sandbox. The vault does that in
- * the egress sidecar, so the real value never exists inside the workload.
- *
- * Anything the vault cannot express exactly is rejected instead of being widened.
- */
-export function toCredentialVaultRequest(options: {
-  transformations: ReadonlyArray<HarnessV1RequestTransformation>;
-  allowedHosts: ReadonlySet<string>;
+/** Where, and only where, a provider credential may be attached to a sandbox request. */
+export interface CredentialPolicy {
+  host: string;
+  methods: ReadonlyArray<string>;
+  /** Exact request paths. */
+  paths: ReadonlyArray<string>;
+  /** Lower-case name of the header that carries the credential. */
+  header: string;
+  /** Plain HTTP exists only so tests can use a local fixture as the destination. */
   scheme: BrokeredScheme;
-}): CredentialVaultCreateRequest {
-  const credentials: CredentialVaultCreateRequest['credentials'] = [];
-  const bindings: CredentialVaultCreateRequest['bindings'] = [];
-
-  for (const { match, transform } of options.transformations) {
-    if (!options.allowedHosts.has(match.host)) {
-      throw new Error(`Credential brokering refused: ${match.host} is not an allowed destination.`);
-    }
-    if (match.queryString !== undefined && match.queryString.length > 0) {
-      throw new Error('Credential brokering refused: query-string matching is not supported.');
-    }
-
-    // Stable names make a repeated call replace an entry instead of accumulating copies.
-    const bindingName = `rt-${createHash('sha256')
-      .update(JSON.stringify([match.host, match.path ?? null, match.method ?? null]))
-      .digest('hex')
-      .slice(0, 16)}`;
-
-    const headers = Object.entries(transform.headers).map(([name, value], index) => {
-      const credential = `${bindingName}-${index}`;
-      credentials.push({ name: credential, source: { value } });
-      return { name, credential };
-    });
-    if (headers.length === 0) continue;
-
-    bindings.push({
-      name: bindingName,
-      match: {
-        schemes: [options.scheme],
-        hosts: [match.host],
-        ...(match.path === undefined ? {} : { paths: toVaultPaths(match.path) }),
-        ...(match.method === undefined ? {} : { methods: [...match.method] }),
-      },
-      auth: { type: 'customHeaders', headers },
-    });
-  }
-
-  return { credentials, bindings };
 }
 
-function toVaultPaths(path: NonNullable<HarnessV1RequestTransformation['match']['path']>): string[] {
-  if ('exact' in path) return [path.exact];
-  if ('startsWith' in path) {
-    const prefix = path.startsWith.replace(/\/+$/, '');
-    return [prefix, `${prefix}/*`];
+/** Name of the single credential and the single binding a sandbox vault may hold. */
+export const VAULT_ENTRY = 'provider';
+
+const PLACEHOLDER = /aisdkhc_[A-Za-z0-9_-]{43}/;
+
+function refuse(reason: string): never {
+  throw new Error(`Credential brokering refused: ${reason}.`);
+}
+
+/**
+ * Translates the one request transformation a harness adapter asks for into an
+ * OpenSandbox Credential Vault entry.
+ *
+ * The adapter gives the sandbox a random placeholder and asks the sandbox provider to swap
+ * it for the real value after the request has left the workload. The harness says which
+ * header; the destination, methods and paths come from our own policy and never from the
+ * harness. The swap is a substitution of that exact placeholder, so a request that does not
+ * carry this session's placeholder leaves unchanged. Anything else is refused, not widened.
+ */
+export function toCredentialVaultRequest(
+  transformations: ReadonlyArray<HarnessV1RequestTransformation>,
+  policy: CredentialPolicy | undefined,
+): CredentialVaultCreateRequest {
+  if (policy === undefined) refuse('this sandbox has no credential policy');
+  const [rule, ...others] = transformations;
+  if (rule === undefined || others.length > 0) refuse('exactly one rule is expected');
+
+  const { match, transform } = rule;
+  if (match.host !== policy.host) refuse(`${match.host} is not the provider destination`);
+  if (match.queryString !== undefined && match.queryString.length > 0) {
+    refuse('query-string matching is not supported');
   }
-  throw new Error('Credential brokering refused: regular-expression path matching is not supported.');
+
+  const [matcher, ...extraMatchers] = match.headers ?? [];
+  const [header, ...extraHeaders] = Object.entries(transform.headers);
+  if (matcher === undefined || extraMatchers.length > 0 || header === undefined || extraHeaders.length > 0) {
+    refuse('exactly one credential header is expected');
+  }
+  if (matcher.key === undefined || matcher.value === undefined || !('exact' in matcher.key) || !('exact' in matcher.value)) {
+    refuse('the header match must be exact');
+  }
+  const [headerName, realValue] = header;
+  if (matcher.key.exact.toLowerCase() !== policy.header || headerName.toLowerCase() !== policy.header) {
+    refuse(`only the ${policy.header} header may carry the credential`);
+  }
+
+  // "Bearer <placeholder>" becomes "Bearer <secret>": whatever surrounds the placeholder must
+  // be identical on both sides, and what replaces it is the secret.
+  const expected = matcher.value.exact;
+  const placeholder = PLACEHOLDER.exec(expected)?.[0];
+  if (placeholder === undefined) refuse('the sandbox value is not a harness placeholder');
+  const [prefix = '', suffix = ''] = expected.split(placeholder);
+  const secret = realValue.slice(prefix.length, realValue.length - suffix.length);
+  if (!realValue.startsWith(prefix) || !realValue.endsWith(suffix) || secret.length === 0) {
+    refuse('the real header does not correspond to the placeholder header');
+  }
+
+  return {
+    credentials: [{ name: VAULT_ENTRY, source: { value: secret } }],
+    bindings: [
+      {
+        name: VAULT_ENTRY,
+        match: {
+          schemes: [policy.scheme],
+          hosts: [policy.host],
+          methods: [...policy.methods],
+          paths: [...policy.paths],
+        },
+        auth: {
+          type: 'passthrough',
+          substitutions: [{ credential: VAULT_ENTRY, placeholder, in: ['header'] }],
+        },
+      },
+    ],
+  };
 }
