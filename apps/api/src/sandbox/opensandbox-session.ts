@@ -52,7 +52,7 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
   private readonly files: SandboxFiles;
   private readonly allowedHosts: ReadonlySet<string>;
   private readonly brokeredScheme: BrokeredScheme;
-  private destroyed = false;
+  private destroying: Promise<void> | undefined;
 
   constructor(options: OpenSandboxSessionOptions) {
     this.sandbox = options.sandbox;
@@ -252,17 +252,23 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
     if (info.status.state === 'Running') await this.sandbox.pause();
   };
 
-  destroy = async (): Promise<void> => {
-    if (this.destroyed) return;
+  /** Deletes the container. Repeated and concurrent calls share one delete; a failed one can be retried. */
+  destroy = (): Promise<void> => {
+    this.destroying ??= this.deleteSandbox().catch((error: unknown) => {
+      this.destroying = undefined;
+      throw error;
+    });
+    return this.destroying;
+  };
+
+  private async deleteSandbox(): Promise<void> {
     try {
       await this.sandbox.kill();
     } catch (error) {
-      // Leave the session usable so the caller can retry; a container must not outlive a failed delete.
       if (!isNotFound(error)) throw error;
     }
-    this.destroyed = true;
     await this.sandbox.close();
-  };
+  }
 
   restricted = (): SandboxSession => ({
     description: this.description,
