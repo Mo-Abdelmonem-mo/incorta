@@ -1,3 +1,4 @@
+import { Database } from '../../src/database/database.js';
 import { HarnessAgentRunner } from '../../src/turns/harness-agent-runner.js';
 import { resetTestData, startApi, testConfig } from './backend.js';
 import { sandboxes } from './sandbox.js';
@@ -15,6 +16,18 @@ const config = testConfig({
   WEB_PORT: process.env['BROWSER_TEST_WEB_PORT'] ?? '5273',
 });
 const port = Number(process.env['BROWSER_TEST_API_PORT'] ?? '3901');
+
+// A run that was killed could not clean up (on Windows the process gets no signal), so the
+// sandboxes its chats left behind are removed before the data that names them is.
+const previous = new Database(config);
+try {
+  const left = await previous.query<{ sandbox_id: string }>('select sandbox_id from chats where sandbox_id is not null');
+  for (const { sandbox_id: sandboxId } of left.rows) await sandboxes.destroy(sandboxId).catch(() => undefined);
+} catch {
+  // First run: the test database does not exist yet.
+} finally {
+  await previous.close();
+}
 
 const provider = new ScriptedProvider();
 await provider.start();

@@ -10,7 +10,8 @@
     "test": "vitest run --project unit",
     "test:backend": "vitest run --project backend",
     "test:integration": "vitest run --project integration",
-    "test:tls": "vitest run --project tls"
+    "test:tls": "vitest run --project tls",
+    "browser-test-server": "tsx test/support/browser-test-server.ts"
   },
   "dependencies": {
     "@ai-sdk/harness": "1.0.211",

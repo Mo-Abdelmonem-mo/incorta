@@ -205,7 +205,11 @@ export class ScriptedProvider {
       response.writeHead(request.method === 'POST' ? 404 : 200).end('ok');
       return;
     }
-    const lastTurn = JSON.stringify(conversation.at(-1) ?? '');
+    // On a session's first turn the CLI ends the list with a system message, so "last" means
+    // the last thing the user or a tool said.
+    const lastTurn = JSON.stringify(
+      conversation.findLast((message) => (message as { role?: unknown } | null)?.role === 'user') ?? conversation.at(-1) ?? '',
+    );
     const delayMs = lastTurn.includes(SLOW) ? 400 : 0;
     if (path.endsWith('/responses')) {
       await writeEvents(response, openaiText(model, REPLY), delayMs);
