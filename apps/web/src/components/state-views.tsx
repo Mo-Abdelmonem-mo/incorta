@@ -25,11 +25,12 @@ interface ErrorStateProps {
   title: string;
   message: string;
   onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 }
 
 /** A failure the user can see and, where it makes sense, retry. */
-export function ErrorState({ title, message, onRetry, className }: ErrorStateProps) {
+export function ErrorState({ title, message, onRetry, retryLabel = 'Try again', className }: ErrorStateProps) {
   return (
     <div role="alert" className={cn('flex h-full flex-col items-center justify-center gap-2 p-6 text-center', className)}>
       <AlertTriangleIcon aria-hidden className="size-6 text-destructive" />
@@ -38,7 +39,7 @@ export function ErrorState({ title, message, onRetry, className }: ErrorStatePro
       {onRetry !== undefined && (
         <Button className="mt-1" onClick={onRetry} size="sm" variant="outline">
           <RotateCwIcon aria-hidden />
-          Try again
+          {retryLabel}
         </Button>
       )}
     </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Attachment } from '@/api/types';
-import { acceptFiles, type Draft, uploadDraft } from './draft';
+import { acceptFiles, discardUpload, type Draft, uploadDraft } from './draft';
 
 const file = (name: string, size: number): File => new File([new Uint8Array(size)], name, { type: 'text/plain' });
 
@@ -19,6 +19,40 @@ describe('acceptFiles', () => {
     const result = acceptFiles(3, [file('a', 1), file('b', 1)]);
     expect(result.accepted.map((accepted) => accepted.name)).toEqual(['a']);
     expect(result.problem).toContain('4');
+  });
+});
+
+describe('discardUpload', () => {
+  const uploaded = { chatId: 'chat-1', attachment: { id: 'id-a', name: 'a', mediaType: 'text/plain', size: 1 } };
+
+  it('deletes the server copy of an uploaded attachment', () => {
+    const calls: string[][] = [];
+    discardUpload({ key: 'k', file: file('a', 1), uploaded }, (chatId, id) => {
+      calls.push([chatId, id]);
+      return Promise.resolve();
+    });
+    expect(calls).toEqual([['chat-1', 'id-a']]);
+  });
+
+  it('calls nothing for a file that was never uploaded', () => {
+    let called = false;
+    discardUpload({ key: 'k', file: file('a', 1) }, () => {
+      called = true;
+      return Promise.resolve();
+    });
+    expect(called).toBe(false);
+  });
+
+  it('ignores a failed delete', async () => {
+    const rejections: unknown[] = [];
+    const record = (reason: unknown): void => {
+      rejections.push(reason);
+    };
+    process.on('unhandledRejection', record);
+    discardUpload({ key: 'k', file: file('a', 1), uploaded }, () => Promise.reject(new Error('offline')));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    process.off('unhandledRejection', record);
+    expect(rejections).toEqual([]);
   });
 });
 

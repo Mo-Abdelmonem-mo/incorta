@@ -12,7 +12,7 @@ import {
   PromptInputTools,
   usePromptInputController,
 } from '@/components/ai-elements/prompt-input';
-import { acceptFiles, type Draft, type DraftAttachment } from './draft';
+import { acceptFiles, discardUpload, type Draft, type DraftAttachment } from './draft';
 import { formatBytes } from './messages';
 
 export interface ComposerProps {
@@ -99,6 +99,7 @@ function ComposerForm({ initialDraft, placeholder, isBusy, isPending, blockedRea
                   <AttachmentChip
                     attachment={attachment}
                     onRemove={() => {
+                      discardUpload(attachment);
                       setAttachments((current) => current.filter((item) => item.key !== attachment.key));
                       setProblem(null);
                     }}

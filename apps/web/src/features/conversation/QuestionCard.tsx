@@ -36,8 +36,8 @@ export function QuestionCard({ part, mode, onAnswer }: QuestionCardProps) {
     return (
       <section aria-label="Agent question" className="rounded-lg border bg-paper px-4 py-3">
         <ul className="grid gap-1">
-          {questions.map((question) => (
-            <li className="font-semibold text-foreground text-sm" key={question.id}>
+          {questions.map((question, index) => (
+            <li className="font-semibold text-foreground text-sm" key={index}>
               {question.question}
             </li>
           ))}
@@ -94,22 +94,30 @@ function QuestionForm({ toolCallId, questions, onAnswer }: QuestionFormProps) {
         The agent needs your answer to continue
       </p>
       <div className="grid gap-4 px-4 py-3">
-        {questions.map((question) => {
+        {questions.map((question, questionIndex) => {
           const answer = answers[question.id] ?? { optionIds: [] };
-          const name = `${formId}-${question.id}`;
+          // Names and ids come from this form's own id and positions, never from the ids the
+          // model chose, so two questions (or two cards on the page) cannot share a group.
+          const name = `${formId}-q${questionIndex}`;
           return (
-            <fieldset className="grid gap-2" key={question.id}>
+            <fieldset className="grid gap-2" key={questionIndex}>
               <legend className="mb-2 font-semibold text-foreground text-sm">
                 {question.header !== undefined && <span className="mb-0.5 block text-muted-foreground text-xs">{question.header}</span>}
                 {question.question}
               </legend>
-              {question.options.map((option) => {
+              {question.options.map((option, optionIndex) => {
                 const checked = answer.optionIds.includes(option.id);
+                const inputId = `${name}-o${optionIndex}`;
                 return (
-                  <label className="flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-sm has-checked:border-heading" key={option.id}>
+                  <label
+                    className="flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-sm has-checked:border-heading"
+                    htmlFor={inputId}
+                    key={optionIndex}
+                  >
                     <input
                       checked={checked}
                       className="mt-0.5 size-4 accent-(--heading)"
+                      id={inputId}
                       name={name}
                       onChange={() => {
                         update(question.id, (current) => ({

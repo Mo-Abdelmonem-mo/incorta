@@ -1,8 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MessageResponse } from '@/components/ai-elements/message';
+import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning';
+import { CrashFallback, ErrorBoundary } from '@/components/error-boundary';
 import { isOwnAttachment } from './MessageList';
-import { toolCallState } from './ToolCall';
+import { QuestionCard } from './QuestionCard';
+import { type ToolPart, toolCallState } from './ToolCall';
 
 const CHAT = 'c0ffee00-0000-4000-8000-000000000001';
 
@@ -74,6 +77,69 @@ describe('isOwnAttachment', () => {
     ]) {
       expect(isOwnAttachment({ url }, CHAT)).toBe(false);
     }
+  });
+});
+
+describe('reasoning', () => {
+  const render = (isStreaming: boolean): string =>
+    renderToStaticMarkup(
+      <Reasoning isStreaming={isStreaming}>
+        <ReasoningTrigger />
+        <ReasoningContent>because</ReasoningContent>
+      </Reasoning>,
+    );
+
+  it('is collapsed for a finished turn and open while it streams', () => {
+    expect(render(false)).toContain('aria-expanded="false"');
+    expect(render(true)).toContain('aria-expanded="true"');
+  });
+});
+
+describe('question form', () => {
+  const part = (toolCallId: string): ToolPart => ({
+    type: 'dynamic-tool',
+    toolName: 'askUserQuestions',
+    toolCallId,
+    state: 'input-available',
+    input: {
+      questions: [
+        { id: 'q', question: 'First?', options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] },
+        { id: 'r', question: 'Second?', options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] },
+      ],
+    },
+  });
+  const html = renderToStaticMarkup(
+    <>
+      <QuestionCard mode="open" onAnswer={() => Promise.resolve()} part={part('call-1')} />
+      <QuestionCard mode="open" onAnswer={() => Promise.resolve()} part={part('call-2')} />
+    </>,
+  );
+  const values = (attribute: string): string[] => [...html.matchAll(new RegExp(` ${attribute}="([^"]*)"`, 'g'))].map((match) => match[1] ?? '');
+
+  it('gives every option its own id, with its label pointing at it', () => {
+    const ids = values('id');
+    expect(ids).toHaveLength(8);
+    expect(new Set(ids).size).toBe(8);
+    expect(values('for')).toEqual(ids);
+  });
+
+  it('keeps each question in its own radio group, across questions and across cards', () => {
+    const names = values('name');
+    expect(names).toHaveLength(8);
+    expect(new Set(names).size).toBe(4);
+  });
+});
+
+describe('crash fallback', () => {
+  it('is an alert with a reload button', () => {
+    const html = renderToStaticMarkup(<CrashFallback region="The conversation" />);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('The conversation could not be shown');
+    expect(html).toMatch(/<button[^>]*>.*Reload<\/button>/);
+  });
+
+  it('switches to the fallback without keeping the error', () => {
+    expect(ErrorBoundary.getDerivedStateFromError()).toEqual({ crashed: true });
   });
 });
 

@@ -28,6 +28,19 @@ export type QuestionsOutput =
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
+/**
+ * An answer is recorded per id, so a repeated id could never be answered on its own: the
+ * first question (or option) with an id is kept and later ones with the same id are dropped.
+ */
+function uniqueById<T extends { id: string }>(items: ReadonlyArray<T>): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
 function parseOption(value: unknown): QuestionOption | undefined {
   if (!isRecord(value) || typeof value['id'] !== 'string' || typeof value['label'] !== 'string') return undefined;
   return {
@@ -40,7 +53,7 @@ function parseOption(value: unknown): QuestionOption | undefined {
 function parseQuestion(value: unknown): Question | undefined {
   if (!isRecord(value) || typeof value['id'] !== 'string' || typeof value['question'] !== 'string') return undefined;
   const rawOptions: unknown[] = Array.isArray(value['options']) ? value['options'] : [];
-  const options = rawOptions.map(parseOption).filter((option) => option !== undefined);
+  const options = uniqueById(rawOptions.map(parseOption).filter((option) => option !== undefined));
   const allowFreeForm = value['allowFreeForm'];
   const secret = isRecord(allowFreeForm) && allowFreeForm['secret'] === true;
   const freeForm = secret ? 'secret' : allowFreeForm === true || isRecord(allowFreeForm) || options.length === 0 ? 'text' : 'none';
@@ -57,7 +70,7 @@ function parseQuestion(value: unknown): Question | undefined {
 /** Reads the tool input, which arrives untyped from the stream. `null` when it is not usable. */
 export function parseQuestions(input: unknown): Question[] | null {
   if (!isRecord(input) || !Array.isArray(input['questions'])) return null;
-  const questions = (input['questions'] as unknown[]).map(parseQuestion).filter((question) => question !== undefined);
+  const questions = uniqueById((input['questions'] as unknown[]).map(parseQuestion).filter((question) => question !== undefined));
   return questions.length === 0 ? null : questions;
 }
 

@@ -19,6 +19,10 @@ export const readFile = (chatId: string, path: string, signal?: AbortSignal): Pr
 export const attachmentUrl = (chatId: string, attachmentId: string): string =>
   `/api${chatPath(chatId)}/attachments/${encodeURIComponent(attachmentId)}`;
 
+/** Removes an uploaded file that no message carries yet. The server ignores one that was sent. */
+export const deleteAttachment = (chatId: string, attachmentId: string): Promise<void> =>
+  api(`${chatPath(chatId)}/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' });
+
 /** Uploads one file as the raw request body. The server decides whether its type is allowed. */
 export async function uploadAttachment(chatId: string, file: File): Promise<Attachment> {
   const response = await apiFetch(`/api${chatPath(chatId)}/attachments`, {

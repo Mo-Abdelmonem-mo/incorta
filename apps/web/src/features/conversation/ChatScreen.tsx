@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useState } from 'react';
 import { openChat } from '@/api/chats';
 import { describeError, errorCode } from '@/api/errors';
 import type { AgentOption } from '@/api/types';
+import { ErrorBoundary } from '@/components/error-boundary';
 import { EmptyState, ErrorState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -130,14 +131,16 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
             <ErrorState message={describeError(opened.error)} onRetry={opened.reload} title="The chat could not be loaded" />
           ))}
         {opened.status === 'ready' && (
-          <ChatSession
-            agents={agents}
-            chatId={chatId}
-            onSettled={settle}
-            onTurnState={reportTurnState}
-            opened={opened.data}
-            takeInitialDraft={takeDraft}
-          />
+          <ErrorBoundary className="min-h-0 flex-1" region="The conversation">
+            <ChatSession
+              agents={agents}
+              chatId={chatId}
+              onSettled={settle}
+              onTurnState={reportTurnState}
+              opened={opened.data}
+              takeInitialDraft={takeDraft}
+            />
+          </ErrorBoundary>
         )}
       </section>
       {workspaceOpen && (

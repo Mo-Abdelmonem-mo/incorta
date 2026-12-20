@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, uploadAttachment } from '@/api/workspace';
+import { deleteAttachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, uploadAttachment } from '@/api/workspace';
 import type { Attachment } from '@/api/types';
 
 /** A file chosen in the composer. It is uploaded when the message is sent. */
@@ -26,6 +26,19 @@ export function acceptFiles(current: number, files: ReadonlyArray<File>): { acce
   if (sized.length < files.length) problem = 'Files must be between 1 byte and 5 MB.';
   else if (accepted.length < sized.length) problem = `A message can carry up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`;
   return { accepted, problem };
+}
+
+/**
+ * Tells the server to drop the stored copy of an attachment the user removed from the draft.
+ * Best effort: nothing waits on it and a failure is ignored, because the server also expires
+ * unsent uploads on its own.
+ */
+export function discardUpload(
+  attachment: DraftAttachment,
+  discard: (chatId: string, attachmentId: string) => Promise<void> = deleteAttachment,
+): void {
+  if (attachment.uploaded === undefined) return;
+  discard(attachment.uploaded.chatId, attachment.uploaded.attachment.id).catch(() => undefined);
 }
 
 /**

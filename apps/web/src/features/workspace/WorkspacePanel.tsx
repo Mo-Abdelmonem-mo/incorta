@@ -1,4 +1,5 @@
 import { PanelRightCloseIcon } from 'lucide-react';
+import { ErrorBoundary } from '@/components/error-boundary';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { FilesPane } from './FilesPane';
@@ -28,11 +29,16 @@ export function WorkspacePanel({ chatId, sandbox, turnKey, hasHistory, onClose }
             <PanelRightCloseIcon aria-hidden />
           </Button>
         </div>
+        {/* The boundaries sit below the header so a crashed pane can still be closed or switched. */}
         <TabsContent className="min-h-0 flex-1" value="preview">
-          <PreviewPane hasHistory={hasHistory} sandbox={sandbox} />
+          <ErrorBoundary region="The preview">
+            <PreviewPane hasHistory={hasHistory} sandbox={sandbox} />
+          </ErrorBoundary>
         </TabsContent>
         <TabsContent className="min-h-0 flex-1" value="files">
-          <FilesPane chatId={chatId} hasHistory={hasHistory} sandbox={sandbox} turnKey={turnKey} />
+          <ErrorBoundary region="The files">
+            <FilesPane chatId={chatId} hasHistory={hasHistory} sandbox={sandbox} turnKey={turnKey} />
+          </ErrorBoundary>
         </TabsContent>
       </Tabs>
     </aside>

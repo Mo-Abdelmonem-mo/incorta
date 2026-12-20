@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listAgents } from '@/api/chats';
 import type { Chat } from '@/api/types';
+import { ErrorBoundary } from '@/components/error-boundary';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ChatSidebar } from '@/features/chats/ChatSidebar';
@@ -97,23 +98,26 @@ export function App() {
           </Sheet>
         )}
         <main className="flex h-full min-w-0 flex-1" id="main" tabIndex={-1}>
-          {chatId === null ? (
-            <NewChatScreen agents={agents} onCreated={created} onOpenSidebar={openSidebar} />
-          ) : (
-            <ChatScreen
-              agents={agents.data}
-              chatId={chatId}
-              key={chatId}
-              listedTitle={title}
-              onActivity={refreshChats}
-              onNewChat={() => {
-                open(null);
-              }}
-              onOpenSidebar={openSidebar}
-              onTurnState={setOpenChatState}
-              takeInitialDraft={takeInitialDraft}
-            />
-          )}
+          {/* Keyed by the chat, so opening another one from the sidebar clears a crash. */}
+          <ErrorBoundary className="flex-1 bg-paper" key={chatId ?? 'new'} region="This screen">
+            {chatId === null ? (
+              <NewChatScreen agents={agents} onCreated={created} onOpenSidebar={openSidebar} />
+            ) : (
+              <ChatScreen
+                agents={agents.data}
+                chatId={chatId}
+                key={chatId}
+                listedTitle={title}
+                onActivity={refreshChats}
+                onNewChat={() => {
+                  open(null);
+                }}
+                onOpenSidebar={openSidebar}
+                onTurnState={setOpenChatState}
+                takeInitialDraft={takeInitialDraft}
+              />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
     </TooltipProvider>

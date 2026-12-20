@@ -24,6 +24,17 @@ describe('parseQuestions', () => {
     expect(parseQuestions({ questions: [{ id: 'q', question: 'Why?' }] })?.[0]?.freeForm).toBe('text');
   });
 
+  it('keeps the first of any questions or options that repeat an id', () => {
+    const questions = parseQuestions({
+      questions: [
+        { id: 'q', question: 'First?', options: [{ id: 'a', label: 'A' }, { id: 'a', label: 'A again' }, { id: 'b', label: 'B' }] },
+        { id: 'q', question: 'Same id?' },
+      ],
+    });
+    expect(questions?.map((question) => question.question)).toEqual(['First?']);
+    expect(questions?.[0]?.options.map((option) => option.label)).toEqual(['A', 'B']);
+  });
+
   it('rejects input that is not a list of questions', () => {
     for (const bad of [null, 'text', {}, { questions: 'x' }, { questions: [] }, { questions: [{ id: 1 }] }]) {
       expect(parseQuestions(bad)).toBeNull();
