@@ -12,6 +12,16 @@ describe('loadAppConfig', () => {
     expect(config.sandbox.image).toBe('incorta-sandbox:local');
   });
 
+  it('treats a provider without a key as unconfigured and allows no spending by default', () => {
+    const config = loadAppConfig({ ...complete, ANTHROPIC_API_KEY: '  ', OPENAI_API_KEY: ' key ' });
+    expect(config.providers.anthropic).toEqual({ apiKey: undefined, spendLimitMicroUsd: 0 });
+    expect(config.providers.openai).toEqual({ apiKey: 'key', spendLimitMicroUsd: 0 });
+    const limited = loadAppConfig({ ...complete, ANTHROPIC_SPEND_LIMIT_USD: '3', TURN_RESERVATION_USD: '0.25' });
+    expect(limited.providers.anthropic.spendLimitMicroUsd).toBe(3_000_000);
+    expect(limited.turns).toEqual({ reservationMicroUsd: 250_000, maxSeconds: 600, maxActive: 2 });
+    expect(() => loadAppConfig({ ...complete, OPENAI_SPEND_LIMIT_USD: '-1' })).toThrow(/OPENAI_SPEND_LIMIT_USD/);
+  });
+
   it('names the missing settings without echoing any value', () => {
     const attempt = () => loadAppConfig({ POSTGRES_PASSWORD: 'super-secret-value' });
     expect(attempt).toThrow(/REDIS_PASSWORD, OPENSANDBOX_API_KEY/);

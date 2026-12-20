@@ -1,22 +1,50 @@
 import { z } from 'zod';
+import type { ProviderId } from '../agents/catalog.js';
+
+const port = z.coerce.number().int().positive();
+const usd = z.coerce.number().min(0);
+/** An unset or empty variable means "not configured". */
+const optionalSecret = z
+  .string()
+  .optional()
+  .transform((value) => (value === undefined || value.trim() === '' ? undefined : value.trim()));
 
 const envSchema = z.object({
-  API_PORT: z.coerce.number().int().positive().default(3001),
-  WEB_PORT: z.coerce.number().int().positive().default(5173),
-  POSTGRES_PORT: z.coerce.number().int().positive().default(55432),
+  API_PORT: port.default(3001),
+  WEB_PORT: port.default(5173),
+  POSTGRES_PORT: port.default(55432),
   POSTGRES_PASSWORD: z.string().min(1),
-  REDIS_PORT: z.coerce.number().int().positive().default(56379),
+  POSTGRES_DB: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('incorta'),
+  REDIS_PORT: port.default(56379),
   REDIS_PASSWORD: z.string().min(1),
-  OPENSANDBOX_PORT: z.coerce.number().int().positive().default(8090),
+  REDIS_KEY_PREFIX: z.string().min(1).default('incorta:'),
+  OPENSANDBOX_PORT: port.default(8090),
   OPENSANDBOX_API_KEY: z.string().min(1),
   SANDBOX_IMAGE: z.string().min(1).default('incorta-sandbox:local'),
+  ANTHROPIC_API_KEY: optionalSecret,
+  OPENAI_API_KEY: optionalSecret,
+  // No limit configured means no spending is allowed.
+  ANTHROPIC_SPEND_LIMIT_USD: usd.default(0),
+  OPENAI_SPEND_LIMIT_USD: usd.default(0),
+  TURN_RESERVATION_USD: usd.default(0.5),
+  MAX_TURN_SECONDS: z.coerce.number().int().positive().default(600),
+  MAX_ACTIVE_TURNS: z.coerce.number().int().positive().default(2),
 });
+
+export interface ProviderSettings {
+  /** The provider credential. It is handed to the credential broker and nowhere else. */
+  apiKey: string | undefined;
+  /** Total this deployment may spend with the provider, in millionths of a US dollar. */
+  spendLimitMicroUsd: number;
+}
 
 export interface AppConfig {
   apiPort: number;
-  webOrigin: string;
+  /** Browser origins allowed to call the API. */
+  webOrigins: string[];
   databaseUrl: string;
   redisUrl: string;
+  redisKeyPrefix: string;
   openSandbox: { domain: string; apiKey: string };
   sandbox: {
     image: string;
@@ -24,9 +52,19 @@ export interface AppConfig {
     resource: { cpu: string; memory: string };
     timeoutSeconds: number;
   };
+  providers: Record<ProviderId, ProviderSettings>;
+  turns: {
+    /** Held against the provider budget for each running turn, and charged when usage is unknown. */
+    reservationMicroUsd: number;
+    maxSeconds: number;
+    /** Turns allowed to run at once across the whole deployment. */
+    maxActive: number;
+  };
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
+
+const toMicroUsd = (usdAmount: number): number => Math.round(usdAmount * 1_000_000);
 
 /** Reads configuration from the environment. Fails fast and never echoes a value. */
 export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -38,9 +76,10 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const values = parsed.data;
   return {
     apiPort: values.API_PORT,
-    webOrigin: `http://localhost:${values.WEB_PORT}`,
-    databaseUrl: `postgresql://incorta:${encodeURIComponent(values.POSTGRES_PASSWORD)}@127.0.0.1:${values.POSTGRES_PORT}/incorta`,
+    webOrigins: [`http://localhost:${values.WEB_PORT}`, `http://127.0.0.1:${values.WEB_PORT}`],
+    databaseUrl: `postgresql://incorta:${encodeURIComponent(values.POSTGRES_PASSWORD)}@127.0.0.1:${values.POSTGRES_PORT}/${values.POSTGRES_DB}`,
     redisUrl: `redis://:${encodeURIComponent(values.REDIS_PASSWORD)}@127.0.0.1:${values.REDIS_PORT}`,
+    redisKeyPrefix: values.REDIS_KEY_PREFIX,
     openSandbox: {
       domain: `127.0.0.1:${values.OPENSANDBOX_PORT}`,
       apiKey: values.OPENSANDBOX_API_KEY,
@@ -49,6 +88,21 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       image: values.SANDBOX_IMAGE,
       resource: { cpu: '1', memory: '2Gi' },
       timeoutSeconds: 60 * 60,
+    },
+    providers: {
+      anthropic: {
+        apiKey: values.ANTHROPIC_API_KEY,
+        spendLimitMicroUsd: toMicroUsd(values.ANTHROPIC_SPEND_LIMIT_USD),
+      },
+      openai: {
+        apiKey: values.OPENAI_API_KEY,
+        spendLimitMicroUsd: toMicroUsd(values.OPENAI_SPEND_LIMIT_USD),
+      },
+    },
+    turns: {
+      reservationMicroUsd: toMicroUsd(values.TURN_RESERVATION_USD),
+      maxSeconds: values.MAX_TURN_SECONDS,
+      maxActive: values.MAX_ACTIVE_TURNS,
     },
   };
 }
