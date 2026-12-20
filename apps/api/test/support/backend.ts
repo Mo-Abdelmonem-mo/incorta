@@ -1,0 +1,156 @@
+import { fileURLToPath } from 'node:url';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import type { UIMessageChunk } from 'ai';
+import pg from 'pg';
+import { createClient } from 'redis';
+import { AppModule } from '../../src/app.module.js';
+import { APP_CONFIG, type AppConfig, loadAppConfig } from '../../src/config/app-config.js';
+import { Database } from '../../src/database/database.js';
+import { AGENT_RUNNER, type AgentRunner } from '../../src/turns/agent-runner.js';
+
+const envFile = fileURLToPath(new URL('../../../../.env', import.meta.url));
+try {
+  process.loadEnvFile(envFile);
+} catch {
+  // CI provides the variables directly.
+}
+
+/** Tests never touch the development database or its Redis keys. */
+const TEST_DATABASE = 'incorta_test';
+const TEST_REDIS_PREFIX = 'incorta-test:';
+
+/** A synthetic credential: tests must be able to prove it never leaves the backend. */
+export const TEST_API_KEY = 'canary-backend-test-key-0123456789';
+
+export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfig {
+  return loadAppConfig({
+    ...process.env,
+    POSTGRES_DB: TEST_DATABASE,
+    REDIS_KEY_PREFIX: TEST_REDIS_PREFIX,
+    ANTHROPIC_API_KEY: TEST_API_KEY,
+    OPENAI_API_KEY: '',
+    ANTHROPIC_SPEND_LIMIT_USD: '5',
+    OPENAI_SPEND_LIMIT_USD: '0',
+    TURN_RESERVATION_USD: '0.5',
+    MAX_TURN_SECONDS: '600',
+    MAX_ACTIVE_TURNS: '4',
+    ...overrides,
+  });
+}
+
+/** Creates the test database if needed and empties every table in it. */
+export async function resetTestData(config: AppConfig): Promise<void> {
+  const admin = new pg.Client({ connectionString: config.databaseUrl.replace(/\/[^/]+$/, '/postgres') });
+  await admin.connect();
+  try {
+    const exists = await admin.query('select 1 from pg_database where datname = $1', [TEST_DATABASE]);
+    if (exists.rowCount === 0) await admin.query(`create database ${TEST_DATABASE}`);
+  } finally {
+    await admin.end();
+  }
+  const database = new Database(config);
+  try {
+    await database.migrate();
+    await database.query('truncate users, auth_sessions, chats, messages, turns cascade');
+  } finally {
+    await database.close();
+  }
+  const redis = createClient({ url: config.redisUrl });
+  await redis.connect();
+  try {
+    for await (const keys of redis.scanIterator({ MATCH: `${TEST_REDIS_PREFIX}*` })) {
+      if (keys.length > 0) await redis.del(keys);
+    }
+  } finally {
+    redis.destroy();
+  }
+}
+
+export interface TestApi {
+  app: INestApplication;
+  url: string;
+  database: Database;
+  close(): Promise<void>;
+}
+
+/** Starts the real application on a free port, with the given agent runner in place of the harness. */
+export async function startApi(config: AppConfig, runner: AgentRunner): Promise<TestApi> {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(APP_CONFIG)
+    .useValue(config)
+    .overrideProvider(AGENT_RUNNER)
+    .useValue(runner)
+    .compile();
+  const app = moduleRef.createNestApplication();
+  app.useLogger(false);
+  app.setGlobalPrefix('api');
+  await app.get(Database).migrate();
+  await app.listen(0, '127.0.0.1');
+  return {
+    app,
+    url: await app.getUrl(),
+    database: app.get(Database),
+    close: () => app.close(),
+  };
+}
+
+/** A browser stand-in: keeps the session cookie and speaks JSON. */
+export class TestUser {
+  private cookie = '';
+
+  constructor(private readonly baseUrl: string) {}
+
+  static async signIn(baseUrl: string): Promise<TestUser> {
+    const user = new TestUser(baseUrl);
+    const response = await fetch(`${baseUrl}/api/session`, { method: 'POST' });
+    user.cookie = (response.headers.getSetCookie()[0] ?? '').split(';')[0] ?? '';
+    return user;
+  }
+
+  request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+    return fetch(`${this.baseUrl}/api${path}`, {
+      method,
+      headers: { cookie: this.cookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+
+  async json<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await this.request(method, path, body);
+    if (!response.ok) throw new Error(`${method} ${path} returned ${response.status}: ${await response.text()}`);
+    return (await response.json()) as T;
+  }
+
+  async createChat(agentId = 'claude-code', modelId = 'claude-sonnet-5-5'): Promise<{ id: string }> {
+    return this.json('POST', '/chats', { agentId, modelId });
+  }
+
+  /** Sends a message and returns the still-open event stream. */
+  send(chatId: string, text: string, id: string = crypto.randomUUID()): Promise<Response> {
+    return this.request('POST', `/chats/${chatId}/turns`, { message: { id, text } });
+  }
+}
+
+/** Reads a UI message stream to its end and returns the chunks in order. */
+export async function readStream(response: Response): Promise<UIMessageChunk[]> {
+  const chunks: UIMessageChunk[] = [];
+  const text = await response.text();
+  for (const line of text.split('\n\n')) {
+    const data = line.replace(/^data: /, '').trim();
+    if (data !== '' && data !== '[DONE]') chunks.push(JSON.parse(data) as UIMessageChunk);
+  }
+  return chunks;
+}
+
+export const textOf = (chunks: ReadonlyArray<UIMessageChunk>): string =>
+  chunks.map((chunk) => (chunk.type === 'text-delta' ? chunk.delta : '')).join('');
+
+/** Polls until the condition holds. Fails the test instead of hanging when it never does. */
+export async function until(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error('Condition was not met in time.');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}

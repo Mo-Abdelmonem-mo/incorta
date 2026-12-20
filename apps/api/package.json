@@ -8,6 +8,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
+    "test:backend": "vitest run --project backend",
     "test:integration": "vitest run --project integration"
   },
   "dependencies": {

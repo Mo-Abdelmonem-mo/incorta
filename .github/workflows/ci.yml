@@ -30,6 +30,11 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # The real API against the pinned PostgreSQL and Redis images, with a scripted agent.
+      # The passwords are generated for this run; no provider credential exists here.
+      - run: node scripts/setup-env.mjs
+      - run: docker compose up --detach --wait postgres redis
+      - run: pnpm test:backend
       - run: pnpm build
       - run: pnpm audit --prod
 

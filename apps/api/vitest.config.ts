@@ -7,6 +7,17 @@ export default defineConfig({
         test: { name: 'unit', include: ['src/**/*.test.ts'], environment: 'node' },
       },
       {
+        // The real application against PostgreSQL and Redis, with a scripted agent. No sandbox.
+        test: {
+          name: 'backend',
+          include: ['test/**/*.backend.test.ts'],
+          environment: 'node',
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
+          fileParallelism: false,
+        },
+      },
+      {
         // Runs against the real local OpenSandbox server, PostgreSQL and Redis.
         test: {
           name: 'integration',
