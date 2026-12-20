@@ -34,8 +34,10 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
 - A second AI review of the turn lifecycle (a separate review agent, read-only) found a turn
   that could stay marked as running after a database error, an answer that could be consumed
   without reaching the agent, under-charging of stopped turns, a chat-deletion race that could
-  orphan a sandbox, and two tests that could pass without proving anything. All were fixed and
-  covered by tests.
+  orphan a sandbox, and two tests that could pass without proving anything. These were fixed.
+  What it found that was not fixed is listed under open findings in CURRENT_STATE.md. An
+  automated security check on the fix then pointed out that an agent ignoring a stop kept its
+  sandbox; that sandbox is now destroyed. The last fixes were not independently reviewed again.
 - Container images were scanned with a pinned grype and their layers with gitleaks. The results,
   including the findings that remain open, are in CURRENT_STATE.md.
 

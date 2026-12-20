@@ -54,9 +54,11 @@ MAX_TURN_SECONDS=600
 MAX_ACTIVE_TURNS=2
 ```
 
-Create each key with its own spending cap at the provider. The limits above are enforced by this
-application before a turn starts; the provider-side cap is the only limit that code running in a
-sandbox cannot get around. See [DECISIONS.md](DECISIONS.md), choice 13.
+The limits above are enforced by this application before a turn starts. They are accounting
+based on what the agent reports, so also bound each key at the provider: a dedicated key on a
+prepaid balance with automatic top-up off, or a project budget that is confirmed to block
+requests and not merely alert. That is the only limit code running in a sandbox cannot get
+around. See [DECISIONS.md](DECISIONS.md), choice 13.
 
 ## Architecture
 

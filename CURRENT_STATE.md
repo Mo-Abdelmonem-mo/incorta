@@ -33,10 +33,15 @@ egress policy or stored credential.
 - Proven over HTTP and over HTTPS. A server whose certificate the sidecar does not trust
   receives nothing. Certificate verification was never turned off.
 - A missing policy, a wrong host, a wrong header or more than one rule is refused and leaves
-  nothing stored. Revoking stops injection. After every turn, stop and API restart the vault of
-  that sandbox is empty.
+  nothing stored. Revoking stops injection. After a completed turn and after a stopped turn the
+  vault of that sandbox is empty (real CLIs). Revocation at API start for a cut-off turn, and
+  removal of the sandbox of an agent that ignores a stop, are tested with the scripted agent only.
+- The broker has no expiry of its own. "Expiry" here means: the turn deadline stops the turn and
+  the rule is deleted when the turn ends. The deadline is tested with the scripted agent only.
 - The synthetic key does not appear in sandbox files, environment, process arguments, the
-  database, the Redis event log, API responses or the saved agent session.
+  database, the Redis event log, API responses, the saved agent session, or the logs of the
+  application, the egress sidecar and the OpenSandbox server. The web bundle contains no
+  credential names (there is no key to find in it yet, so this says little).
 
 **Chats and turns** (backend tests): create, list, open, rename, delete; a second user gets 404
 for everything of the first; unsupported agent and model pairs are rejected; ordered streaming;
@@ -77,6 +82,13 @@ cap; wall-clock deadline.
 - **While a turn runs, code in the sandbox can make model requests through the broker.** It
   cannot read the key, but it can spend it. Only a provider-side cap bounds that.
 - **Usage is self-reported.** Token counts come from the agent inside the sandbox.
+- **A stopped or failed real turn is charged its reservation, whatever it used.** The harness
+  reports usage only when a turn completes. A long turn stopped late can cost more than was
+  charged, so repeated stops can under-count against the limit.
+- A turn whose final state cannot be written after five attempts stays marked as running until
+  the API restarts. A turn's event stream has no length cap. A reconnect in the instant between
+  starting a turn and opening its stream ends empty. Time spent waiting for the user's answer
+  counts against the turn deadline. None of these has a test.
 - OpenCode retries a failed request up to five times and makes an extra small request to name the
   session.
 - Creating anonymous users is not rate-limited; the API is for localhost only.
