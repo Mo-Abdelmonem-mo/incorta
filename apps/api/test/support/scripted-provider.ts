@@ -24,6 +24,14 @@ export interface RecordedRequest {
 /** Prompt markers that select a script. */
 export const SLOW = 'SCRIPT-SLOW';
 export const ASK = 'SCRIPT-ASK';
+/** A three-request conversation: thinking and a file write, then a background server, then text. */
+export const BUILD = 'SCRIPT-BUILD';
+export const BUILD_THINKING = 'The user wants a page. I will write index.html and serve it on port 8080.';
+export const BUILD_FILE = '/workspace/index.html';
+export const BUILD_HTML = '<!doctype html><title>Scripted</title><h1>Built by the scripted provider</h1>\n';
+export const BUILD_SERVER =
+  `nohup node -e "require('http').createServer((q,s)=>require('fs').createReadStream('${BUILD_FILE}').pipe(s)).listen(8080,'0.0.0.0')" >/dev/null 2>&1 </dev/null &`;
+export const BUILD_DONE = 'The page is being served on port 8080.';
 export const REPLY = 'Hello from the scripted provider.';
 
 const sse = (events: ReadonlyArray<readonly [string, unknown]>): string[] =>
@@ -62,6 +70,56 @@ function anthropicQuestion(model: string): string[] {
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
     ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 30 } }],
     ['message_stop', { type: 'message_stop' }],
+  ]);
+}
+
+const blocksOf = (message: unknown): unknown[] => {
+  const content = (message as { content?: unknown } | null)?.content;
+  return Array.isArray(content) ? content : [];
+};
+const isToolResult = (block: unknown): boolean => (block as { type?: unknown } | null)?.type === 'tool_result';
+
+/**
+ * Which request of the build conversation this is, or undefined when it is not one. Decided
+ * from the request alone: the number of tool results that follow the prompt carrying the marker.
+ * Requests that do not offer the Write and Bash tools are never answered with a tool call.
+ */
+function buildStep(conversation: ReadonlyArray<unknown>, tools: unknown): number | undefined {
+  const offered = new Set((Array.isArray(tools) ? tools : []).map((tool) => (tool as { name?: unknown } | null)?.name));
+  if (!offered.has('Write') || !offered.has('Bash')) return undefined;
+  const prompt = conversation.findLastIndex(
+    (message) => (message as { role?: unknown } | null)?.role === 'user' && !blocksOf(message).some(isToolResult),
+  );
+  if (prompt < 0 || !JSON.stringify(conversation[prompt]).includes(BUILD)) return undefined;
+  return conversation.slice(prompt + 1).flatMap(blocksOf).filter(isToolResult).length;
+}
+
+function anthropicToolUse(index: number, id: string, name: string, input: unknown): Array<readonly [string, unknown]> {
+  return [
+    ['content_block_start', { type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: {} } }],
+    ['content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }],
+    ['content_block_stop', { type: 'content_block_stop', index }],
+  ];
+}
+
+function anthropicBuild(model: string, step: number): string[] {
+  if (step >= 2) return anthropicText(model, BUILD_DONE);
+  const start = ['message_start', { type: 'message_start', message: { id: `msg_scripted_build_${step}`, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }] as const;
+  const end = [
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 7 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ] as const;
+  if (step === 1) {
+    return sse([start, ...anthropicToolUse(0, 'toolu_scripted_build_serve', 'Bash', { command: BUILD_SERVER, description: 'Serve the page on port 8080' }), ...end]);
+  }
+  return sse([
+    start,
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }],
+    ...BUILD_THINKING.split(/(?<= )/).map((word) => ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: word } }] as const),
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'c2NyaXB0ZWQtc2lnbmF0dXJl' } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ...anthropicToolUse(1, 'toolu_scripted_build_write', 'Write', { file_path: BUILD_FILE, content: BUILD_HTML }),
+    ...end,
   ]);
 }
 
@@ -122,7 +180,7 @@ export class ScriptedProvider {
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     let body = '';
     for await (const piece of request) body += String(piece);
-    let json: { model?: unknown; messages?: unknown; input?: unknown; stream?: unknown } = {};
+    let json: { model?: unknown; messages?: unknown; input?: unknown; stream?: unknown; tools?: unknown } = {};
     try {
       json = JSON.parse(body) as typeof json;
     } catch {
@@ -152,6 +210,11 @@ export class ScriptedProvider {
     if (path.endsWith('/responses')) {
       await writeEvents(response, openaiText(model, REPLY), delayMs);
     } else if (path.endsWith('/messages')) {
+      const build = buildStep(conversation, json.tools);
+      if (build !== undefined) {
+        await writeEvents(response, anthropicBuild(model, build), delayMs);
+        return;
+      }
       const text = lastTurn.includes('tool_result') ? 'Thanks, noted.' : lastTurn.includes(SLOW) ? `${REPLY} `.repeat(40) : REPLY;
       const asking = lastTurn.includes(ASK) && !lastTurn.includes('tool_result');
       await writeEvents(response, asking ? anthropicQuestion(model) : anthropicText(model, text), delayMs);

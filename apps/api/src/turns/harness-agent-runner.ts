@@ -18,6 +18,8 @@ export const PROVIDER_STAND_INS = Symbol('PROVIDER_STAND_INS');
 export type ProviderStandIns = Partial<Record<ProviderId, { origin: string }>>;
 
 const QUESTIONS_TOOL = 'askUserQuestions';
+/** Where a message's attachments are placed inside the workspace. */
+const ATTACHMENTS_DIRECTORY = '/workspace/.attachments';
 
 function isResumeState(value: unknown): value is HarnessAgentResumeSessionState {
   return typeof value === 'object' && value !== null && 'type' in value && value.type === 'resume-session';
@@ -74,7 +76,8 @@ export class HarnessAgentRunner implements AgentRunner {
       let usage: TokenUsage | undefined;
       let reportedCostUsd: number | undefined;
       try {
-        let result = await agent.stream({ session, prompt: request.prompt, abortSignal });
+        const prompt = await this.withAttachments(sandbox, request);
+        let result = await agent.stream({ session, prompt, abortSignal });
         for (;;) {
           const question = await this.forward(result.stream, request);
           abortSignal.throwIfAborted();
@@ -118,12 +121,36 @@ export class HarnessAgentRunner implements AgentRunner {
   }
 
   async revokeCredentials(sandboxId: string): Promise<void> {
-    const sandbox = await this.sandboxes.resume(sandboxId, { allowedHosts: [] });
+    let sandbox: OpenSandboxSession;
+    try {
+      sandbox = await this.sandboxes.resume(sandboxId, { allowedHosts: [] });
+    } catch (error) {
+      // A sandbox that no longer exists took its credential rule with it.
+      if (error instanceof SandboxApiException && error.statusCode === 404) return;
+      throw error;
+    }
     try {
       await sandbox.revokeCredentials();
     } finally {
       await sandbox.close();
     }
+  }
+
+  /**
+   * Copies the user's attachments into the workspace and tells the agent where they are. Every
+   * agent can read a file, whatever it does with images, so this works the same for all of them.
+   */
+  private async withAttachments(sandbox: OpenSandboxSession, request: AgentTurnRequest): Promise<string> {
+    if (request.attachments.length === 0) return request.prompt;
+    const paths: string[] = [];
+    await sandbox.run({ command: `mkdir -p ${ATTACHMENTS_DIRECTORY}` });
+    for (const file of request.attachments) {
+      // Names were reduced to a safe character set when the file was uploaded.
+      const path = `${ATTACHMENTS_DIRECTORY}/${file.id.slice(0, 8)}-${file.name}`;
+      await sandbox.writeBinaryFile({ path, content: file.data });
+      paths.push(path);
+    }
+    return `${request.prompt}\n\nThe user attached these files, saved in the workspace:\n${paths.map((path) => `- ${path}`).join('\n')}`;
   }
 
   destroySandbox(sandboxId: string): Promise<void> {
@@ -175,6 +202,8 @@ export class HarnessAgentRunner implements AgentRunner {
     const baseUrlEnv = provider === 'openai' ? 'OPENAI_BASE_URL' : 'ANTHROPIC_BASE_URL';
     return createOpenCode({
       provider,
+      // OpenCode names each session with a second model request. Nothing here shows that name.
+      openCodeConfig: { agent: { title: { disable: true } } },
       auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { [baseUrlEnv]: `${standIn}/v1` }) },
     });
   }

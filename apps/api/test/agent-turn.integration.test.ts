@@ -71,7 +71,7 @@ describe('agent turns through the harness, with a scripted provider', () => {
       ]);
       const turn = await api.database.query<Record<string, string | null>>('select * from turns where chat_id = $1', [chatId]);
       // The script reports 12 input and 7 output tokens: 12 x 2 + 7 x 10 millionths of a dollar.
-      expect(turn.rows).toMatchObject([{ status: 'completed', input_tokens: '12', output_tokens: '7', cost_microusd: '94' }]);
+      expect(turn.rows).toMatchObject([{ status: 'completed', input_tokens: '12', output_tokens: '7', usage_cost_microusd: '94', charged_microusd: '500000' }]);
       expect(Number(turn.rows[0]?.['reported_cost_microusd'])).toBeGreaterThan(0);
     });
 
@@ -147,6 +147,52 @@ describe('agent turns through the harness, with a scripted provider', () => {
       expect(textOf(chunks)).toContain('Thanks, noted.');
     });
 
+    it('copies an attached file into the workspace and tells the agent where it is', async () => {
+      const uploaded = await user.request('POST', `/chats/${chatId}/attachments`, undefined, {
+        'content-type': 'text/plain',
+        'x-file-name': encodeURIComponent('brief notes.txt'),
+      }, new TextEncoder().encode('the brief'));
+      const file = (await uploaded.json()) as { id: string };
+      const before = provider.modelRequests().length;
+      const sent = await user.request('POST', `/chats/${chatId}/turns`, { message: { id: crypto.randomUUID(), text: 'Read my notes.', attachmentIds: [file.id] } });
+      expect(textOf(await readStream(sent))).toBe(REPLY);
+
+      const path = `/workspace/.attachments/${file.id.slice(0, 8)}-brief notes.txt`;
+      const session = await sandboxes.resume(await sandboxOf(chatId), { allowedHosts: [] });
+      try {
+        expect(await session.readTextFile({ path })).toBe('the brief');
+      } finally {
+        await session.close();
+      }
+      expect(provider.modelRequests().slice(before).at(-1)?.body).toContain(path);
+    });
+
+    it('ends a turn at its deadline and withdraws the credential', async () => {
+      await api.close();
+      api = await startApi({ ...config, turns: { ...config.turns, maxSeconds: 8 } }, newRunner());
+      const cookie = (user as unknown as { cookie: string }).cookie;
+      user = new TestUser(api.url);
+      Object.assign(user, { cookie });
+      try {
+        const chunks = await readStream(await user.send(chatId, `${SLOW} Take your time.`));
+        expect(chunks.at(-1)).toEqual({ type: 'error', errorText: 'The turn ran longer than allowed and was stopped.' });
+        const turn = await api.database.query<Record<string, string | null>>(
+          'select status, error_code from turns where chat_id = $1 order by started_at desc limit 1',
+          [chatId],
+        );
+        expect(turn.rows).toEqual([{ status: 'failed', error_code: 'deadline_exceeded' }]);
+        expect(await credentialRules(await sandboxOf(chatId))).toEqual({ credentials: [], bindings: [] });
+        const settled = provider.modelRequests().length;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect(provider.modelRequests().length).toBe(settled);
+      } finally {
+        await api.close();
+        api = await startApi(config, newRunner());
+        user = new TestUser(api.url);
+        Object.assign(user, { cookie });
+      }
+    });
+
     it('never exposed the credential to the sandbox, the database, the event log, any log or the client', async () => {
       const session = await sandboxes.resume(await sandboxOf(chatId), { allowedHosts: [] });
       try {
@@ -183,7 +229,8 @@ describe('agent turns through the harness, with a scripted provider', () => {
 
       const calls = provider.requests.slice(before);
       const modelCalls = calls.filter((call) => call.path === path);
-      expect(modelCalls.length).toBeGreaterThan(0);
+      // One request for the answer, and none to name the session.
+      expect(modelCalls).toHaveLength(1);
       for (const call of modelCalls) expect([call.method, call.credential]).toEqual(['POST', expected]);
       expect(JSON.stringify(calls.map((call) => call.credential))).not.toContain(other);
 
@@ -200,6 +247,23 @@ describe('agent turns through the harness, with a scripted provider', () => {
       expect(logs).not.toContain(ANTHROPIC_CANARY);
       expect(logs).not.toContain(OPENAI_CANARY);
     });
+  });
+
+  it('starts a fresh sandbox when the chat\'s sandbox no longer exists', async () => {
+    const chatId = chatIds[0] ?? '';
+    const lost = await sandboxOf(chatId);
+    // Every turn so far restarted the sandbox's clock, so it is not about to be deleted mid-use.
+    const expiresAt = (await sandboxes.inspect(lost))?.expiresAt?.getTime() ?? 0;
+    expect(expiresAt - Date.now()).toBeGreaterThan((config.sandbox.timeoutSeconds - 300) * 1000);
+    await sandboxes.destroy(lost);
+    expect(await user.json('GET', `/chats/${chatId}/sandbox`)).toMatchObject({ status: 'none' });
+
+    // The conversation in the database survives; the workspace files and the agent's own memory do not.
+    expect(textOf(await readStream(await user.send(chatId, 'Are you back?')))).toBe(REPLY);
+    const fresh = await sandboxOf(chatId);
+    expect(fresh).not.toBe(lost);
+    expect(await user.json('GET', `/chats/${chatId}/sandbox`)).toMatchObject({ status: 'ready' });
+    expect((await user.json<OpenedChat>('GET', `/chats/${chatId}`)).messages[0]).toMatchObject({ role: 'user' });
   });
 
   it('destroys the sandbox when its chat is deleted', async () => {
