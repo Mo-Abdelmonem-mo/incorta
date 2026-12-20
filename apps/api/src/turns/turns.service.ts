@@ -260,8 +260,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (runner.abandoned && sandboxId !== undefined) await this.discardSandbox(chatId, sandboxId);
     // The turn stays registered until it is recorded, so a stop that arrives now waits for the record.
     await this.finish(turn, chatId, chunks, ended, outcome);
-    this.active.delete(turn.id);
     await this.closeLog(turn.id, ended);
+    this.active.delete(turn.id);
   }
 
   /**
@@ -463,7 +463,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Follows a turn's events from the beginning. */
   read(turnId: string, abortSignal: AbortSignal): AsyncGenerator<UIMessageChunk> {
-    return this.events.read(turnId, abortSignal);
+    return this.events.read(turnId, abortSignal, () => this.active.has(turnId));
   }
 
   private async findByRequest(chatId: string, clientRequestId: string): Promise<TurnSummary | undefined> {
@@ -487,6 +487,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
        returning turns.id, chats.sandbox_id as "sandboxId"`,
       [PRICING_VERSION],
     );
+    // The logs can only be closed once Redis is connected, which happens in the background.
+    if (rows.length > 0) await this.events.whenReady(5000);
     for (const { id, sandboxId } of rows) {
       await this.closeLog(id, new TurnEnded('interrupted', 'api_stopping'));
       if (sandboxId !== null) {

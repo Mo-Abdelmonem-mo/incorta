@@ -23,6 +23,7 @@ type StreamReply = Array<{ messages: Array<{ id: string; message: Record<string,
 export class TurnEvents implements OnModuleInit, OnApplicationShutdown {
   private readonly client;
   private readonly prefix: string;
+  private connecting: Promise<unknown> = Promise.resolve();
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     this.prefix = config.redisKeyPrefix;
@@ -37,7 +38,17 @@ export class TurnEvents implements OnModuleInit, OnApplicationShutdown {
 
   onModuleInit(): void {
     // Keeps retrying in the background; the API must start even when Redis is down.
-    void this.client.connect().catch(() => undefined);
+    this.connecting = this.client.connect().catch(() => undefined);
+  }
+
+  /** Waits, for a bounded time, until the first connection attempt has finished. */
+  async whenReady(timeoutMs: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+    });
+    await Promise.race([this.connecting, timeout]);
+    clearTimeout(timer);
   }
 
   /** Runs after every `onModuleDestroy`, so turns that are stopping can still close their logs. */
@@ -65,8 +76,12 @@ export class TurnEvents implements OnModuleInit, OnApplicationShutdown {
     await this.client.expire(this.key(turnId), RETAIN_SECONDS);
   }
 
-  /** Yields every event from the start of the turn, then follows it until it ends. */
-  async *read(turnId: string, abortSignal: AbortSignal): AsyncGenerator<UIMessageChunk> {
+  /**
+   * Yields every event from the start of the turn, then follows it until it ends. `isLive` says
+   * whether anything can still write to the log: a log whose turn is gone, and that was never
+   * closed, must not keep a reader waiting.
+   */
+  async *read(turnId: string, abortSignal: AbortSignal, isLive: () => boolean): AsyncGenerator<UIMessageChunk> {
     const key = this.key(turnId);
     const reader = this.client.duplicate();
     reader.on('error', () => undefined);
@@ -76,8 +91,8 @@ export class TurnEvents implements OnModuleInit, OnApplicationShutdown {
       while (!abortSignal.aborted) {
         const reply = (await reader.xRead({ key, id: lastId }, { BLOCK: BLOCK_MS, COUNT: 200 })) as StreamReply;
         const messages = reply?.[0]?.messages ?? [];
-        // Nothing new and no log at all: it expired, or never existed.
-        if (messages.length === 0 && (await reader.exists(key)) === 0) return;
+        // Nothing new, and either no log at all (expired, or never existed) or nobody to extend it.
+        if (messages.length === 0 && (!isLive() || (await reader.exists(key)) === 0)) return;
         for (const { id, message } of messages) {
           lastId = id;
           if (message['end'] !== undefined) return;
