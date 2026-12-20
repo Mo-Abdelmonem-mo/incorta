@@ -1,17 +1,36 @@
 import { Module } from '@nestjs/common';
+import { AgentsController } from './agents/agents.controller.js';
+import { PrincipalGuard, Sessions } from './auth/principal.js';
+import { SessionController } from './auth/session.controller.js';
+import { ChatsController } from './chats/chats.controller.js';
+import { ChatsService } from './chats/chats.service.js';
 import { APP_CONFIG, loadAppConfig } from './config/app-config.js';
+import { Database } from './database/database.js';
 import { HealthController } from './health/health.controller.js';
 import { HealthService } from './health/health.service.js';
 import { OpenSandboxService } from './sandbox/opensandbox.service.js';
+import { AGENT_RUNNER } from './turns/agent-runner.js';
+import { HarnessAgentRunner } from './turns/harness-agent-runner.js';
+import { TurnEvents } from './turns/turn-events.js';
+import { TurnsController } from './turns/turns.controller.js';
+import { TurnsService } from './turns/turns.service.js';
 
 // Dependencies are injected by explicit token (`@Inject`) throughout, so the code does not
 // rely on emitted decorator metadata and behaves the same under tsc, tsx and Vitest.
 @Module({
-  controllers: [HealthController],
+  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController],
   providers: [
     { provide: APP_CONFIG, useFactory: () => loadAppConfig() },
+    Database,
     HealthService,
     OpenSandboxService,
+    Sessions,
+    PrincipalGuard,
+    ChatsService,
+    TurnEvents,
+    TurnsService,
+    HarnessAgentRunner,
+    { provide: AGENT_RUNNER, useExisting: HarnessAgentRunner },
   ],
 })
 export class AppModule {}

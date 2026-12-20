@@ -1,0 +1,48 @@
+import type { UIMessageChunk } from 'ai';
+import type { AgentSelection, TokenUsage } from '../agents/catalog.js';
+
+export const AGENT_RUNNER = Symbol('AGENT_RUNNER');
+
+/** A question the agent asked the user through the harness `askUserQuestions` tool. */
+export interface PendingQuestion {
+  toolCallId: string;
+  input: unknown;
+}
+
+export interface AgentTurnRequest {
+  selection: AgentSelection;
+  /** The provider credential. It may be given to the credential broker and to nothing else. */
+  apiKey: string;
+  prompt: string;
+  /** The chat's sandbox and agent session from earlier turns; undefined on the first turn. */
+  sandboxId: string | undefined;
+  agentSession: unknown;
+  abortSignal: AbortSignal;
+  /** Delivers one piece of the assistant message. A rejection means the turn must stop. */
+  emit(chunk: UIMessageChunk): Promise<void>;
+  /** Called as soon as a new sandbox exists, so the chat keeps it even if the turn then fails. */
+  onSandbox(sandboxId: string): Promise<void>;
+  /** Hands a question to the user and resolves with the answer. Rejects if the turn is stopped. */
+  askUser(question: PendingQuestion): Promise<unknown>;
+}
+
+export interface AgentTurnOutcome {
+  /** State to pass back as `agentSession` on the chat's next turn. */
+  agentSession: unknown;
+  usage: TokenUsage | undefined;
+  /** Cost as reported by the agent itself, when it reports one. Informational only. */
+  reportedCostMicroUsd: number | undefined;
+}
+
+/**
+ * Runs one agent turn. The turn lifecycle depends on this and not on the harness, so the
+ * lifecycle can be tested with a scripted agent and no sandbox.
+ *
+ * `emit` receives the content chunks only: the lifecycle adds the start, finish, abort and
+ * error framing itself.
+ */
+export interface AgentRunner {
+  run(request: AgentTurnRequest): Promise<AgentTurnOutcome>;
+  /** Removes any provider credential still held for a sandbox whose turn did not end cleanly. */
+  revokeCredentials(sandboxId: string): Promise<void>;
+}

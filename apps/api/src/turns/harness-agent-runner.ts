@@ -1,0 +1,191 @@
+import { type HarnessAgentResumeSessionState, HarnessAgent } from '@ai-sdk/harness/agent';
+import { createClaudeCode } from '@ai-sdk/harness-claude-code';
+import { createOpenCode } from '@ai-sdk/harness-opencode';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { SandboxApiException } from '@alibaba-group/opensandbox';
+import { toUIMessageStream, type LanguageModelUsage } from 'ai';
+import type { AgentSelection, ProviderId, TokenUsage } from '../agents/catalog.js';
+import type { CredentialPolicy } from '../sandbox/credential-vault-mapping.js';
+import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
+import { OpenSandboxService, type SandboxAccess } from '../sandbox/opensandbox.service.js';
+import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest, PendingQuestion } from './agent-runner.js';
+
+/**
+ * Test-only: sends a provider's traffic to a local stand-in over plain HTTP instead of to the
+ * provider. Never provided in the application module.
+ */
+export const PROVIDER_STAND_INS = Symbol('PROVIDER_STAND_INS');
+export type ProviderStandIns = Partial<Record<ProviderId, { origin: string }>>;
+
+const QUESTIONS_TOOL = 'askUserQuestions';
+
+function isResumeState(value: unknown): value is HarnessAgentResumeSessionState {
+  return typeof value === 'object' && value !== null && 'type' in value && value.type === 'resume-session';
+}
+
+function addUsage(total: TokenUsage | undefined, usage: LanguageModelUsage): TokenUsage {
+  const cacheRead = usage.inputTokenDetails.cacheReadTokens ?? 0;
+  const cacheWrite = usage.inputTokenDetails.cacheWriteTokens ?? 0;
+  return {
+    // Cached tokens are priced separately, so they are taken out of the input count.
+    inputTokens:
+      (total?.inputTokens ?? 0) +
+      (usage.inputTokenDetails.noCacheTokens ?? Math.max(0, (usage.inputTokens ?? 0) - cacheRead - cacheWrite)),
+    outputTokens: (total?.outputTokens ?? 0) + (usage.outputTokens ?? 0),
+    cacheReadTokens: (total?.cacheReadTokens ?? 0) + cacheRead,
+    cacheWriteTokens: (total?.cacheWriteTokens ?? 0) + cacheWrite,
+  };
+}
+
+/**
+ * Runs a turn with a real coding agent in the chat's OpenSandbox sandbox, through the AI SDK
+ * harness.
+ *
+ * Nothing is kept in memory between turns: each turn reattaches to the sandbox and resumes
+ * the agent session from the state saved with the chat, so a turn after an API restart
+ * continues the same conversation. The provider credential is placed with the egress broker
+ * when the turn starts and removed when it ends.
+ */
+@Injectable()
+export class HarnessAgentRunner implements AgentRunner {
+  constructor(
+    @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
+    @Optional() @Inject(PROVIDER_STAND_INS) private readonly standIns: ProviderStandIns = {},
+  ) {}
+
+  async run(request: AgentTurnRequest): Promise<AgentTurnOutcome> {
+    const { selection, abortSignal } = request;
+    const standIn = this.standIns[selection.provider.id]?.origin;
+    const access = this.access(selection, standIn);
+
+    const { sandbox, resumed } = await this.openSandbox(request, access);
+    try {
+      const agent = new HarnessAgent({
+        harness: this.harness(selection, request.apiKey, standIn),
+        model: selection.agent.id === 'opencode' ? `${selection.provider.id}/${selection.model.id}` : selection.model.id,
+      });
+      const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
+      const session = await agent.createSession({
+        sandboxSession: sandbox,
+        abortSignal,
+        ...(resumeFrom === undefined ? {} : { resumeFrom }),
+      });
+
+      let usage: TokenUsage | undefined;
+      let reportedCostUsd: number | undefined;
+      try {
+        let result = await agent.stream({ session, prompt: request.prompt, abortSignal });
+        for (;;) {
+          const question = await this.forward(result.stream, request);
+          abortSignal.throwIfAborted();
+          usage = addUsage(usage, await result.usage);
+          // The turn-level metadata is only exposed through this accessor in the pinned SDK.
+          // eslint-disable-next-line @typescript-eslint/no-deprecated
+          const cost = (await result.providerMetadata)?.['claude-code']?.['costUsd'];
+          if (typeof cost === 'number') reportedCostUsd = (reportedCostUsd ?? 0) + cost;
+          if (question === undefined) break;
+
+          const answer = await request.askUser(question);
+          result = await agent.continueStream({
+            session,
+            abortSignal,
+            toolResultContinuations: [
+              {
+                type: 'tool-result',
+                toolCallId: question.toolCallId,
+                toolName: QUESTIONS_TOOL,
+                output: { type: 'json', value: answer as never },
+              },
+            ],
+          });
+        }
+      } finally {
+        // Keeps the agent process alive in the sandbox and returns what is needed to rejoin it.
+        const state = await session.detach().catch(() => undefined);
+        if (state !== undefined) request = { ...request, agentSession: state };
+      }
+      return {
+        agentSession: request.agentSession,
+        usage,
+        reportedCostMicroUsd: reportedCostUsd === undefined ? undefined : Math.round(reportedCostUsd * 1_000_000),
+      };
+    } finally {
+      await sandbox.revokeCredentials().catch(() => undefined);
+      // Not awaited: closing waits for the agent bridge's output stream, and the bridge is left
+      // running in the sandbox on purpose so the next turn can rejoin it.
+      void sandbox.close().catch(() => undefined);
+    }
+  }
+
+  async revokeCredentials(sandboxId: string): Promise<void> {
+    const sandbox = await this.sandboxes.resume(sandboxId, { allowedHosts: [] });
+    try {
+      await sandbox.revokeCredentials();
+    } finally {
+      await sandbox.close();
+    }
+  }
+
+  /** Reattaches to the chat's sandbox, or creates one when there is none or it no longer exists. */
+  private async openSandbox(
+    request: AgentTurnRequest,
+    access: SandboxAccess,
+  ): Promise<{ sandbox: OpenSandboxSession; resumed: boolean }> {
+    if (request.sandboxId !== undefined) {
+      try {
+        return { sandbox: await this.sandboxes.resume(request.sandboxId, access), resumed: true };
+      } catch (error) {
+        if (!(error instanceof SandboxApiException) || error.statusCode !== 404) throw error;
+      }
+    }
+    const sandbox = await this.sandboxes.create(access, request.abortSignal);
+    await request.onSandbox(sandbox.id);
+    return { sandbox, resumed: false };
+  }
+
+  private access(selection: AgentSelection, standIn: string | undefined): SandboxAccess {
+    const credentialPolicy: CredentialPolicy =
+      standIn === undefined
+        ? { ...selection.provider.broker, scheme: 'https' }
+        : { ...selection.provider.broker, host: new URL(standIn).hostname, scheme: 'http' };
+    return { allowedHosts: [credentialPolicy.host], credentialPolicy };
+  }
+
+  /**
+   * `auth` is always an explicit record. Left unset, the adapters would look for credentials in
+   * this process's environment and in the local Claude configuration of whoever runs the API.
+   */
+  private harness(selection: AgentSelection, apiKey: string, standIn: string | undefined) {
+    const { credentialEnv, id: provider } = selection.provider;
+    if (selection.agent.id === 'claude-code') {
+      return createClaudeCode({
+        auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { ANTHROPIC_BASE_URL: standIn }) },
+      });
+    }
+    const baseUrlEnv = provider === 'openai' ? 'OPENAI_BASE_URL' : 'ANTHROPIC_BASE_URL';
+    return createOpenCode({
+      provider,
+      auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { [baseUrlEnv]: `${standIn}/v1` }) },
+    });
+  }
+
+  /** Sends the agent's output on, and returns the question it is left waiting on, if any. */
+  private async forward(
+    stream: Parameters<typeof toUIMessageStream>[0]['stream'],
+    request: AgentTurnRequest,
+  ): Promise<PendingQuestion | undefined> {
+    const asked = new Map<string, unknown>();
+    // The turn lifecycle frames the message itself, across however many continuations it takes.
+    for await (const chunk of toUIMessageStream({ stream, sendStart: false, sendFinish: false })) {
+      if (chunk.type === 'tool-input-available' && chunk.toolName === QUESTIONS_TOOL && chunk.providerExecuted !== true) {
+        asked.set(chunk.toolCallId, chunk.input);
+      }
+      if (chunk.type === 'tool-output-available' || chunk.type === 'tool-output-error') {
+        asked.delete(chunk.toolCallId);
+      }
+      await request.emit(chunk);
+    }
+    const [pending] = asked;
+    return pending === undefined ? undefined : { toolCallId: pending[0], input: pending[1] };
+  }
+}

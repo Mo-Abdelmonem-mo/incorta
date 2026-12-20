@@ -1,0 +1,88 @@
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Res, UseGuards } from '@nestjs/common';
+import { UI_MESSAGE_STREAM_HEADERS } from 'ai';
+import type { Response } from 'express';
+import { z } from 'zod';
+import { CurrentPrincipal, type Principal, PrincipalGuard } from '../auth/principal.js';
+import { parseInput } from '../common/api-error.js';
+import { TurnsService } from './turns.service.js';
+
+const MAX_PROMPT_CHARS = 20_000;
+
+const sendSchema = z.object({
+  message: z.object({
+    // Chosen by the client. It doubles as the idempotency key of the request.
+    id: z.string().min(1).max(100),
+    text: z.string().trim().min(1).max(MAX_PROMPT_CHARS),
+  }),
+});
+const answerSchema = z.object({ toolCallId: z.string().min(1).max(200), output: z.unknown() });
+
+@Controller('chats/:chatId')
+@UseGuards(PrincipalGuard)
+export class TurnsController {
+  constructor(@Inject(TurnsService) private readonly turns: TurnsService) {}
+
+  /** Sends a message and streams the agent's turn as an AI SDK UI message stream. */
+  @Post('turns')
+  async send(
+    @CurrentPrincipal() principal: Principal,
+    @Param('chatId') chatId: string,
+    @Body() body: unknown,
+    @Res() response: Response,
+  ): Promise<void> {
+    const turn = await this.turns.start(principal, chatId, parseInput(sendSchema, body).message);
+    await this.stream(turn.id, response);
+  }
+
+  /** Rejoins the turn the chat is running, from its beginning. 204 when nothing is running. */
+  @Get('stream')
+  async resume(
+    @CurrentPrincipal() principal: Principal,
+    @Param('chatId') chatId: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    const turn = await this.turns.activeTurn(principal, chatId);
+    if (turn === undefined) {
+      response.status(204).end();
+      return;
+    }
+    await this.stream(turn.id, response);
+  }
+
+  @Post('turns/:turnId/stop')
+  @HttpCode(204)
+  stop(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string, @Param('turnId') turnId: string): Promise<void> {
+    return this.turns.stop(principal, chatId, turnId);
+  }
+
+  @Post('turns/:turnId/answer')
+  @HttpCode(204)
+  answer(
+    @CurrentPrincipal() principal: Principal,
+    @Param('chatId') chatId: string,
+    @Param('turnId') turnId: string,
+    @Body() body: unknown,
+  ): Promise<void> {
+    const { toolCallId, output } = parseInput(answerSchema, body);
+    return this.turns.answer(principal, chatId, turnId, { toolCallId, output });
+  }
+
+  private async stream(turnId: string, response: Response): Promise<void> {
+    const disconnected = new AbortController();
+    response.on('close', () => {
+      disconnected.abort();
+    });
+    response.writeHead(200, { ...UI_MESSAGE_STREAM_HEADERS, 'x-turn-id': turnId });
+    try {
+      for await (const chunk of this.turns.read(turnId, disconnected.signal)) {
+        response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      }
+      response.write('data: [DONE]\n\n');
+    } catch {
+      // The log became unreadable mid-stream. The turn itself decides what happens to it;
+      // this connection just ends, and the client reloads the chat to see the saved result.
+    } finally {
+      response.end();
+    }
+  }
+}
