@@ -16,6 +16,27 @@ function exitCodeFromErrorEvent(event: ServerStreamEvent): number {
   return exitCode === undefined || exitCode < 0 ? TERMINATED_EXIT_CODE : exitCode;
 }
 
+/** A byte stream fed from command events. Output after the reader cancels is dropped. */
+function createOutputStream(): {
+  stream: ReadableStream<Uint8Array>;
+  push: (text: string) => void;
+  end: () => void;
+} {
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start: (streamController) => void (controller = streamController),
+    cancel: () => void (controller = undefined),
+  });
+  return {
+    stream,
+    push: (text) => controller?.enqueue(encoder.encode(text)),
+    end: () => {
+      controller?.close();
+      controller = undefined;
+    },
+  };
+}
+
 /**
  * Starts a command through OpenSandbox's streaming command API and exposes it as a
  * harness process handle. The returned promise settles once the runtime has accepted
@@ -30,10 +51,8 @@ export function spawnSandboxProcess(options: {
   const { commands, command, runOptions, abortSignal } = options;
   const streamAbort = new AbortController();
 
-  let stdoutController!: ReadableStreamDefaultController<Uint8Array>;
-  let stderrController!: ReadableStreamDefaultController<Uint8Array>;
-  const stdout = new ReadableStream<Uint8Array>({ start: (c) => void (stdoutController = c) });
-  const stderr = new ReadableStream<Uint8Array>({ start: (c) => void (stderrController = c) });
+  const stdout = createOutputStream();
+  const stderr = createOutputStream();
 
   const started = Promise.withResolvers<string>();
   const exited = Promise.withResolvers<{ exitCode: number }>();
@@ -68,10 +87,10 @@ export function spawnSandboxProcess(options: {
           if (commandId !== undefined) started.resolve(commandId);
           break;
         case 'stdout':
-          if (event.text !== undefined) stdoutController.enqueue(encoder.encode(event.text));
+          if (event.text !== undefined) stdout.push(event.text);
           break;
         case 'stderr':
-          if (event.text !== undefined) stderrController.enqueue(encoder.encode(event.text));
+          if (event.text !== undefined) stderr.push(event.text);
           break;
         case 'execution_complete':
           exitCode = 0;
@@ -101,15 +120,15 @@ export function spawnSandboxProcess(options: {
     .finally(() => {
       abortSignal?.removeEventListener('abort', onAbort);
       started.reject(new Error('The sandbox command ended before it was accepted.'));
-      stdoutController.close();
-      stderrController.close();
+      stdout.end();
+      stderr.end();
     });
 
   if (abortSignal?.aborted === true) onAbort();
 
   return started.promise.then(() => ({
-    stdout,
-    stderr,
+    stdout: stdout.stream,
+    stderr: stderr.stream,
     wait: () =>
       abortSignal === undefined
         ? exited.promise
