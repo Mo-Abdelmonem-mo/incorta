@@ -16,7 +16,11 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
 - The assistant may not invent SDK methods. Package versions and APIs were read from the
   installed packages and the npm registry, not from memory.
 - Mocked behaviour may not be presented as real integration. Sandbox tests run against a real
-  OpenSandbox runtime; the one thing not yet exercised (a live model call) is stated as such.
+  OpenSandbox runtime. Tests are labelled by what stands in for what: a scripted agent (backend
+  tests), or the real agent CLIs with a scripted provider (integration tests). A live model call
+  has not been made and is stated as such.
+- Model identifiers and prices were taken from the catalog bundled in the pinned OpenCode
+  release, not from the assistant's memory.
 - No paid model request is allowed before credential containment is verified and a spending
   limit is approved.
 
@@ -27,6 +31,13 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
 - An automated security review flagged a fail-open file-identity fallback; it was fixed and
   the fix is in the history.
 - A dependency audit found a vulnerable transitive `ws`; it was pinned to a fixed release.
+- A second AI review of the turn lifecycle (a separate review agent, read-only) found a turn
+  that could stay marked as running after a database error, an answer that could be consumed
+  without reaching the agent, under-charging of stopped turns, a chat-deletion race that could
+  orphan a sandbox, and two tests that could pass without proving anything. All were fixed and
+  covered by tests.
+- Container images were scanned with a pinned grype and their layers with gitleaks. The results,
+  including the findings that remain open, are in CURRENT_STATE.md.
 
 ## Where the human decided
 
