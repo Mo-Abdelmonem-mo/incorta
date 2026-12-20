@@ -126,12 +126,13 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     expect(seen).toHaveLength(4);
   });
 
-  it('hides a credential echoed in a response header, but not one echoed in a response body', async () => {
+  it('hides a credential echoed in a response header or in a response body', async () => {
     expect(await request('POST', '/v1/messages', PLACEHOLDER)).toBe('status 200 [REDACTED] ok');
     expect(seen.at(-1)?.credential).toBe(CANARY);
-    // A known limit of the sidecar, recorded here so that a change in it is noticed. It is why
-    // the broker only acts on the one provider path that is known not to return the key.
-    expect(await request('POST', '/v1/messages?echo-in-body', PLACEHOLDER)).toContain(`echo ${CANARY}`);
+    // The header is redacted by the sidecar itself, the body by egress/incorta_guard.py.
+    const echoed = await request('POST', '/v1/messages?echo-in-body', PLACEHOLDER);
+    expect(echoed).toContain(`echo ${'*'.repeat(CANARY.length)}`);
+    expect(echoed).not.toContain(CANARY);
   });
 
   it('does not inject into a request that names another site in its Host header', async () => {

@@ -128,4 +128,45 @@ describe('credential containment with synthetic credentials', () => {
     // The other sandbox is unaffected.
     expect((await send(openai, 'POST', '/v1/responses', 'authorization', `Bearer ${openaiPlaceholder}`)).seen).toBe(`Bearer ${OPENAI_CANARY}`);
   });
+
+  it('blanks the credential out of response bodies and refuses a compressed answer', async () => {
+    await anthropic.addRequestTransformations([rule('x-api-key', anthropicPlaceholder, ANTHROPIC_CANARY)]);
+    for (const mode of ['body', 'split']) {
+      const { seen, output } = await send(anthropic, 'POST', `/v1/messages?echo=${mode}`, 'x-api-key', anthropicPlaceholder);
+      expect(seen).toBe(ANTHROPIC_CANARY);
+      expect(output).not.toContain(ANTHROPIC_CANARY);
+      expect(output).toContain(`Incorrect API key provided: ${'*'.repeat(ANTHROPIC_CANARY.length)}`);
+    }
+    // A request without the credential is left alone, compressed or not.
+    const plain = await send(unbrokered, 'POST', '/v1/messages?echo=gzip', 'x-api-key', 'not-a-placeholder');
+    expect(plain.output).toContain('Incorrect API key provided: not-a-placeholder');
+
+    const before = provider.requests.length;
+    const refused = await sh(
+      anthropic,
+      `node -e "fetch('http://${STAND_IN_HOST}/v1/messages?echo=gzip',{method:'POST',headers:{'x-api-key':'${anthropicPlaceholder}'}})` +
+        `.then(async r=>console.log('ANSWERED', await r.text()),()=>console.log('REFUSED'))"`,
+    );
+    expect(provider.requests.length).toBe(before + 1);
+    expect(provider.requests.at(-1)?.credential).toBe(ANTHROPIC_CANARY);
+    expect(refused).toBe('REFUSED');
+  });
+
+  it('stops attaching the credential once a sandbox has used it sixty times in a minute', async () => {
+    await openai.addRequestTransformations([rule('Authorization', `Bearer ${openaiPlaceholder}`, `Bearer ${OPENAI_CANARY}`)]);
+    const before = provider.requests.length;
+    const outcome = await sh(
+      openai,
+      `node -e "(async()=>{let ok=0,refused=0;for(let i=0;i<70;i++){await fetch('http://${STAND_IN_HOST}/v1/responses',` +
+        `{method:'POST',headers:{authorization:'Bearer ${openaiPlaceholder}'}}).then(async r=>{await r.text();ok++},()=>{refused++})}` +
+        `console.log(ok,refused)})()"`,
+    );
+    const [answered, refused] = outcome.split(' ').map(Number);
+    const arrived = provider.requests.slice(before);
+    expect(answered).toBeLessThanOrEqual(60);
+    expect(refused).toBeGreaterThanOrEqual(10);
+    // What was refused never left the sidecar, with or without the credential.
+    expect(arrived.length).toBe(answered);
+    expect(arrived.every((request) => request.credential === `Bearer ${OPENAI_CANARY}`)).toBe(true);
+  });
 });

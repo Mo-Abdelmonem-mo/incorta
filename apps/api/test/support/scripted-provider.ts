@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 /**
@@ -150,6 +151,25 @@ async function writeEvents(response: ServerResponse, events: string[], delayMs: 
   response.end();
 }
 
+/**
+ * Answers with the credential it was sent inside the body, the way a careless provider error
+ * might: whole, split across two writes, or compressed.
+ */
+async function echoInBody(response: ServerResponse, credential: string, mode: string): Promise<void> {
+  const body = JSON.stringify({ error: { message: `Incorrect API key provided: ${credential}` } });
+  if (mode === 'gzip') {
+    response.writeHead(401, { 'content-type': 'application/json', 'content-encoding': 'gzip' }).end(gzipSync(body));
+  } else if (mode === 'split') {
+    const middle = body.indexOf(credential) + Math.floor(credential.length / 2);
+    response.writeHead(401, { 'content-type': 'application/json' });
+    response.write(body.slice(0, middle));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    response.end(body.slice(middle));
+  } else {
+    response.writeHead(401, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }).end(body);
+  }
+}
+
 export class ScriptedProvider {
   readonly requests: RecordedRequest[] = [];
   private server: Server | undefined;
@@ -200,6 +220,11 @@ export class ScriptedProvider {
     });
     // Echoes the credential back, so a test can prove the sandbox never sees a response header.
     response.setHeader('x-echo', String(header));
+    const echo = new URL(request.url ?? '', 'http://stand-in').searchParams.get('echo');
+    if (echo !== null) {
+      await echoInBody(response, String(header), echo);
+      return;
+    }
 
     if (request.method !== 'POST' || model === undefined) {
       response.writeHead(request.method === 'POST' ? 404 : 200).end('ok');

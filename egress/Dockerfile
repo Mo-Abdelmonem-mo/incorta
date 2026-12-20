@@ -1,10 +1,16 @@
-# The pinned OpenSandbox egress sidecar with two Python packages moved to fixed releases.
+# The pinned OpenSandbox egress sidecar, hardened where it holds the provider credential.
 #
-# The sidecar holds the provider credential, and upstream ships it with Brotli 1.1.0
-# (GHSA-9v8h-qqgm-4m35, known to be exploited) and h11 0.14.0 (GHSA-vqfr-h8mv-ghfj), because
-# mitmproxy 11.0.2 declares those as its upper bounds. No upstream release fixes this yet.
-# Nothing else in the image is changed. Remove this file when an OpenSandbox release carries
-# the fixes, and point docker-compose.yml back at the upstream image.
+# Three changes on top of the upstream image; nothing upstream is edited:
+#
+# 1. Brotli and h11 move to fixed releases. Upstream ships Brotli 1.1.0 (GHSA-9v8h-qqgm-4m35,
+#    known to be exploited) and h11 0.14.0 (GHSA-vqfr-h8mv-ghfj), because mitmproxy 11.0.2
+#    declares those as its upper bounds.
+# 2. Debugging tools the sidecar never runs are removed: curl and its library, the DNS tools,
+#    a packet sniffer, a tracer, sudo and similar. They carry most of the image's Critical
+#    scanner matches and are of use only to someone who got into the container.
+# 3. incorta_guard.py is loaded after the upstream addon (see that file).
+#
+# Remove a change when an OpenSandbox release makes it unnecessary.
 FROM opensandbox/egress:release-1.3.1@sha256:848590c0e39639f6054337834b200bbc610e3cb3a0769bad5faf978b2956c9dd
 COPY requirements.txt /tmp/incorta-egress-requirements.txt
 # --no-deps: mitmproxy's declared ranges exclude these versions; the import check below and the
@@ -13,3 +19,15 @@ RUN python3 -m pip install --no-deps --no-cache-dir --break-system-packages --re
       --requirement /tmp/incorta-egress-requirements.txt \
  && rm /tmp/incorta-egress-requirements.txt \
  && python3 -c "import brotli, h11; from mitmproxy.net import encoding; assert encoding.decode(brotli.compress(b'ok'), 'br') == b'ok'; assert (brotli.__version__, h11.__version__) == ('1.2.1', '0.16.0')"
+RUN SUDO_FORCE_REMOVE=yes apt-get purge -y curl libcurl4 dnsutils bind9-dnsutils bind9-host bind9-libs libxml2 nmap tcpdump strace \
+      telnet wget sudo htop lsof netcat-openbsd traceroute iputils-ping net-tools \
+ && apt-get autoremove -y --purge \
+ && rm -rf /var/lib/apt/lists/* \
+ && ! command -v curl && ! command -v sudo && command -v pkill && command -v nft && command -v iptables
+# Read by mitmdump, which runs as its own unprivileged user.
+COPY --chmod=0444 incorta_guard.py /opt/incorta_guard.py
+RUN python3 -c "import ast; ast.parse(open('/opt/incorta_guard.py').read())"
+# The server passes the sidecar only variables on its own list, which does not include this
+# one, so the image is where it is set.
+ENV OPENSANDBOX_EGRESS_MITMPROXY_SCRIPT=/opt/incorta_guard.py \
+    INCORTA_MAX_INJECTED_REQUESTS_PER_MINUTE=60
