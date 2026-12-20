@@ -45,6 +45,7 @@ export class Sessions {
     const token = randomBytes(32).toString('base64url');
     const maxAgeSeconds = SESSION_DAYS * 24 * 60 * 60;
     const userId = await this.database.transaction(async (client) => {
+      await client.query('delete from auth_sessions where expires_at < now()');
       const user = await client.query<{ id: string }>('insert into users default values returning id');
       const id = user.rows[0]?.id;
       if (id === undefined) throw new Error('The account was not created.');

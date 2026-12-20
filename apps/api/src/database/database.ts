@@ -80,6 +80,10 @@ export class Database implements OnApplicationShutdown {
 }
 
 /** True for a PostgreSQL unique-constraint violation, optionally on a named constraint. */
+export function isForeignKeyViolation(error: unknown): boolean {
+  return error instanceof pg.DatabaseError && error.code === '23503';
+}
+
 export function isUniqueViolation(error: unknown, constraint?: string): boolean {
   if (!(error instanceof pg.DatabaseError) || error.code !== '23505') return false;
   return constraint === undefined || error.constraint === constraint;

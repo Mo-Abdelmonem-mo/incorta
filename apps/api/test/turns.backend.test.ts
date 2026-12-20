@@ -2,6 +2,7 @@ import { createServer, connect, type Server, type Socket } from 'node:net';
 import type { UIMessage } from 'ai';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
+  dumpTestRedis,
   readStream,
   resetTestData,
   startApi,
@@ -197,6 +198,36 @@ describe('turn lifecycle with a scripted agent', () => {
     expect(await turns(chat.id)).toMatchObject([{ status: 'completed' }]);
   });
 
+  it('ends and records a stopped turn even when the agent never returns, and revokes its credential', async () => {
+    const chat = await user.createChat();
+    const stream = await user.send(chat.id, 'stuck');
+    const turnId = stream.headers.get('x-turn-id') ?? '';
+    const holding = runner.holding;
+    await until(() => Promise.resolve(runner.holding > holding));
+    const sandboxId = (await api.database.query<{ sandbox_id: string }>('select sandbox_id from chats where id = $1', [chat.id])).rows[0]?.sandbox_id;
+
+    expect((await user.request('POST', `/chats/${chat.id}/turns/${turnId}/stop`)).status).toBe(204);
+    expect((await readStream(stream)).at(-1)).toEqual({ type: 'abort' });
+    // No usage was reported, so the whole reservation is charged.
+    expect(await turns(chat.id)).toMatchObject([{ status: 'cancelled', cost_microusd: '500000' }]);
+    expect(runner.revoked).toContain(sandboxId);
+    expect(textOf(await readStream(await user.send(chat.id, 'unblocked')))).toContain('unblocked');
+  }, 40_000);
+
+  it('deletes a chat that is running a turn: the turn is stopped, kept for accounting, and the chat is gone', async () => {
+    const chat = await user.createChat();
+    const stream = await user.send(chat.id, 'hold');
+    const turnId = stream.headers.get('x-turn-id') ?? '';
+    const holding = runner.holding;
+    await until(() => Promise.resolve(runner.holding > holding));
+
+    expect((await user.request('DELETE', `/chats/${chat.id}`)).status).toBe(204);
+    expect((await readStream(stream)).at(-1)).toEqual({ type: 'abort' });
+    expect((await user.send(chat.id, 'too late')).status).toBe(404);
+    const kept = await api.database.query<{ status: string; chat_id: string | null }>('select status, chat_id from turns where id = $1', [turnId]);
+    expect(kept.rows).toEqual([{ status: 'cancelled', chat_id: null }]);
+  });
+
   it('reports a failed turn without leaking the cause, keeps the partial answer and charges the reservation', async () => {
     const chat = await user.createChat();
     const chunks = await readStream(await user.send(chat.id, 'crash'));
@@ -219,6 +250,9 @@ describe('turn lifecycle with a scripted agent', () => {
     );
     expect(tables.rows[0]?.dump.length).toBeGreaterThan(1000);
     expect(tables.rows[0]?.dump).not.toContain(TEST_API_KEY);
+    const eventLogs = await dumpTestRedis(config);
+    expect(eventLogs.length).toBeGreaterThan(1000);
+    expect(eventLogs).not.toContain(TEST_API_KEY);
     // The runner did receive it: the check above is not vacuous.
     expect(runner.runs.every((run) => run.apiKey === TEST_API_KEY)).toBe(true);
   });

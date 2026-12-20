@@ -9,6 +9,7 @@ import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest } from '../../src/
  *   "hold"     emits one word and then waits until `release()` is called
  *   "ask"      asks the user a question and echoes the answer
  *   "crash"    emits one word and throws
+ *   "stuck"    emits one word and never returns, even when stopped
  */
 export class ScriptedRunner implements AgentRunner {
   readonly runs: AgentTurnRequest[] = [];
@@ -64,6 +65,10 @@ export class ScriptedRunner implements AgentRunner {
       const output = await request.askUser({ toolCallId, input });
       await request.emit({ type: 'tool-output-available', toolCallId, output });
       await say('t1', [`answer=${JSON.stringify(output)}`]);
+    } else if (script === 'stuck') {
+      await say('t1', ['stuck ']);
+      this.holding += 1;
+      await new Promise<never>(() => undefined);
     } else if (script === 'crash') {
       await say('t1', ['partial ']);
       throw new Error('scripted failure with a secret-looking detail: sk-not-a-real-key');

@@ -67,6 +67,21 @@ export async function resetTestData(config: AppConfig): Promise<void> {
   }
 }
 
+/** Everything stored in Redis under the test prefix, as one string. */
+export async function dumpTestRedis(config: AppConfig): Promise<string> {
+  const redis = createClient({ url: config.redisUrl });
+  await redis.connect();
+  try {
+    let dump = '';
+    for await (const keys of redis.scanIterator({ MATCH: `${TEST_REDIS_PREFIX}*` })) {
+      for (const key of keys) dump += JSON.stringify(await redis.xRange(key, '-', '+'));
+    }
+    return dump;
+  } finally {
+    redis.destroy();
+  }
+}
+
 export interface TestApi {
   app: INestApplication;
   url: string;

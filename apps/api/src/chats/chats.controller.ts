@@ -50,13 +50,15 @@ export class ChatsController {
     return this.chats.rename(principal, chatId, parseInput(renameSchema, body).title);
   }
 
-  /** Stops the chat's turn, deletes the chat, then releases its sandbox. */
+  /**
+   * Deletes the chat, stops its turn, then releases its sandbox. The row goes first so that no
+   * new turn can start on the chat while the running one is being stopped.
+   */
   @Delete(':chatId')
   @HttpCode(204)
   async delete(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string): Promise<void> {
-    await this.chats.get(principal, chatId);
-    await this.turns.stopChat(chatId);
     const { sandboxId } = await this.chats.delete(principal, chatId);
+    await this.turns.stopChat(chatId);
     if (sandboxId === null) return;
     try {
       await this.sandboxes.destroy(sandboxId);

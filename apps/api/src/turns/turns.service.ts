@@ -11,7 +11,7 @@ import type { Principal } from '../auth/principal.js';
 import { ChatsService } from '../chats/chats.service.js';
 import { ApiError } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
-import { Database, isUniqueViolation } from '../database/database.js';
+import { Database, isForeignKeyViolation, isUniqueViolation } from '../database/database.js';
 import { AGENT_RUNNER, type AgentRunner, type AgentTurnOutcome, type PendingQuestion } from './agent-runner.js';
 import { TurnEvents } from './turn-events.js';
 
@@ -29,6 +29,9 @@ const TURN_COLUMNS = `id, status, assistant_message_id as "assistantMessageId",
   pending_question as "pendingQuestion", error_code as "errorCode"`;
 const ACTIVE = `('running', 'awaiting_answer')`;
 const PERSIST_INTERVAL_MS = 2000;
+/** How long a stopped agent gets to wind down before the turn is recorded without it. */
+const STOP_GRACE_MS = 15_000;
+const RECORD_ATTEMPTS = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Why a turn was ended from outside the agent. Carried as the abort reason. */
@@ -154,6 +157,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       // The same request arrived twice at once and the other copy won.
       const winner = isUniqueViolation(error) ? await this.findByRequest(chatId, message.id) : undefined;
       if (winner !== undefined) return winner;
+      // The chat was deleted after it was looked up.
+      if (isForeignKeyViolation(error)) throw new ApiError(404, 'chat_not_found', 'Chat not found.');
       throw error;
     }
 
@@ -161,7 +166,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       await this.events.open(turn.id);
     } catch {
       // Nothing has been sent to the agent, so nothing is charged.
-      await this.record(turn.id, chatId, new TurnEnded('failed', 'stream_unavailable'), undefined, 0);
+      await this.finish(turn, chatId, [], new TurnEnded('failed', 'stream_unavailable'), undefined, 0);
       throw new ApiError(503, 'stream_unavailable', 'The live stream is unavailable. Nothing was run.');
     }
 
@@ -182,6 +187,9 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     let persistedAt = Date.now();
     let outcome: AgentTurnOutcome | undefined;
     let ended: TurnEnded | undefined;
+    let sandboxId: string | undefined;
+    // Set when the agent ignored a stop for longer than the grace period.
+    const runner = { abandoned: false };
 
     const deadline = setTimeout(() => {
       abort.abort(new TurnEnded('failed', 'deadline_exceeded'));
@@ -208,19 +216,35 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         'select sandbox_id as "sandboxId", agent_session as "agentSession" from chats where id = $1',
         [chatId],
       );
+      sandboxId = state.rows[0]?.sandboxId ?? undefined;
       await emit({ type: 'start', messageId: turn.assistantMessageId });
-      outcome = await this.runner.run({
+      const running = this.runner.run({
         ...input,
-        sandboxId: state.rows[0]?.sandboxId ?? undefined,
+        sandboxId,
         agentSession: state.rows[0]?.agentSession ?? undefined,
         abortSignal: abort.signal,
         emit,
-        onSandbox: async (sandboxId) => {
-          await this.database.query('update chats set sandbox_id = $2 where id = $1', [chatId, sandboxId]);
+        onSandbox: async (created) => {
+          const saved = await this.database.query('update chats set sandbox_id = $2 where id = $1', [chatId, created]);
+          // A sandbox nobody records would never be destroyed, so the runner is told to discard it.
+          if (saved.rowCount !== 1) throw new Error('The chat no longer exists.');
+          sandboxId = created;
         },
         askUser: (question) => this.askUser(turn.id, entry, question),
       });
-      abort.signal.throwIfAborted();
+      running.catch(() => undefined);
+      // A stop must end the turn even if the agent driver never returns.
+      const stopped = new Promise<never>((_, reject) => {
+        abort.signal.addEventListener('abort', () => {
+          setTimeout(() => {
+            runner.abandoned = true;
+            reject(new Error('The agent did not stop in time.'));
+          }, STOP_GRACE_MS).unref();
+        }, { once: true });
+      });
+      stopped.catch(() => undefined);
+      // A result that arrives as the turn is being stopped is still kept: its usage is real.
+      outcome = await Promise.race([running, stopped]);
       await emit({ type: 'finish' });
     } catch (error) {
       const reason: unknown = abort.signal.reason;
@@ -231,16 +255,47 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       }
     } finally {
       clearTimeout(deadline);
-      this.active.delete(turn.id);
     }
 
+    if (runner.abandoned && sandboxId !== undefined) {
+      // The runner revokes the credential when it returns. It did not return.
+      const stuck = sandboxId;
+      await this.runner.revokeCredentials(stuck).catch(() => {
+        this.logger.error(`The credential of sandbox ${stuck} could not be revoked.`);
+      });
+    }
+    // The turn stays registered until it is recorded, so a stop that arrives now waits for the record.
+    await this.finish(turn, chatId, chunks, ended, outcome);
+    this.active.delete(turn.id);
+    await this.closeLog(turn.id, ended);
+  }
+
+  /**
+   * Saves what a turn produced and its final state. The state is retried, because a turn left
+   * marked as running would block its chat and hold its reservation until the API restarts.
+   */
+  private async finish(
+    turn: TurnSummary,
+    chatId: string,
+    chunks: ReadonlyArray<UIMessageChunk>,
+    ended: TurnEnded | undefined,
+    outcome: AgentTurnOutcome | undefined,
+    chargeMicroUsd?: number,
+  ): Promise<void> {
     try {
       await this.saveAssistantMessage(chatId, turn, chunks);
-      await this.record(turn.id, chatId, ended, outcome);
     } catch (error) {
-      this.logger.error(`Turn ${turn.id} could not be recorded: ${error instanceof Error ? error.name : 'unknown error'}`);
+      this.logger.error(`The reply of turn ${turn.id} could not be saved: ${error instanceof Error ? error.name : 'unknown error'}`);
     }
-    await this.closeLog(turn.id, ended);
+    for (let attempt = 1; attempt <= RECORD_ATTEMPTS; attempt += 1) {
+      try {
+        await this.record(turn.id, chatId, ended, outcome, chargeMicroUsd);
+        return;
+      } catch (error) {
+        this.logger.error(`Turn ${turn.id} could not be recorded (attempt ${attempt}): ${error instanceof Error ? error.name : 'unknown error'}`);
+        if (attempt < RECORD_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+      }
+    }
   }
 
   /** Writes the final state of a turn and what it is charged. */
@@ -257,12 +312,11 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       [turnId],
     );
     const selection = row.rows[0] === undefined ? undefined : resolveSelection(row.rows[0].agentId, row.rows[0].modelId);
-    // Usage the agent did not report cannot be priced, so the whole reservation is charged.
-    const cost =
-      chargeMicroUsd ??
-      (usage !== undefined && selection !== undefined
-        ? costMicroUsd(selection.model.pricing, usage)
-        : Number(row.rows[0]?.reserved ?? 0));
+    const reserved = Number(row.rows[0]?.reserved ?? 0);
+    const priced = usage !== undefined && selection !== undefined ? costMicroUsd(selection.model.pricing, usage) : undefined;
+    // Usage the agent did not report cannot be priced, so the whole reservation is charged. A turn
+    // that did not complete may have used more than it reported, so it is never charged less.
+    const cost = chargeMicroUsd ?? (priced === undefined ? reserved : ended === undefined ? priced : Math.max(priced, reserved));
     await this.database.query(
       `update turns set status = $2, error_code = $3, pending_question = null, finished_at = now(),
          input_tokens = $4, output_tokens = $5, cache_read_tokens = $6, cache_write_tokens = $7,
@@ -316,31 +370,38 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async askUser(turnId: string, entry: ActiveTurn, question: PendingQuestion): Promise<unknown> {
-    const answered = new Promise<unknown>((resolve, reject) => {
+    await this.database.query(
+      `update turns set status = 'awaiting_answer', pending_question = $2 where id = $1 and status = 'running'`,
+      [turnId, JSON.stringify(question)],
+    );
+    entry.abort.signal.throwIfAborted();
+    // Registered only once the question is stored, so an answer is never accepted before it.
+    return new Promise<unknown>((resolve, reject) => {
       entry.answer = { toolCallId: question.toolCallId, resolve };
       entry.abort.signal.addEventListener('abort', () => {
         reject(entry.abort.signal.reason as Error);
       }, { once: true });
     });
-    await this.database.query(
-      `update turns set status = 'awaiting_answer', pending_question = $2 where id = $1 and status = 'running'`,
-      [turnId, JSON.stringify(question)],
-    );
-    return answered;
   }
 
   /** Delivers the user's answer to the waiting agent. Only the first answer to a question counts. */
   async answer(principal: Principal, chatId: string, turnId: string, input: { toolCallId: string; output: unknown }): Promise<void> {
     await this.requireTurn(principal, chatId, turnId);
-    const claimed = await this.database.query(
-      `update turns set status = 'running', pending_question = null
-       where id = $1 and chat_id = $2 and owner_id = $3 and status = 'awaiting_answer'
-         and pending_question ->> 'toolCallId' = $4`,
-      [turnId, chatId, principal.userId, input.toolCallId],
-    );
-    const waiting = this.active.get(turnId)?.answer;
-    if (claimed.rowCount !== 1 || waiting?.toolCallId !== input.toolCallId) {
+    const entry = this.active.get(turnId);
+    const waiting = entry?.answer;
+    if (entry === undefined || waiting?.toolCallId !== input.toolCallId) {
       throw new ApiError(409, 'no_pending_question', 'This question is not waiting for an answer.');
+    }
+    // Taken before anything is awaited: a second answer finds nothing waiting.
+    delete entry.answer;
+    try {
+      await this.database.query(
+        `update turns set status = 'running', pending_question = null where id = $1 and status = 'awaiting_answer'`,
+        [turnId],
+      );
+    } catch (error) {
+      entry.answer = waiting;
+      throw error;
     }
     waiting.resolve(input.output);
   }

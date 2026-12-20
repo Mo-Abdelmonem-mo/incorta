@@ -139,7 +139,13 @@ export class HarnessAgentRunner implements AgentRunner {
       }
     }
     const sandbox = await this.sandboxes.create(access, request.abortSignal);
-    await request.onSandbox(sandbox.id);
+    try {
+      await request.onSandbox(sandbox.id);
+    } catch (error) {
+      // Nobody recorded this sandbox, so nobody else would ever remove it.
+      await sandbox.destroy().catch(() => undefined);
+      throw error;
+    }
     return { sandbox, resumed: false };
   }
 

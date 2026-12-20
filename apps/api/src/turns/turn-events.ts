@@ -5,6 +5,8 @@ import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 
 /** How long a finished turn's stream stays available for a late reconnect. */
 const RETAIN_SECONDS = 60 * 60;
+/** A log that is never closed, because Redis was unreachable at the end, still expires. */
+const ABANDONED_SECONDS = 24 * 60 * 60;
 const BLOCK_MS = 2000;
 
 /** What XREAD returns for one stream: the client library types it loosely. */
@@ -50,6 +52,7 @@ export class TurnEvents implements OnModuleInit, OnApplicationShutdown {
   /** Creates the log. Called before any agent work so that a turn never runs undeliverable. */
   async open(turnId: string): Promise<void> {
     await this.client.xAdd(this.key(turnId), '*', { open: '1' });
+    await this.client.expire(this.key(turnId), ABANDONED_SECONDS);
   }
 
   async append(turnId: string, chunk: UIMessageChunk): Promise<void> {

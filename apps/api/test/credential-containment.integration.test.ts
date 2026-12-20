@@ -31,11 +31,16 @@ describe('credential containment with synthetic credentials', () => {
 
   /** Makes a request from inside a sandbox and returns what the stand-in saw as the credential. */
   async function send(session: OpenSandboxSession, method: string, path: string, header: string, value: string) {
+    const before = provider.requests.length;
     const output = await sh(
       session,
       `node -e "fetch('http://${STAND_IN_HOST}${path}',{method:'${method}',headers:{'${header}':'${value}'}})` +
         `.then(async r=>console.log(r.status, r.headers.get('x-echo'), await r.text()))"`,
     );
+    // Exactly this request must have arrived: an assertion about what the stand-in saw is
+    // worthless if it is looking at an earlier request.
+    expect(provider.requests.length).toBe(before + 1);
+    expect(provider.requests.at(-1)).toMatchObject({ method, path: path.split('?')[0] });
     return { seen: provider.requests.at(-1)?.credential, output };
   }
 
