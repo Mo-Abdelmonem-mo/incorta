@@ -46,6 +46,27 @@ describe('spawnSandboxProcess', () => {
     expect(await process.wait()).toEqual({ exitCode: 3 });
   });
 
+  it('keeps a failure when a completion marker follows it', async () => {
+    const process = await spawn(
+      commandsEmitting([
+        { type: 'init', text: 'cmd-1' },
+        { type: 'error', error: { exit_code: 2 } },
+        { type: 'execution_complete' },
+      ]),
+    );
+    expect(await process.wait()).toEqual({ exitCode: 2 });
+  });
+
+  it('does not read an empty error value as success', async () => {
+    const process = await spawn(
+      commandsEmitting([
+        { type: 'init', text: 'cmd-1' },
+        { type: 'error', error: { ename: 'CommandExecError', evalue: '' } },
+      ]),
+    );
+    expect(await process.wait()).toEqual({ exitCode: 143 });
+  });
+
   it('reports a signalled command as 143 and interrupts it by id only once it is known', async () => {
     const commands = commandsEmitting([
       { type: 'init', text: 'cmd-9' },

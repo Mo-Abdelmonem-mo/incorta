@@ -52,13 +52,18 @@ export class OpenSandboxService {
     const options = { connectionConfig: this.connection, sandboxId };
     // A paused sandbox cannot answer a health check, so look at its state before waiting on it.
     const handle = await Sandbox.connect({ ...options, skipHealthCheck: true });
-    const { status } = await handle.getInfo();
-    if (status.state === 'Paused') {
+    try {
+      const { status } = await handle.getInfo();
+      if (status.state !== 'Paused') {
+        await handle.waitUntilReady({ readyTimeoutSeconds: 60, pollingIntervalMillis: 200 });
+        return this.toSession(handle, access);
+      }
+    } catch (error) {
       await handle.close();
-      return this.toSession(await Sandbox.resume(options), access);
+      throw error;
     }
-    await handle.waitUntilReady({ readyTimeoutSeconds: 60, pollingIntervalMillis: 200 });
-    return this.toSession(handle, access);
+    await handle.close();
+    return this.toSession(await Sandbox.resume(options), access);
   }
 
   private toSession(sandbox: Sandbox, access: SandboxAccess): OpenSandboxSession {

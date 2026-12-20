@@ -254,14 +254,14 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
 
   destroy = async (): Promise<void> => {
     if (this.destroyed) return;
-    this.destroyed = true;
     try {
       await this.sandbox.kill();
     } catch (error) {
+      // Leave the session usable so the caller can retry; a container must not outlive a failed delete.
       if (!isNotFound(error)) throw error;
-    } finally {
-      await this.sandbox.close();
     }
+    this.destroyed = true;
+    await this.sandbox.close();
   };
 
   restricted = (): SandboxSession => ({

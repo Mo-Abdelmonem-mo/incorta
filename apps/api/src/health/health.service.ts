@@ -47,11 +47,13 @@ export class HealthService {
       connectionTimeoutMillis: CHECK_TIMEOUT_MS,
       query_timeout: CHECK_TIMEOUT_MS,
     });
-    await client.connect();
+    // A connection that drops after connecting emits 'error'; unhandled, that would crash the process.
+    client.on('error', () => undefined);
     try {
+      await client.connect();
       await client.query('select 1');
     } finally {
-      await client.end();
+      await client.end().catch(() => undefined);
     }
   }
 
@@ -62,8 +64,8 @@ export class HealthService {
     });
     // Connection failures surface through connect(); without a listener they would also crash the process.
     client.on('error', () => undefined);
-    await client.connect();
     try {
+      await client.connect();
       await client.ping();
     } finally {
       client.destroy();

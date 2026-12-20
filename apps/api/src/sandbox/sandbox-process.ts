@@ -8,7 +8,12 @@ const encoder = new TextEncoder();
 
 function exitCodeFromErrorEvent(event: ServerStreamEvent): number {
   const error = event.error ?? {};
-  const candidates = [error['exit_code'], Number(error['evalue'])];
+  const evalue = error['evalue'];
+  const candidates = [
+    error['exit_code'],
+    // An empty or non-numeric value must not be read as exit code 0.
+    typeof evalue === 'string' && /^-?\d+$/.test(evalue.trim()) ? Number(evalue) : undefined,
+  ];
   const exitCode = candidates.find(
     (value): value is number => typeof value === 'number' && Number.isInteger(value),
   );
@@ -93,7 +98,8 @@ export function spawnSandboxProcess(options: {
           if (event.text !== undefined) stderr.push(event.text);
           break;
         case 'execution_complete':
-          exitCode = 0;
+          // A failure reported earlier in the stream wins over the completion marker.
+          exitCode ??= 0;
           break;
         case 'error':
           exitCode = exitCodeFromErrorEvent(event);
