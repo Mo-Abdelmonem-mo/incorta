@@ -24,6 +24,8 @@ describe('harness sandbox interface on a real OpenSandbox sandbox', () => {
         "grep -E '^(CapEff|NoNewPrivs)' /proc/self/status | tr -s '\\t' ' '",
         'test -e /var/run/docker.sock && echo docker-socket-present || echo no-docker-socket',
         'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max',
+        // The process checks below rely on pgrep being present.
+        'command -v pgrep',
       ].join('; '),
     );
     expect(report.split('\n')).toEqual([
@@ -35,6 +37,7 @@ describe('harness sandbox interface on a real OpenSandbox sandbox', () => {
       'no-docker-socket',
       String(2 * 1024 ** 3),
       '512',
+      '/usr/bin/pgrep',
     ]);
   });
 
@@ -98,7 +101,7 @@ describe('harness sandbox interface on a real OpenSandbox sandbox', () => {
     await process.kill();
     expect(await process.wait()).toEqual({ exitCode: 143 });
     expect(Date.now() - killedAt).toBeLessThan(5000);
-    expect(await sh(session, 'pgrep -x sleep | wc -l')).toBe('0');
+    expect(await sh(session, "pgrep -fx 'sleep 300' | wc -l")).toBe('0');
   });
 
   it('terminates the process when the abort signal fires', async () => {
@@ -106,7 +109,7 @@ describe('harness sandbox interface on a real OpenSandbox sandbox', () => {
     const process = await session.spawn({ command: 'exec sleep 300', abortSignal: abort.signal });
     abort.abort(new Error('user pressed stop'));
     await expect(process.wait()).rejects.toThrow('user pressed stop');
-    expect(await sh(session, 'pgrep -x sleep | wc -l')).toBe('0');
+    expect(await sh(session, "pgrep -fx 'sleep 300' | wc -l")).toBe('0');
   });
 
   it('refuses a writable stdin instead of pretending to support it', async () => {

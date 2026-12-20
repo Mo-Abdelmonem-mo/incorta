@@ -70,6 +70,18 @@ describe('sandbox isolation', () => {
     expect(await sh(first, probeCommand(['https://example.com/']))).toContain('BLOCKED');
   });
 
+  it('cannot obtain root through the runtime daemon that listens inside the sandbox', async () => {
+    // execd serves its command API on loopback without a token on the Docker runtime.
+    // The image runs it as the unprivileged user, so asking it for uid 0 must not work.
+    const script =
+      "fetch('http://127.0.0.1:44772/command',{method:'POST',headers:{'content-type':'application/json'}," +
+      "body:JSON.stringify({command:'id -u',uid:0,gid:0}),signal:AbortSignal.timeout(8000)})" +
+      ".then(async r=>console.log(r.status+' '+(await r.text())))";
+    const response = await sh(first, `node -e ${JSON.stringify(script)}`);
+    expect(response).not.toMatch(/"text":"0\\n"/);
+    expect(await sh(first, 'ps -o user= -p 1')).toBe('node');
+  });
+
   it('releases the container when a sandbox is destroyed', async () => {
     const temporary = await sandboxes.create({ allowedHosts: [] });
     const id = temporary.id;
