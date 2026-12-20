@@ -1,179 +1,210 @@
 # Current state
 
-Updated 20 December 2026, end of Milestone 02 (workspace UI, workspace API, security follow-up).
-**No request has been sent to a real model provider.** Every agent turn so far ran against a
-scripted local stand-in. Nothing below is a claim about live model behaviour.
+Updated 20 December 2026, end of Milestone 03 (control center, usage and timing, package
+mirror, sidecar hardening). **No turn has been run against a real model provider and nothing
+has been charged.** Every agent turn so far ran against a scripted local stand-in. Nothing below
+is a claim about live model behaviour. One unintended, unauthenticated request did reach a real
+provider endpoint during testing; see "Incident" below.
 
 ## How to read the test names
 
 | Suite | What is real | What is scripted |
 |---|---|---|
-| `pnpm test` (47 API, 46 web) | Pure logic and component logic | n/a |
-| `pnpm test:backend` (36) | API, PostgreSQL, Redis | The agent |
-| `pnpm test:integration` (44) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness | The provider (plain HTTP on the host) |
+| `pnpm test` (52 API, 79 web) | Pure logic and component logic | n/a |
+| `pnpm test:backend` (48) | API, PostgreSQL, Redis | The agent |
+| `pnpm test:integration` (50) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
 | `pnpm test:tls` (5) | OpenSandbox and its egress sidecar, over HTTPS | The provider; the sidecar additionally trusts one throwaway test authority |
-| `pnpm test:browser` (7) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code CLI | The provider |
+| `pnpm test:browser` (19) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
 
 All five pass locally. CI runs lint, typecheck, build, the first two suites, a dependency audit
 and the secret scan; it does not run sandboxes or a browser.
 
-## Verified
+## Live provider validation: NOT RUN
 
-**The workspace in a browser** (Playwright, Chromium, 1440 px unless stated). Screenshots are
-in [docs/screenshots](docs/screenshots).
+Blocked on the owner, by design. Nothing in this list has been attempted: Claude Code with
+Anthropic, OpenCode with OpenAI, OpenCode with Anthropic, real tool execution driven by a real
+model, session continuity, cancellation, stream recovery and preview with a live model, actual
+token usage, latency and cost. What is needed:
 
-- A new chat with the agent and model pickers; the chat appears in the sidebar and opens by URL.
-- A turn in which the real Claude Code CLI thinks, writes a file and starts a server: reasoning,
-  two collapsible tool calls marked done, and the final text render in order. The sandbox pill
-  reaches "Sandbox ready". Everything is still there after a reload.
-- The file tree lists the file and the read-only viewer shows its content.
-- The live preview shows the page the agent wrote.
-- Stop ends a running turn; the partial answer is kept after a reload.
-- A refresh in the middle of an answer rejoins the turn and the finished text has no repeats.
-- An agent question is shown inline with its options, survives a refresh, and the answer
-  continues the same turn.
-- A text file attached to a message reaches the workspace and is listed with the message.
-- Rename and delete from the sidebar. A second visitor gets "Chat not found" for the first
-  visitor's chat and an empty list.
-- At 390 px nothing is wider than the screen and the chat list opens on demand. The first Tab
-  stop is a skip link and a message can be sent from the keyboard alone.
-- The same seven tests pass in installed Microsoft Edge. Edge first failed one: after a refresh
-  it held back the replayed stream of a turn that was waiting for an answer. The API now sends a
-  keep-alive comment every second on turn streams, which cured it; the cause (something on
-  this machine between the API and the browser) was not identified.
-- axe-core reports no WCAG 2.x A or AA violation on the new-chat screen, a finished turn, the
-  file viewer, an open question and the narrow chat list. Automated rules cover only part of
-  WCAG; no screen reader was used and 200% zoom was not checked.
+1. **Explicit approval to spend**, up to USD 3 at Anthropic and USD 2 at OpenAI.
+2. **A dedicated test key per provider, created by the owner**, in its own Anthropic workspace
+   and its own OpenAI project, each with a provider-side limit, placed in `.env` as the README
+   describes. Keys are never to be pasted into a chat.
+3. **The owner's own confirmation that each provider-side limit blocks requests.** This cannot
+   be verified from here. What the providers' pages say (read 20 Dec 2026, not tried):
+   Anthropic workspace limits are monthly and block, but limits on the default workspace may not
+   count or stop all usage, hence a dedicated workspace; OpenAI project budgets only alert
+   unless the hard limit is switched on; both say enforcement is not instantaneous.
+4. **A decision on each open risk below.** No blanket acceptance is assumed.
 
-**Preview isolation.** The preview frame loads from `127.0.0.1:<port>`, sandboxed without
-same-origin rights. The browser test reads the headers the browser really sent: the app's own
-API requests carry the session cookie, no request to the preview does, and a credentialed
-request from inside the agent's page to the app's API is refused and carries no cookie. The API
-refuses any origin other than `http://localhost:<port>`.
+The application's own limit (reservation accounting, default 0) is a second line, not a
+provider cap, and is not actual cost.
 
-**Workspace API** (backend and integration tests): another user gets 404 for sandbox status,
-files and attachments. A path that leaves the workspace by `..` is refused as invalid; a symlink
-pointing out of the workspace and a missing file both answer "not found". Files come back as JSON;
-SVG and HTML are text, only PNG, JPEG, GIF and WebP (judged by content) are shown as images.
-Uploads over 5 MB, empty uploads, a fifth file on one message and a ninth unsent file are
-refused; hostile file names are reduced to a safe set; an attachment is never served as a page.
+## Verified in Milestone 03
 
-**Sandbox confinement** (asserted from the host with `docker inspect` and from inside):
-uid 1000, not privileged, all capabilities dropped, no-new-privileges, 1 CPU, 2 GiB, 512
-processes, no Docker socket, no host path mounted. Two sandboxes cannot see each other's files,
-previews or network address. Outbound network is denied by default; the host's OpenSandbox API,
-PostgreSQL and Redis ports are closed to a sandbox. Code in a sandbox cannot read or change its
-egress policy or stored credential.
+**Sign-in, roles and rate limits** (backend tests against PostgreSQL and Redis). An
+administrator exists only after `pnpm admin:create` on the host; the password is hashed with
+scrypt and never logged. Signing in issues a new session; signing out ends it. Every
+`/api/admin/*` route answers 401 without a session and 403 for a visitor, including the
+playground and stop routes; the role is read from the database on each request, so removing it
+takes effect at once. A visitor cannot start a turn on an agent and model pair the administrator
+switched off (409), cannot open another user's chat, turn list or stream (404), and never sees
+playground chats. Sign-in attempts, new anonymous sessions, turn starts and admin requests are
+rate-limited (429). The limits are counted in the one API process and reset when it restarts.
 
-**Credential containment**, with synthetic credentials, per provider:
+**Control center API.** Allowed pairs, the four profiles (Fast, Balanced, Quality, Economy),
+immutable prompt versions with restore, limits that can only be tightened below the host
+configuration (422 otherwise), pause (503 for new turns), stop one turn, emergency stop (pause
+plus stop every running turn; recorded as `stopped_by_admin`), and an audit record for each of
+these with the actor. Provider credentials appear as "present" or "missing" and by the name of
+their environment variable; no route returns a value. Overview and audit return turn records
+and counts, never message content.
 
-- The sandbox only ever holds a placeholder. The key is swapped in on `POST /v1/messages`
-  (Anthropic) or `POST /v1/responses` (OpenAI) to the one allowed host, and only in a request
-  carrying that sandbox's placeholder. Other methods, other paths, a guessed value and the other
-  provider's sandbox get nothing.
-- Proven over HTTP and over HTTPS. A server whose certificate the sidecar does not trust
-  receives nothing. A request to the allowed address that names another site in its `Host`
-  header is passed on without the key. Certificate verification was never turned off.
-- A missing policy, a wrong host, a wrong header or more than one rule is refused and leaves
-  nothing stored. Revoking stops injection. After a completed turn, a stopped turn and a turn
-  ended by its deadline, the vault of that sandbox is empty (real CLI). Revocation at API start
-  for a cut-off turn, and removal of the sandbox of an agent that ignores a stop, are tested
-  with the scripted agent only.
-- The broker has no expiry of its own. "Expiry" means: the turn deadline stops the turn and the
-  rule is deleted when the turn ends.
-- The synthetic key does not appear in sandbox files, environment, process arguments, the
-  database, the Redis event log, API responses, the saved agent session, or the logs of the
-  application, the egress sidecar and the OpenSandbox server.
+**Usage and timing.** Each turn records input, output, cache-read and cache-write tokens as the
+agent reported them, and three separate money figures: estimated from the price table, reported
+by the agent, and charged against the limit (never less than the reservation). None is a
+provider invoice. Each turn also records when its sandbox was ready, whether that sandbox was
+new, when the first output arrived, and how long it waited for the user; active time is total
+minus waiting. The turn deadline counts working time only, a question may wait 15 minutes, and
+the credential is withdrawn while it waits (tested with the real CLI).
 
-**Turn lifecycle** (backend tests unless stated): ordered streaming; a repeated request runs
-once; one turn per chat; a turn survives a closed browser and replays in two tabs; a reader that
-connects before the turn's event log exists waits for it; a turn's log is capped at 50,000
-events or 32 MB and the turn is then ended; a final state that fails to save is retried; an
-agent that never returns is still ended and its sandbox destroyed; a turn cut off by a crash is
-marked interrupted and never re-run; losing Redis stops the agent. With the real CLIs: follow-ups
-continue the same agent session, also after an API restart; a chat whose sandbox no longer
-exists gets a new one; each turn restarts the sandbox's 60-minute clock.
+Measured on this machine (Docker Desktop for Windows), real sandboxes and real agent CLIs,
+**scripted provider on the same host**, API clock, from the start of the turn:
 
-**Spending controls**: a turn is refused when its reservation does not fit the provider's limit;
-the default limit is 0. A turn that reached the agent is charged the reservation or its priced
-usage, whichever is higher; an agent reporting almost no usage is still charged the reservation;
-exactly as many concurrent turns start as the limit has room for; an interrupted turn keeps its
-reservation charged. OpenCode makes one model request per answer (its session-title request is
-switched off).
+| | Runs | Sandbox ready | First output |
+|---|---|---|---|
+| New sandbox, Claude Code | 2 | 20.1 – 21.2 s | 29.6 – 33.7 s |
+| New sandbox, OpenCode | 2 | 20.9 s | 29.9 – 30.1 s |
+| Existing sandbox, Claude Code | 6 | about 0.05 s | 1.2 – 2.0 s |
+
+First output here contains no model latency: the stand-in answers at once. With a live model it
+will be longer by the provider's time to first token. Samples are small; treat them as an order
+of magnitude.
+
+**Package installation.** A sandbox can reach one extra destination: a read-only npm mirror on
+one port of the host. With a real sandbox: `npm install` of a small package and its dependency
+succeeds through the mirror; the public registry, another website, the mirror's address on
+other ports and a listener on the host's port 80 are not reachable. The mirror answers only GET
+and HEAD for package metadata and tarballs, forwards no client headers or query, does not
+follow redirects (an upstream redirect is answered 502), rewrites tarball links to itself, caps
+sizes and limits requests (unit tests). Default-deny egress is unchanged.
+
+**Credential-holding sidecar.** The derived image now blanks the key in response bodies on
+injected requests, refuses compressed responses there, and stops injecting after 60 requests a
+minute per sandbox; any error in that code drops the connection. Tested over HTTP and HTTPS
+with a stand-in that echoes the key whole, split across chunks, and gzip-compressed. Unused
+tools (curl, DNS tools, packet sniffer, sudo, libxml2 and others) are removed from the image.
+
+**The control center and the remaining browser scenarios.** Playwright in Chromium against the
+real API and real sandboxes; screenshots are in [docs/screenshots](docs/screenshots) (figures in
+them, such as a USD 500 limit, belong to the test server).
+
+- `/admin` shows only a sign-in form to a visitor and the page asks for no admin data; a wrong
+  password shows an error at the field; after sign-in the four screens show the turns that
+  were just run, and a tighter limit is saved.
+- Switching a model off removes it from new chats and switching it on brings it back. A prompt
+  version is saved, made active and withdrawn again.
+- Emergency stop ends a running turn, a user then sees that new turns are paused, and resuming
+  lets turns start again. One turn is stopped from the overview.
+- An image attachment is shown with its message and in the workspace. The sandbox pill shows
+  "starting" while a real sandbox is created, then "ready". A turn the provider refuses is shown
+  as a failed turn. A turn runs with OpenCode (Anthropic stand-in) and shows its usage line.
+  Profile shortcuts set agent and model and say why one is unavailable.
+- **Stubbed in the browser:** the sandbox "error" and "expired" states are shown from fabricated
+  status responses; no real sandbox failure was provoked. OpenCode with the OpenAI stand-in is
+  covered by integration tests only, not in the browser.
+- The sign-in form and the four screens fit a 390 px screen. axe-core reports no WCAG 2.x A or
+  AA violation on the sign-in form, each admin screen and tab, the emergency-stop dialog and
+  the stubbed sandbox states. Automated rules cover only part of WCAG.
+- Not seen in the browser: the texts for a rate-limited request and for a model that was
+  switched off after the chat was created (both are tested at the API).
+
+Everything listed under "Verified" at the end of Milestone 02 still holds; the suites that
+proved it are part of the counts above (chats, streaming, stop, refresh recovery, questions,
+file tree, preview and its isolation, attachments, workspace isolation, sandbox confinement,
+credential containment, turn lifecycle, spending reservation).
+
+## Incident: one request reached a real provider endpoint
+
+While an integration run was in progress, a constructor in `apps/api/src` was changed before
+the tests that call it were updated. For that run the stand-in address was not applied, so the
+Claude Code CLI in a sandbox contacted `api.anthropic.com` with the **synthetic** test key.
+The provider rejected it ("Invalid API key"); four tests failed. No real credential existed on
+the machine, nothing was charged, and nothing beyond the scripted test prompt was sent. It was
+still a request to a real provider that nobody had authorized. The callers were fixed and the
+suite re-run clean. Source files are no longer edited while integration tests run.
 
 ## Security findings and their disposition
 
 Image scans: grype 0.124.0, database of 20 Dec 2026. Counts are scanner matches, not confirmed
 exploitable issues. No image is claimed to be free of vulnerabilities.
 
-| Image | Critical | High | Disposition |
+| Image | Critical | High | Assessment |
 |---|---|---|---|
-| Egress sidecar (holds the credential) | 22, was 24 | 225 | **Fixed:** Brotli 1.1.0 (a decoder flaw known to be exploited) and h11 0.14.0 replaced in a derived image; credential tests pass on it. **Accepted:** the other 22 are Debian 12 packages with no fix (curl, glibc, sqlite, libxml2, perl-base). None is on the path sandbox traffic takes as far as the code was read; that reading was not exhaustive. |
-| Sandbox (`node:24-trixie-slim` + agents) | 18 | 172 | **Accepted:** 16 are Debian packages with no fix (the curl library and perl, both brought in by git). The process they could compromise is already run by the agent and holds no secret. 2 are `cross-spawn`, a Windows-only flaw in a Linux image. |
-| OpenSandbox execd (upstream) | 0 | 25 | **Accepted** until an upstream release: Go standard library and `x/net`. |
+| Egress sidecar (holds the credential) | 5, was 22 | 151, was 225 | 17 Critical removed with the packages that carried them. Left: glibc (`libc6`, `libc-bin`), `libsqlite3-0` and two on `perl-base`. Debian 12 has no fixed version for any; the first three cannot be removed, and the two perl matches concern modules that are not in `perl-base`. |
+| Package mirror (new) | 2 | 82 | Both Critical are the same `perl-base` matches from the Node base image. The mirror runs read-only, without capabilities, as an unprivileged user and holds no secret. |
+| Sandbox (`node:24-trixie-slim` + agents) | 18 | 172 | Unchanged. 16 come with git (the curl library, perl); the process they could compromise is already run by the agent and holds no secret. 2 are `cross-spawn`, a Windows-only flaw in a Linux image. |
+| OpenSandbox execd (upstream) | 0 | 25 | Unchanged: Go standard library and `x/net`, until an upstream release. |
 
-No newer stable OpenSandbox release exists (1.3.1 is the latest; 1.3.2-rc.1 appeared today with
-breaking changes and the same Python pins). Compensating controls: a sidecar is reachable only
-from its own sandbox; sandboxes have default-deny egress; every port binds to loopback.
+These are assessments, not acceptances: **the five remaining Critical matches in the sidecar
+are the owner's to accept or refuse before a real key is used.**
 
-Still open:
+Open risks, each for an explicit decision:
 
-- **A key echoed in a response body is visible to the sandbox.** The sidecar redacts it from
-  response headers only. The broker therefore acts on one path per provider, chosen because it
-  does not return the key. This rests on the provider's behaviour, which is not ours to test.
-- **While a turn runs, code in the sandbox can make model requests through the broker.** It
-  cannot read the key, but it can spend it, for at most the turn deadline (10 minutes by
-  default). The broker has no expiry or request count of its own. Only a cap at the provider
-  bounds this.
-- **Usage is self-reported** and reservation accounting is not actual cost. A turn can cost the
-  provider more than it is charged here.
-- **OpenCode retries a failed model request up to five times.** This is fixed in OpenCode
-  1.19.6 and the harness does not surface retries to the API, so it cannot be cut short. A real
-  provider error can therefore mean six requests.
-- **Provider-side hard caps were read about, not tried.** Both providers document limits that
-  block requests, both monthly, neither exact under concurrency. The wording must be re-read on
-  the provider's pages when the key is created.
-- **Cookies ignore ports.** A preview is also reachable as `localhost:<port>`. If a user opens
-  `http://localhost:<preview port>/api/...` by hand, the browser sends the session cookie to the
-  agent's server. Links to this machine in model output are not clickable for that reason, but
-  an agent can still ask the user to type one. The cookie alone is of no use from inside a
-  sandbox (it cannot reach the API). Closing this needs previews on a separate registrable
-  domain, or a session that is not a cookie.
-- The preview port is open to anything on this machine. Previews are untrusted pages; the frame
-  is sandboxed and holds no session, but a preview can show anything, including a fake login.
-- Attachments uploaded and then removed from a draft stay in the database for 24 hours.
-- Time spent waiting for the user's answer counts against the turn deadline.
-- Creating anonymous users is not rate-limited; the API is for localhost only.
-- Image layers: 145 secret-scanner pattern matches, all in published third-party package files.
-  They were classified by location, not inspected one by one.
-
-## Blockers for live provider execution
-
-1. **Spending approval.** The proposed limits (Anthropic USD 3, OpenAI USD 2) are not approved
-   for use, and the default limit is 0.
-2. **A key per provider, created by the owner** with a provider-side cap, placed in `.env`.
-3. **Acceptance of the open findings above**, in particular spending through the broker during
-   a turn and the 22 unfixed Critical matches in the sidecar.
-4. Then: one live turn per agent and provider, to confirm the model identifiers in the catalog,
-   real streaming and tool events, and the price table.
+1. **Code in a sandbox can spend the key during a turn.** It cannot read it, but it can send
+   model requests through the broker: at most 60 a minute, only while a turn is working (10
+   minutes by default), not while waiting for an answer. The counter lives in the sidecar's
+   memory and starts again if that process restarts. Only the provider-side limit bounds cost.
+2. **A masked or altered echo of a key is not blanked.** The sidecar blanks the exact key.
+   OpenAI's documented 401 text shows a masked key; that reveals only what the provider chose
+   to show. Anthropic's error text is not documented.
+3. **OpenCode retries a failed model request up to five times** and this cannot be switched
+   off in the pinned version. A provider error can mean six requests.
+4. **Usage is self-reported** by the agent CLI. A turn can cost the provider more than is
+   charged here. Prices in the catalog are from public price pages and unconfirmed by a bill.
+5. **Revoking a key is the owner's action at the provider.** The application withdraws the
+   credential from a sandbox at the end of each turn and on emergency stop; it cannot revoke a
+   key at the provider.
+6. **Install scripts of npm packages run in the sandbox.** That is untrusted code in a place
+   built for untrusted code, with no secret and no other network destination; the names of
+   requested packages reach the mirror's log and the public registry.
+7. **The mirror was tested on Docker Desktop only.** On native Linux the host address a sandbox
+   uses is different; `scripts/setup-env.mjs` detects it, but that path has not been run.
+8. **In tests only**, stand-in sandboxes are allowed the host by name, which opens every port
+   of the host to them. Product sandboxes get one address and one port.
+9. **Rate limits are in memory** in the single API process. Signing in as administrator starts a
+   new session; chats made as an anonymous visitor in that browser are no longer reachable.
+10. **Cookies ignore ports** (unchanged from Milestone 02): a preview opened by hand as
+    `localhost:<port>/api/...` would be sent the session cookie. Links to this machine in model
+    output are not clickable for that reason.
+11. Previews are open to anything on this machine and can show anything, including a fake
+    sign-in page. Attachments removed from a draft stay in the database for 24 hours; replacing
+    a whole draft can leave uploads behind for the same time.
+12. Image layers: secret-scanner pattern matches in published third-party package files were
+    classified by location, not inspected one by one.
 
 ## Not verified
 
-- **Any live model call.**
-- Sandbox states "starting" and "error" in the browser; an image attachment in the browser; a
-  failed turn in the browser (each is covered at the API or in component tests only).
-- OpenCode in the browser (covered by integration tests only).
-- Firefox, Safari and installed Chrome. A screen reader. 200% zoom. 768 px and 1024 px widths.
+- **Any live model call**, and therefore real token counts, cost, model latency and the model
+  identifiers in the catalog.
+- Provider-side limits, restricted key scopes and key revocation (owner's accounts).
+- Firefox, Safari and installed Chrome. A screen reader. 200% zoom.
 - A start from a fresh clone on a second machine. Native Linux Docker.
-- A real application build inside a sandbox: there is no package registry access (decision 4).
+- A full application build (for example a Vite project) inside a sandbox; a two-package install
+  was tested.
+- More than one API process.
 
 ## Not built
 
-Login and admin screens, usage and cost display, the AI Control Center. The turn records
-(reserved, charged and reported amounts, tokens, status) are the integration point for them.
+- Self-service accounts, password reset, more than the two roles.
+- Destroying a chat's sandbox from the control center (stop and emergency stop are built).
+- Charts; the overview is tables and figures. 95th-percentile time for turns on an existing
+  sandbox, and the agent-reported cost per turn in the user's view, are not shown.
+- A user cannot tell an administrator's stop from their own; both read "Stopped".
+- Codex.
 
 ## Next
 
-1. Approve a budget, create capped keys, run one live turn per agent and provider.
-2. Show per-turn charge and usage in the UI, labelled as reservation accounting.
-3. A filtered package mirror so an agent can install dependencies.
+1. Owner: approve the budget, create the two capped test keys, decide on the open risks.
+2. One live turn per agent and provider, in the playground, then the full live checklist above.
+3. Replace the scripted measurements in this file with live ones, with the method.

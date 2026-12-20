@@ -63,6 +63,25 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
 - Browser checks are Playwright with axe-core against the real API. A registered browser QA
   service on this machine was not used because this project is not registered with it.
 
+## Milestone 03 (control center, mirror, sidecar hardening)
+
+- Claude Code wrote the backend (sign-in, roles, rate limits, settings, control-center API,
+  usage and timing), the package mirror, the sidecar addon, their tests and these documents,
+  and made every commit.
+- Three subagents of Claude Code were used, each with a written brief: one fixed the four
+  frontend review findings, one built the control-center screens and the new browser tests in
+  `apps/web`, and one did read-only research (per-finding triage of the image scans, what
+  OpenSandbox egress rules can express, the providers' documented spending controls). The main
+  session reviewed each diff and re-ran the suites itself before committing.
+- Skills: UI UX Pro Max was loaded again and its accessibility, forms and data-table
+  checklists were given to the UI subagent; its generated palettes were not used. No other
+  installed skill was used. The registered security-scan and browser QA services were not
+  used: this project is not registered with them.
+- Provider documentation on spending limits and error formats was read, not tried. Those
+  statements are marked as unverified in CURRENT_STATE.md.
+- One mistake made by the AI during testing caused a request to a real provider endpoint with
+  a synthetic key; it is described in CURRENT_STATE.md under "Incident".
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of
