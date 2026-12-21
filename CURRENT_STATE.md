@@ -1,21 +1,22 @@
 # Current state
 
-Updated 21 December 2026, Milestone 06 (performance and hardening). **One live validation
+Updated 21 December 2026, Milestone 07 (sign-in for everyone, user management). **One live validation
 run was made with a real Anthropic key** in Milestone 05: 13 turns with Claude Code and
 OpenCode on Claude Haiku 5.5, estimated at USD 0.053 from reported tokens. The provider's own
 charge is not known here. OpenAI has not been run live. **No paid request was made in
 Milestone 06**: everything it measured used the scripted local stand-in, and is labelled so.
 Its speed-ups are therefore proven for the product's own share of a turn, not for a model.
+**No paid request was made in Milestone 07 either**, and no security scan was started.
 
 ## How to read the test names
 
 | Suite | What is real | What is scripted |
 |---|---|---|
-| `pnpm test` (66 API, 79 web) | Pure logic and component logic | n/a |
-| `pnpm test:backend` (73) | API, PostgreSQL, Redis | The agent |
+| `pnpm test` (66 API, 81 web) | Pure logic and component logic | n/a |
+| `pnpm test:backend` (86) | API, PostgreSQL, Redis | The agent |
 | `pnpm test:integration` (58) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
 | `pnpm test:tls` (9) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
-| `pnpm test:browser` (19) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
+| `pnpm test:browser` (20) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
 
 All five pass locally on the final tree. CI runs lint, typecheck, build, the first two suites,
 a dependency audit and the secret scan; it does not run sandboxes or a browser.
@@ -179,6 +180,50 @@ future recipe step that happened to look like one of the harness's probes (now a
 working directory is recorded, and an unknown command stops the build). Left open: with two
 API processes on one database the pool could be filled to twice its size; one process is the
 supported arrangement (risk 10).
+
+## Changed and verified in Milestone 07
+
+Sign-in is now required for everything. There is no anonymous use and no registration.
+
+| Requirement | What was built | Verified by |
+|---|---|---|
+| One sign-in for users and administrators | One page for every address of the app. After signing in an administrator lands in the control center, a user in the workspace; a user who asks for `/admin` gets the workspace. Empty form, wrong password, show-password button, Enter to submit, focus back on the password after a refusal | Browser test "keeps everything behind one sign-in", with accessibility checks, also at 390 px |
+| Log out, session expiry, protected routes | Sessions last 12 hours and are not renewed. Sign-out from the workspace's account menu and the control center. When any request finds the session gone, the app shows the sign-in page with "Your session has ended", and sends nothing twice | Backend "ends a session when it expires and when its owner signs out"; browser test of the Users screen; web unit test of the transport |
+| No unauthenticated access to workspace resources or agent execution | `POST /api/session` no longer creates an account: it answers 401 without one. The one place a cookie becomes an identity requires an e-mail address and an enabled account, on every request. Every route except the health check and sign-in needs a session | Backend "answers 401 on every route when no session is sent, and creates no account": 26 routes, among them chats, turns, streams, files, attachments, sandbox status and every control-center route |
+| Create users (administrators only) | Users screen and `POST /api/admin/users`. The role is always `user`; the server makes a 20-character password and returns it once. Extra `role` or `password` fields are ignored; a duplicate address is 409 | Backend (3 tests); browser test |
+| Status, creation date, activity, usage | Per account: status, created, last sign-in, open sessions, chats, turns, charge (reservation accounting, from existing turn records) | Backend; browser test |
+| Enable and disable | Disabling ends the account's sessions, stops its running turn (kept as cancelled, `stopped_by_admin`) and refuses sign-in with the same words as a wrong password. Enabling restores it with its chats | Backend "disables an account at once" and "checks the account on every request"; browser test from the user's own browser |
+| Reset a password | A new server-made password, shown once; the old one stops working and every session of the account ends. Never in the audit log, the list or the application log (asserted) | Backend; browser test |
+| Revoke sessions | Ends every session of that account and no other | Backend; browser test |
+| Own password | A user replaces the password they were handed (current one required, 12 characters minimum, rate-limited); their other sessions end | Backend; browser test |
+| No privilege escalation, no role change, no administrator lockout | No route takes or changes a role. Disable, reset and revoke are refused (403) for every administrator account, one's own included: administrators are created and reset only on the host with `pnpm admin:create`, which also re-enables. A regular user gets 403 on all 6 user-management routes | Backend "keeps every user-management route for administrators", "leaves administrator accounts alone" and "keeps an existing administrator working" |
+| Ownership on the backend | Unchanged rule, now tested across accounts: 13 routes of another user's chat (read, rename, send, usage, stream, stop, answer, sandbox, files, file content, attachment read and delete, delete) answer 404 to another user **and to an administrator** | Backend "keeps each user's chats, turns, streams and attachments from every other account" |
+| Existing administrator credentials | Unchanged: same table, same hash format, same command | The dev administrator signed in after the migration (below) |
+
+**Migration policy for anonymous chats.** Migration `0006` only adds `users.disabled_at`.
+Nothing is deleted or reassigned. Accounts from before this change have no e-mail address;
+they and their chats and turns stay in the database and in the usage figures, shown in the
+Users screen as one "Before accounts" summary. No session of theirs is accepted any more, they
+cannot be given a password or enabled, and **their chats are never handed to another account**.
+(Backend "keeps chats from before sign-in was required".) In the development database this
+concerns 16 accounts and the 13 turn records of the live run; it held no chats. A copy of that
+database from before the change is in the ignored local folder.
+
+**Limits of this milestone, stated plainly.**
+
+- **The preview is not behind the sign-in.** It is served by the sandbox on another origin
+  (`127.0.0.1:<port>`), which the session cookie never reaches. Its address is given only to
+  the chat's owner, but anyone who can reach that port on the machine can load it. This is the
+  existing limitation of risk 11 and choice 10, not closed here.
+- Revoking sessions does not stop a turn the user already started (at most the turn deadline);
+  disabling does.
+- No self-service password reset, no e-mail, no single sign-on, no second factor, no password
+  expiry and no forced change of a handed-out password.
+- An administrator who knows a handed-out password could sign in as that user until the user
+  changes it. Each reset and creation is in the audit log.
+- Rate limits are per API process and start again when it restarts (unchanged).
+- The Users screen is a fifth control-center screen. The reference names four; the owner's
+  brief for this milestone asked for it.
 
 ## Measurements
 
@@ -378,13 +423,25 @@ Open risks, each for an explicit decision:
 
 | Service | Project id | What it may do |
 |---|---|---|
-| NewMirac Browser QA | `incorta-local` (development) | Origins `http://localhost:5173` and `http://127.0.0.1:3001`. Contexts `default` (anonymous visitor) and `admin`. Stored credential `admin` (encrypted for this Windows user; used with the service's sign-in tool, never shown). Read only: every POST, PUT, PATCH and DELETE is refused except `POST /api/session`, `/api/session/sign-in` and `/api/session/sign-out`. It can therefore open the workspace and all four control-center screens, and cannot create a chat, send a message, start a paid model request or change a limit |
+| NewMirac Browser QA | `incorta-local` (development) | Origins `http://localhost:5173` and `http://127.0.0.1:3001`. Contexts `default` (not signed in since Milestone 07: it sees only the sign-in page), `admin` and `user`. Stored credentials `admin` (the development administrator) and `user` (a regular user made for QA, `qa-user@incorta.test`), both encrypted for this Windows user, used with the service's sign-in tool and never shown. Read only: every POST, PUT, PATCH and DELETE is refused except `POST /api/session`, `/api/session/sign-in` and `/api/session/sign-out`. It can therefore open the workspace and all five control-center screens, and cannot create a chat, send a message, start a paid model request or change a limit |
 | NewMirac Security QA | `incorta-local` (development), registered **disabled** | Target since Milestone 06: the isolated security-testing API on port 3101 only (`pnpm --filter @incorta/api security-qa-server`), through the service's scope gateway; the development API on port 3001 is out of scope. Quick mode, at most USD 2, 40 turns, 30 minutes; authorization recorded until 28 Dec 2026. The owner enables it and starts any scan; the service has no model configured yet |
 
 Checked through Browser QA after the change: the workspace loads, the administrator signs in
 with the stored credential, the overview shows the live run's figures, no request was blocked.
 The web app listens on IPv6 loopback only, so the security service cannot reach it; the API is
 the registered target. No other project in either service was changed (compared before and after).
+
+Milestone 07 (after the migration ran on the development database, development app on the pushed code):
+
+- Without a session the API answers 401 (`POST /api/session`, `GET /api/chats`); the health check answers 200.
+- Browser QA, context `user`: the start address showed the sign-in page; the stored credential signed in and
+  the workspace opened with an empty chat list. Context `admin`: the stored credential signed in and the Users
+  screen listed the administrator as "Managed on the host", the QA user, and the "Before accounts" summary
+  (16 accounts, 0 chats kept, 13 turns).
+- The write restriction still holds: "Create user" pressed with a synthetic address was refused by the service
+  (`POST /api/admin/users`, "mutations disabled for incorta-local") before it reached the API. No message was sent.
+- Only the `incorta-local` entry of the Browser QA registration changed (context `user`, its credential, notes);
+  the other 15 entries compare equal before and after. Security QA was not touched and no scan was started.
 
 Milestone 06:
 
@@ -440,7 +497,7 @@ Milestone 06:
 
 ## Not built
 
-- Self-service accounts, password reset, more than the two roles.
+- Self-service registration and password reset, e-mail, single sign-on, a second factor, more than the two roles.
 - Stopping idle sandboxes and restoring them from storage. Starting an agent before the first message.
 - A list of sandboxes with delete in the control center (stop and emergency stop are built).
 - Cache tokens and a running total per chat in the user's view (they are in the control center).

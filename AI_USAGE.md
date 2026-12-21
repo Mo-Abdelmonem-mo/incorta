@@ -162,6 +162,28 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   used for one harmless check of its write restriction; the Security QA service was inspected
   and left disabled.
 
+## Milestone 07 (sign-in for everyone, user management)
+
+- Claude Code wrote the migration, the session changes, the user-management routes, the
+  sign-in page, the account menu, the Users screen, their tests and these documents, and made
+  the commits. No paid model request was made and no security scan was started.
+- An advisor model was consulted before any code was written. It added three things that
+  were followed: stop the running app and copy the development database before touching
+  sign-in; enforce "an account with an address, not disabled" in the one function that turns
+  a cookie into an identity; refuse every change to an administrator account instead of
+  writing separate lockout checks.
+- Found by the tests, not by reading: the first full browser run failed three checks in the
+  new screens (focus was set on a field that was still disabled; the account button's
+  accessible name did not contain its visible text). A screenshot review then showed the
+  account button overflowing on a long address and the table's actions pushed off-screen at
+  1440 px; both were changed.
+- Skills: the installed `ui-ux-pro-max` skill had been loaded earlier in this session; its
+  rule list (labels, error placement, focus, contrast, keyboard, target size, loading states,
+  confirmation before destructive actions) was applied to the new screens by hand, and its
+  search scripts were not run again. No other packaged skill was run. The NewMirac Browser QA
+  service was used to check the new sign-in page and the regular-user context; the Security QA
+  service was not used.
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of

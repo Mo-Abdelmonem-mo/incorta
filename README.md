@@ -21,13 +21,18 @@ Requirements: Docker (Compose v2), Node.js 24, pnpm 10.
 ```bash
 pnpm install
 pnpm dev
+# once, in a second terminal, when the API is up:
+pnpm admin:create you@example.com
 ```
 
 `pnpm dev` creates `.env` with generated local-only infrastructure secrets, builds the sandbox
 and egress images, starts PostgreSQL, Redis, the OpenSandbox server and the read-only package
 mirror, then runs the API (`http://127.0.0.1:3001/api/health`) and the web app.
 
-Open **`http://localhost:5173`**. Use `localhost`, not `127.0.0.1`: previews of what an agent
+Open **`http://localhost:5173`** and sign in with that account. Everything is behind the
+sign-in: there is no anonymous use and no registration. The administrator can use the
+workspace directly and creates accounts for everyone else in the control center (Users).
+Use `localhost`, not `127.0.0.1`: previews of what an agent
 builds are served on `127.0.0.1`, and keeping the app on a different host name is what keeps
 its session cookie away from those pages. To send a message you need a provider key and a
 spending limit in `.env` (next section); without them the app runs and says what is missing.
@@ -40,7 +45,7 @@ Later runs reuse them.
 |---|---|
 | `pnpm dev` | Everything above |
 | `pnpm infra:up` / `pnpm infra:down` | Infrastructure only |
-| `pnpm admin:create <e-mail>` | Creates an administrator for the control center, or resets its password. The password is typed at a hidden prompt |
+| `pnpm admin:create <e-mail>` | Creates an administrator, or resets its password and re-enables it. The password is typed at a hidden prompt. The only way to make or change an administrator |
 | `pnpm lint` · `pnpm typecheck` · `pnpm test` · `pnpm build` | Offline checks |
 | `pnpm test:backend` | The API against PostgreSQL and Redis with a scripted agent (needs `pnpm infra:up`) |
 | `pnpm test:integration` | Real sandboxes and real agent CLIs against a scripted provider; one file installs a small package from the public npm registry through the mirror (needs `pnpm infra:up`, free host port 80) |
@@ -98,14 +103,16 @@ cookie `Secure`. Previews would need their own domain; see choice 10 in DECISION
 
 ## Control center
 
-Administrators only, in the same app at **`/admin`**. Create the first administrator on the
-host with `pnpm admin:create you@example.com`, then sign in.
+Administrators only, in the same app at **`/admin`**; an administrator who signs in lands
+here, a regular user in the workspace. Create the first administrator on the host with
+`pnpm admin:create you@example.com`.
 
 | Screen | What it holds |
 |---|---|
 | Overview | Turns, tokens and latency per model and per day; spending against each limit; running turns with a stop button |
 | Agents & Models | Providers and their credential references (present or missing, never a value), which agent may run which model, the four profiles, and versioned instructions with restore |
 | Playground | Try an agent, model and prompt version, and compare runs by outcome, time, tokens and cost |
+| Users | Create regular users (the server makes the password and shows it once), see each account's status, creation date, last sign-in, sessions, chats, turns and charge, disable or enable it, reset its password, sign it out everywhere. Administrator accounts are shown and cannot be changed here |
 | Limits & Security | Spending and execution limits, pause, emergency stop, and the audit log |
 
 ![Control center overview: budgets, the three money figures and tokens](docs/screenshots/13-admin-overview.png)
@@ -136,8 +143,10 @@ OpenSandbox container, one per chat
 - `apps/api/src/workspace/` serves sandbox status, the read-only file tree and attachments.
 - `apps/api/src/agents/catalog.ts` lists the allowed agent, provider and model combinations.
 - `apps/api/src/admin/` and `apps/api/src/settings/` are the control center: what an
-  administrator may change, the usage queries and the audit log. `apps/api/src/auth/` holds
-  sessions, sign-in and the two guards.
+  administrator may change, user accounts, the usage queries and the audit log.
+  `apps/api/src/auth/` holds sessions, sign-in and the two guards: every route except the
+  health check and sign-in needs a session, and each chat, turn, stream, file and attachment
+  is looked up with its owner's id.
 - `apps/web/src/features/` is the UI: `chats` (sidebar), `conversation` (`useChat` on a
   server-owned turn, AI Elements for messages, reasoning and tools), `workspace` (preview, files).
 - `egress/` derives the credential-holding sidecar: two vulnerable packages replaced, unused

@@ -47,10 +47,15 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
     that cannot be read blocks new turns. An emergency stop stops turns even if the pause
     cannot be saved, and a turn admitted while one runs. The host configuration is the outer
     bound: an administrator can only tighten.
-14. **Anonymous users, signed-in administrators.** A visitor gets an HttpOnly, SameSite=Strict
-    cookie (also `Secure` when `WEB_ORIGIN` is HTTPS); every query is scoped to its owner. An
-    administrator exists only once created on the host. Cost: no self-service accounts.
-15. **The control center is four screens in the same app** and shows turn records, never
+14. **Everyone signs in; nobody registers.** One sign-in page, one 12-hour HttpOnly,
+    SameSite=Strict session (`Secure` on HTTPS); the account's status is read on every request,
+    so disabling or revoking takes effect at once. An administrator creates regular users and
+    the server makes each password, shown once. Administrators are created and reset on the
+    host only: no route changes a role or touches an administrator, which rules out lockout
+    and escalation with one rule. Chats from the anonymous period are kept, unreachable, and
+    never given to another account. Cost: no self-service reset, no e-mail, no SSO.
+15. **The control center is five screens in the same app** (Users added in Milestone 07, by
+    the owner's brief, to the four the reference names) and shows turn records, never
     message content. Three money figures stay apart: estimated, agent-reported, charged.
 16. **Attachments live in PostgreSQL** and are copied into the workspace at turn start. Works
     for every agent; images are not also sent to the model as image input.
