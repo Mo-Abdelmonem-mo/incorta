@@ -12,8 +12,30 @@ export interface PendingQuestion {
 /** Steps between a usable sandbox and the agent's first event, in the order they happen. */
 export type TurnPhase = 'agent_session' | 'prompt_ready' | 'stream_open';
 
+/** A skill version an administrator approved, as it is handed to the agent's adapter. */
+export interface TurnSkill {
+  name: string;
+  version: number;
+  /** SHA-256 of the version's canonical content, checked again before it is handed over. */
+  contentHash: string;
+  description: string;
+  /** The body of SKILL.md. */
+  content: string;
+  files: ReadonlyArray<{ path: string; content: string }>;
+}
+
+/** Settings of one attempt that reach the agent's adapter. Undefined means the adapter's default. */
+export interface RuntimeSettings {
+  effort: string | undefined;
+  maxOutputTokens: number | undefined;
+  /** How often the agent itself may repeat a provider request that failed. */
+  providerRetries: number | undefined;
+  skills: ReadonlyArray<TurnSkill>;
+}
+
 export interface AgentTurnRequest {
   selection: AgentSelection;
+  runtime: RuntimeSettings;
   /** The provider credential. It may be given to the credential broker and to nothing else. */
   apiKey: string;
   prompt: string;
@@ -46,6 +68,52 @@ export interface AgentTurnOutcome {
   usage: TokenUsage | undefined;
   /** Cost as reported by the agent itself, when it reports one. Informational only. */
   reportedCostMicroUsd: number | undefined;
+}
+
+/** Statuses a provider answers with when it, or one model, cannot take the request right now. */
+const UNAVAILABLE_STATUSES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504, 529]);
+
+export type AgentFailureKind =
+  /** The provider answered with an outage or overload status. Nothing was produced by a model. */
+  | 'provider_unavailable'
+  /** The provider refused the request itself (a 4xx that is not a rate limit). */
+  | 'provider_rejected'
+  /** Anything else: the sandbox, the agent, the connection. Its cause is not known. */
+  | 'unknown';
+
+/**
+ * An agent run that ended in an error, with the one thing the lifecycle may learn from it: the
+ * provider's HTTP status, when the agent reported one. The text of the error is not kept: it
+ * can quote the provider's response.
+ */
+export class AgentRunFailed extends Error {
+  constructor(
+    readonly kind: AgentFailureKind,
+    readonly providerStatus: number | undefined,
+    /** State to rejoin the agent process that is still in the sandbox, when it could be detached. */
+    readonly agentSession: unknown,
+  ) {
+    super(providerStatus === undefined ? kind : `${kind} (${providerStatus})`);
+    this.name = 'AgentRunFailed';
+  }
+}
+
+/**
+ * Reads the provider status out of what the pinned adapters throw. Claude Code throws the
+ * CLI's text, `API Error: <status> ...`; OpenCode throws `{ name: 'APIError', data: { statusCode } }`.
+ * Anything that is not exactly one of these has no status and is never treated as an outage.
+ */
+export function classifyAgentError(error: unknown): { kind: AgentFailureKind; providerStatus: number | undefined } {
+  let status: number | undefined;
+  if (typeof error === 'string') {
+    const match = /^API Error: (\d{3})\b/.exec(error);
+    if (match !== null) status = Number(match[1]);
+  } else if (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'APIError') {
+    const code = (error as { data?: { statusCode?: unknown } }).data?.statusCode;
+    if (typeof code === 'number' && Number.isInteger(code)) status = code;
+  }
+  if (status === undefined) return { kind: 'unknown', providerStatus: undefined };
+  return { kind: UNAVAILABLE_STATUSES.has(status) ? 'provider_unavailable' : 'provider_rejected', providerStatus: status };
 }
 
 /**

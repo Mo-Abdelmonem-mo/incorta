@@ -8,7 +8,12 @@ import { TurnsService, type TurnSummary } from '../turns/turns.service.js';
 import { type Chat, ChatsService } from './chats.service.js';
 
 const title = z.string().trim().min(1).max(200);
-const createSchema = z.object({ title: title.default('New chat'), agentId: z.string().max(100), modelId: z.string().max(100) });
+const createSchema = z.object({
+  title: title.default('New chat'),
+  agentId: z.string().max(100),
+  modelId: z.string().max(100),
+  profileId: z.string().max(40).nullable().optional(),
+});
 const renameSchema = z.object({ title });
 
 @Controller('chats')

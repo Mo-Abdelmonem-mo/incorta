@@ -34,6 +34,8 @@ export const SLOW = 'SCRIPT-SLOW';
 export const ASK = 'SCRIPT-ASK';
 /** The provider refuses the request with an error that agents do not retry. */
 export const FAIL = 'SCRIPT-FAIL';
+/** Followed by `:<model id>`: that model answers with an outage, every time. */
+export const DOWN = 'SCRIPT-DOWN';
 /** A three-request conversation: thinking and a file write, then a background server, then text. */
 export const BUILD = 'SCRIPT-BUILD';
 export const BUILD_THINKING = 'The user wants a page. I will write index.html and serve it on port 8080.';
@@ -191,6 +193,12 @@ async function echoInBody(response: ServerResponse, credential: string, mode: st
 
 export class ScriptedProvider {
   readonly requests: RecordedRequest[] = [];
+  /** Models that answer with an outage whatever the prompt says. */
+  readonly down = new Set<string>();
+  /** Models whose requests are refused with 400 until removed. */
+  readonly rejecting = new Set<string>();
+  /** The status an outage answers with. */
+  downStatus = 503;
   private server: Server | undefined;
 
   /** Listens on port 80, or on 443 with the given certificate: the same two ports the broker acts on. */
@@ -265,7 +273,13 @@ export class ScriptedProvider {
       conversation.findLast((message) => (message as { role?: unknown } | null)?.role === 'user') ?? conversation.at(-1) ?? '',
     );
     const delayMs = lastTurn.includes(SLOW) ? 400 : 0;
-    if (lastTurn.includes(FAIL)) {
+    // An outage of one model: `SCRIPT-DOWN:<model>` in the prompt answers 503 for that model only.
+    if (lastTurn.includes(`${DOWN}:${model}`) || this.down.has(model)) {
+      const body = JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Scripted outage.' } });
+      response.writeHead(this.downStatus, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }).end(body);
+      return;
+    }
+    if (lastTurn.includes(FAIL) || this.rejecting.has(model)) {
       // A 400 on purpose: agents retry 5xx and overloaded answers several times before giving up.
       const body = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Scripted provider failure.' } });
       response.writeHead(400, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }).end(body);

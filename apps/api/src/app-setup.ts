@@ -1,19 +1,31 @@
 import type { INestApplication } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { APP_CONFIG, type AppConfig } from './config/app-config.js';
+import { MAX_SKILL_BYTES } from './skills/skill-package.js';
 import { MAX_ATTACHMENT_BYTES } from './workspace/attachments.service.js';
 
 const ATTACHMENT_UPLOAD = /^\/api\/chats\/[^/]+\/attachments\/?$/;
+/** A skill import carries its files as text in one JSON body: twice the largest skill, for the encoding. */
+const SKILL_IMPORT_BODY_BYTES = 2 * MAX_SKILL_BYTES;
+const SKILL_IMPORT = /^\/api\/admin\/skills\/import\/?$/;
 
 /**
  * Reads an upload as bytes, whatever type it claims. A body beyond the limit is refused as
  * soon as the limit is passed, without buffering the rest.
  */
-function readUpload(request: Request, response: Response, next: NextFunction): void {
+function readUpload(
+  request: Request,
+  response: Response,
+  next: NextFunction,
+  limit: number = MAX_ATTACHMENT_BYTES,
+  refusal: { code: string; message: string } = { code: 'attachment_too_large', message: 'Files up to 5 MB can be attached.' },
+  // What the route handler receives. An attachment stays bytes; a skill import is the JSON it claims to be.
+  parse: (body: Buffer) => unknown = (body) => body,
+): void {
   const tooLarge = (): void => {
-    response.status(413).json({ code: 'attachment_too_large', message: 'Files up to 5 MB can be attached.' });
+    response.status(413).json(refusal);
   };
-  if (Number(request.headers['content-length'] ?? 0) > MAX_ATTACHMENT_BYTES) {
+  if (Number(request.headers['content-length'] ?? 0) > limit) {
     tooLarge();
     return;
   }
@@ -21,7 +33,7 @@ function readUpload(request: Request, response: Response, next: NextFunction): v
   let size = 0;
   request.on('data', (part: Buffer) => {
     size += part.length;
-    if (size > MAX_ATTACHMENT_BYTES) {
+    if (size > limit) {
       request.removeAllListeners('data');
       request.resume();
       if (!response.headersSent) tooLarge();
@@ -31,7 +43,12 @@ function readUpload(request: Request, response: Response, next: NextFunction): v
   });
   request.on('end', () => {
     if (response.headersSent) return;
-    request.body = Buffer.concat(parts);
+    try {
+      request.body = parse(Buffer.concat(parts));
+    } catch {
+      response.status(400).json({ code: 'invalid_input', message: 'The request body is not valid JSON.' });
+      return;
+    }
     next();
   });
   request.on('error', () => {
@@ -47,6 +64,11 @@ export function configureHttp(app: INestApplication): void {
   // Registered before the framework's JSON parser, which leaves an already-read body alone.
   app.use((request: Request, response: Response, next: NextFunction) => {
     if (request.method === 'POST' && ATTACHMENT_UPLOAD.test(request.path)) readUpload(request, response, next);
-    else next();
+    // Every other route keeps the framework's small JSON limit; only this one may carry a whole skill.
+    else if (request.method === 'POST' && SKILL_IMPORT.test(request.path)) {
+      readUpload(request, response, next, SKILL_IMPORT_BODY_BYTES, { code: 'skill_too_large', message: 'The skill is larger than is allowed.' }, (body) =>
+        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as unknown,
+      );
+    } else next();
   });
 }

@@ -53,7 +53,9 @@ export async function resetTestData(config: AppConfig): Promise<void> {
   const database = new Database(config);
   try {
     await database.migrate();
-    await database.query('truncate users, auth_sessions, chats, messages, turns, warm_sandboxes cascade');
+    await database.query('truncate users, auth_sessions, chats, messages, turns, warm_sandboxes, skills, skill_versions cascade');
+    // What an earlier test file changed in the control center must not decide how this one runs.
+    await database.query('delete from settings');
   } finally {
     await database.close();
   }

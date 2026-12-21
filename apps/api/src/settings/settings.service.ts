@@ -2,6 +2,19 @@ import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { type AuditEntry, type Queryable, recordAudit } from '../admin/audit.js';
 import { type AgentSelection, MODELS, PROVIDERS, type ProviderId, resolveSelection } from '../agents/catalog.js';
+import {
+  type Breaker,
+  breakerSchema,
+  DEFAULT_ROUTING,
+  type OperationId,
+  OUTPUT_TOKEN_BOUNDS,
+  type Route,
+  routeProblem,
+  routeSchema,
+  type Routing,
+  routingSchema,
+  unsupportedSetting,
+} from '../turns/routing.js';
 import type { Principal } from '../auth/principal.js';
 import { ApiError } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
@@ -17,13 +30,21 @@ export interface Limits {
 
 export const PROFILE_IDS = ['fast', 'balanced', 'quality', 'economy'] as const;
 export type ProfileId = (typeof PROFILE_IDS)[number];
-export type Profiles = Record<ProfileId, { agentId: string; modelId: string }>;
+/** A shortcut to an agent and a model, with the effort and output limit its chats run with. */
+export interface Profile {
+  agentId: string;
+  modelId: string;
+  /** Null: the agent's own default. */
+  effort: string | null;
+  maxOutputTokens: number | null;
+}
+export type Profiles = Record<ProfileId, Profile>;
 
 const DEFAULT_PROFILES: Profiles = {
-  fast: { agentId: 'claude-code', modelId: 'claude-haiku-5-5' },
-  balanced: { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' },
-  quality: { agentId: 'opencode', modelId: 'gpt-5.6' },
-  economy: { agentId: 'opencode', modelId: 'gpt-5.4-mini' },
+  fast: { agentId: 'claude-code', modelId: 'claude-haiku-5-5', effort: 'low', maxOutputTokens: null },
+  balanced: { agentId: 'claude-code', modelId: 'claude-sonnet-5-5', effort: 'medium', maxOutputTokens: null },
+  quality: { agentId: 'opencode', modelId: 'gpt-5.6', effort: 'high', maxOutputTokens: null },
+  economy: { agentId: 'opencode', modelId: 'gpt-5.4-mini', effort: 'low', maxOutputTokens: null },
 };
 
 export interface PromptVersion {
@@ -41,6 +62,8 @@ export interface Settings {
   disabledPairs: ReadonlyArray<string>;
   profiles: Profiles;
   activePromptVersion: number | null;
+  /** Per operation: what may run it, with which settings, and what happens when a model cannot be used. */
+  routing: Routing;
   /**
    * Stored settings that exist but can no longer be read. While any is listed no turn may
    * start: an unreadable limit, pause or model switch must not turn into "no restriction".
@@ -55,13 +78,20 @@ const limitsSchema = z.object({
   maxTurnSeconds: z.number().int().positive(),
   maxActiveTurns: z.number().int().positive(),
 });
-const pick = z.object({ agentId: z.string(), modelId: z.string() });
+// Profiles saved before effort existed have none: they read as "the agent's default".
+const pick = z.object({
+  agentId: z.string(),
+  modelId: z.string(),
+  effort: z.string().min(1).max(20).nullable().default(null),
+  maxOutputTokens: z.number().int().min(OUTPUT_TOKEN_BOUNDS.min).max(OUTPUT_TOKEN_BOUNDS.max).nullable().default(null),
+});
 const stored = {
   limits: limitsSchema,
   paused: z.boolean(),
   disabled_pairs: z.array(z.string()),
   profiles: z.object({ fast: pick, balanced: pick, quality: pick, economy: pick }),
   active_prompt: z.number().int().nullable(),
+  routing: routingSchema,
 };
 type StoredKey = keyof typeof stored;
 
@@ -117,6 +147,7 @@ export class SettingsService {
       disabledPairs: value('disabled_pairs') ?? (damaged.includes('disabled_pairs') ? ALL_PAIRS : []),
       profiles: value('profiles') ?? DEFAULT_PROFILES,
       activePromptVersion: value('active_prompt') ?? null,
+      routing: value('routing') ?? DEFAULT_ROUTING,
       damaged,
     };
   }
@@ -164,19 +195,55 @@ export class SettingsService {
     }));
   }
 
-  async setProfile(actor: Principal, profileId: ProfileId, agentId: string, modelId: string): Promise<Settings> {
-    this.requireDefined(agentId, modelId);
+  /** A profile's settings must be ones its own agent passes on: anything else is refused, not dropped. */
+  async setProfile(actor: Principal, profileId: ProfileId, profile: Profile): Promise<Settings> {
+    const selection = this.requireDefined(profile.agentId, profile.modelId);
+    const setting = unsupportedSetting(selection.agent.id, { ...profile, providerRetries: null });
+    if (setting !== undefined) {
+      throw new ApiError(422, 'unsupported_parameter', `${selection.agent.label} does not support ${setting}.`);
+    }
     return this.change(actor, (settings) => ({
       key: 'profiles',
-      value: { ...settings.profiles, [profileId]: { agentId, modelId } },
-      audit: { action: 'profile_changed', target: profileId, detail: { agentId, modelId } },
+      value: { ...settings.profiles, [profileId]: profile },
+      audit: { action: 'profile_changed', target: profileId, detail: { ...profile } },
     }));
   }
 
-  private requireDefined(agentId: string, modelId: string): void {
-    if (resolveSelection(agentId, modelId) === undefined) {
-      throw new ApiError(422, 'unsupported_selection', 'This agent cannot run this model.');
-    }
+  /** Replaces one operation's route. Refused when a setting cannot reach every agent the route allows. */
+  async setRoute(actor: Principal, operation: OperationId, input: unknown): Promise<Settings> {
+    const parsed = routeSchema.safeParse(input);
+    if (!parsed.success) throw new ApiError(400, 'invalid_input', 'Invalid input: route.');
+    const route: Route = parsed.data;
+    const problem = routeProblem(route);
+    if (problem !== undefined) throw new ApiError(422, problem.code, problem.message);
+    if (route.promptVersion !== null) await this.promptBody(route.promptVersion);
+    return this.change(actor, (settings) => {
+      if (route.timeoutSeconds !== null && route.timeoutSeconds > settings.limits.maxTurnSeconds) {
+        throw new ApiError(422, 'outside_host_limits', 'The timeout is longer than the turn limit in Limits & Security.');
+      }
+      return {
+        key: 'routing',
+        value: { ...settings.routing, routes: { ...settings.routing.routes, [operation]: route } },
+        audit: { action: 'route_changed', target: operation, detail: { ...route } },
+      };
+    });
+  }
+
+  async setBreaker(actor: Principal, input: unknown): Promise<Settings> {
+    const parsed = breakerSchema.safeParse(input);
+    if (!parsed.success) throw new ApiError(400, 'invalid_input', 'Invalid input: breaker.');
+    const breaker: Breaker = parsed.data;
+    return this.change(actor, (settings) => ({
+      key: 'routing',
+      value: { ...settings.routing, breaker },
+      audit: { action: 'breaker_changed', detail: { ...breaker } },
+    }));
+  }
+
+  private requireDefined(agentId: string, modelId: string): AgentSelection {
+    const selection = resolveSelection(agentId, modelId);
+    if (selection === undefined) throw new ApiError(422, 'unsupported_selection', 'This agent cannot run this model.');
+    return selection;
   }
 
   async prompts(): Promise<PromptVersion[]> {

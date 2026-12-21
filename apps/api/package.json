@@ -14,7 +14,8 @@
     "bench": "vitest run --project bench",
     "browser-test-server": "tsx test/support/browser-test-server.ts",
     "security-qa-server": "tsx scripts/security-qa-server.ts",
-    "admin:create": "tsx scripts/create-admin.ts"
+    "admin:create": "tsx scripts/create-admin.ts",
+    "skills:import": "tsx scripts/import-skill.ts"
   },
   "dependencies": {
     "@ai-sdk/harness": "1.0.211",

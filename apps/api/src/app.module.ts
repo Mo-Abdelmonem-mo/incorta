@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin/admin.controller.js';
+import { RoutingController } from './admin/routing.controller.js';
 import { UsersController } from './admin/users.controller.js';
 import { UsersService } from './admin/users.service.js';
 import { AdminService } from './admin/admin.service.js';
@@ -16,7 +17,10 @@ import { HealthService } from './health/health.service.js';
 import { OpenSandboxService } from './sandbox/opensandbox.service.js';
 import { SandboxPool } from './sandbox/sandbox-pool.js';
 import { SettingsService } from './settings/settings.service.js';
+import { SkillsController } from './skills/skills.controller.js';
+import { SkillsService } from './skills/skills.service.js';
 import { AGENT_RUNNER } from './turns/agent-runner.js';
+import { Availability } from './turns/availability.js';
 import { HarnessAgentRunner } from './turns/harness-agent-runner.js';
 import { PROVIDER_DESTINATIONS, type ProviderDestinations } from './turns/provider-destination.js';
 import { TurnEvents } from './turns/turn-events.js';
@@ -29,7 +33,7 @@ import { WorkspaceService } from './workspace/workspace.service.js';
 // Dependencies are injected by explicit token (`@Inject`) throughout, so the code does not
 // rely on emitted decorator metadata and behaves the same under tsc, tsx and Vitest.
 @Module({
-  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController, AdminController, UsersController],
+  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController, AdminController, UsersController, RoutingController, SkillsController],
   providers: [
     { provide: APP_CONFIG, useFactory: () => loadAppConfig() },
     Database,
@@ -43,6 +47,8 @@ import { WorkspaceService } from './workspace/workspace.service.js';
     SettingsService,
     AdminService,
     UsersService,
+    SkillsService,
+    Availability,
     ChatsService,
     TurnEvents,
     TurnsService,

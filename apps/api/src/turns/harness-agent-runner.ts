@@ -9,7 +9,7 @@ import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { OpenSandboxService, PREVIEW_PORT, type SandboxAccess } from '../sandbox/opensandbox.service.js';
 import { SandboxPool } from '../sandbox/sandbox-pool.js';
-import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest, PendingQuestion } from './agent-runner.js';
+import { AgentRunFailed, classifyAgentError, type AgentRunner, type AgentTurnOutcome, type AgentTurnRequest, type PendingQuestion, type RuntimeSettings } from './agent-runner.js';
 import { PROVIDER_DESTINATIONS, type ProviderDestinations, resolveDestination } from './provider-destination.js';
 
 const QUESTIONS_TOOL = 'askUserQuestions';
@@ -74,11 +74,12 @@ export class HarnessAgentRunner implements AgentRunner {
     request.onSandboxReady(!resumed, pooled);
     try {
       const agent = new HarnessAgent({
-        harness: this.harness(selection, request.apiKey, standIn),
+        harness: this.harness(selection, request.apiKey, standIn, request.runtime),
         model: selection.agent.id === 'opencode' ? `${selection.provider.id}/${selection.model.id}` : selection.model.id,
         instructions: [workspaceInstructions(this.config.sandbox.packageRegistry !== undefined), request.instructions]
           .filter((part) => part !== undefined)
           .join('\n\n'),
+        skills: request.runtime.skills.map(({ name, description, content, files }) => ({ name, description, content, files })),
       });
       const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
       const session = await agent.createSession({
@@ -90,6 +91,7 @@ export class HarnessAgentRunner implements AgentRunner {
 
       let usage: TokenUsage | undefined;
       let reportedCostUsd: number | undefined;
+      let failure: { error: unknown } | undefined;
       try {
         const prompt = await this.withAttachments(sandbox, request);
         request.onPhase?.('prompt_ready');
@@ -123,10 +125,19 @@ export class HarnessAgentRunner implements AgentRunner {
             ],
           });
         }
+      } catch (error) {
+        failure = { error };
       } finally {
         // Keeps the agent process alive in the sandbox and returns what is needed to rejoin it.
         const state = await session.detach().catch(() => undefined);
         if (state !== undefined) request = { ...request, agentSession: state };
+      }
+      if (failure !== undefined) {
+        // A stop is not a failure of the agent: the lifecycle knows why it stopped the turn.
+        if (abortSignal.aborted) throw failure.error;
+        const { kind, providerStatus } = classifyAgentError(failure.error);
+        // The agent process is still in the sandbox, so the state to rejoin it goes with the error.
+        throw new AgentRunFailed(kind, providerStatus, request.agentSession);
       }
       return {
         agentSession: request.agentSession,
@@ -208,16 +219,22 @@ export class HarnessAgentRunner implements AgentRunner {
    * `auth` is always an explicit record. Left unset, the adapters would look for credentials in
    * this process's environment and in the local Claude configuration of whoever runs the API.
    */
-  private harness(selection: AgentSelection, apiKey: string, standIn: string | undefined) {
+  private harness(selection: AgentSelection, apiKey: string, standIn: string | undefined, runtime: RuntimeSettings) {
     const { credentialEnv, id: provider } = selection.provider;
     if (selection.agent.id === 'claude-code') {
       return createClaudeCode({
         auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { ANTHROPIC_BASE_URL: standIn }) },
+        ...(runtime.effort === undefined ? {} : { effort: runtime.effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' }),
+        env: {
+          ...(runtime.maxOutputTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(runtime.maxOutputTokens) }),
+          ...(runtime.providerRetries === undefined ? {} : { CLAUDE_CODE_MAX_RETRIES: String(runtime.providerRetries) }),
+        },
       });
     }
     const baseUrlEnv = provider === 'openai' ? 'OPENAI_BASE_URL' : 'ANTHROPIC_BASE_URL';
     return createOpenCode({
       provider,
+      ...(runtime.effort === undefined ? {} : { reasoningVariant: runtime.effort }),
       // OpenCode names each session with a second model request. Nothing here shows that name.
       openCodeConfig: { agent: { title: { disable: true } } },
       auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { [baseUrlEnv]: `${standIn}/v1` }) },
@@ -238,6 +255,8 @@ export class HarnessAgentRunner implements AgentRunner {
       if (chunk.type === 'tool-output-available' || chunk.type === 'tool-output-error') {
         asked.delete(chunk.toolCallId);
       }
+      // How a turn ended is the lifecycle's to say, in its own words: the adapter's error text is not passed on.
+      if (chunk.type === 'error') continue;
       await request.emit(chunk);
     }
     const [pending] = asked;

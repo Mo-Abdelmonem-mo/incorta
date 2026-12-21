@@ -1,8 +1,9 @@
 import { Controller, Get, Inject, UseGuards } from '@nestjs/common';
 import { PrincipalGuard } from '../auth/principal.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
-import { PROFILE_IDS, type ProfileId, SettingsService } from '../settings/settings.service.js';
-import { AGENTS, MODELS, PROVIDERS } from './catalog.js';
+import { PROFILE_IDS, type ProfileId, type Settings, SettingsService } from '../settings/settings.service.js';
+import { routeAllows } from '../turns/routing.js';
+import { type AgentSelection, AGENTS, MODELS, PROVIDERS } from './catalog.js';
 
 interface AgentOption {
   id: string;
@@ -14,6 +15,8 @@ interface ProfileOption {
   id: ProfileId;
   agentId: string;
   modelId: string;
+  /** The effort the profile's chats run with. Null: the agent's default. */
+  effort: string | null;
   available: boolean;
 }
 
@@ -35,7 +38,7 @@ export class AgentsController {
     return Object.values(AGENTS).map((agent) => ({
       id: agent.id,
       label: agent.label,
-      models: MODELS.filter((model) => this.settings.offered(settings, agent.id, model.id) !== undefined).map((model) => ({
+      models: MODELS.filter((model) => this.offered(settings, agent.id, model.id) !== undefined).map((model) => ({
         id: model.id,
         label: model.label,
         provider: PROVIDERS[model.provider].label,
@@ -49,10 +52,25 @@ export class AgentsController {
   async profiles(): Promise<ProfileOption[]> {
     const settings = await this.settings.read();
     return PROFILE_IDS.flatMap((id) => {
-      const { agentId, modelId } = settings.profiles[id];
-      const selection = this.settings.offered(settings, agentId, modelId);
+      const { agentId, modelId, effort } = settings.profiles[id];
+      const selection = this.offered(settings, agentId, modelId);
       if (selection === undefined) return [];
-      return [{ id, agentId, modelId, available: this.config.providers[selection.provider.id].apiKey !== undefined }];
+      return [{ id, agentId, modelId, effort, available: this.config.providers[selection.provider.id].apiKey !== undefined }];
     });
+  }
+
+  /** The agent and model a new chat starts with until the user picks another, if an administrator set one that is still offered. */
+  @Get('default')
+  async primary(): Promise<{ primary: { agentId: string; modelId: string } | null }> {
+    const settings = await this.settings.read();
+    const primary = settings.routing.routes.chat.primary;
+    if (primary === null || this.offered(settings, primary.agentId, primary.modelId) === undefined) return { primary: null };
+    return { primary };
+  }
+
+  /** Offered for a chat: defined, not switched off, and inside what the chat route allows. */
+  private offered(settings: Settings, agentId: string, modelId: string): AgentSelection | undefined {
+    const selection = this.settings.offered(settings, agentId, modelId);
+    return selection !== undefined && routeAllows(settings.routing.routes.chat, selection) ? selection : undefined;
   }
 }

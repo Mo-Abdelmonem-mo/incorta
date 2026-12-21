@@ -1,4 +1,4 @@
-import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest } from '../../src/turns/agent-runner.js';
+import { type AgentRunner, AgentRunFailed, type AgentTurnOutcome, type AgentTurnRequest } from '../../src/turns/agent-runner.js';
 
 /**
  * A deterministic agent for testing the turn lifecycle without a sandbox or a model.
@@ -12,6 +12,10 @@ import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest } from '../../src/
  *   "stuck"    emits one word and never returns, even when stopped
  *   "usage:I:O" replies and reports I input and O output tokens
  *   "flood"    emits text chunks without end
+ *   "down:A,B"  the provider answers 503 for models A and B before anything is produced; others reply
+ *   "flaky:N"   the provider answers 503 to the first N runs of this prompt, then replies
+ *   "downafter" emits one word, then the provider answers 503
+ *   "rejected"  the provider refuses the request with 400 before anything is produced
  */
 export class ScriptedRunner implements AgentRunner {
   readonly runs: AgentTurnRequest[] = [];
@@ -89,6 +93,15 @@ export class ScriptedRunner implements AgentRunner {
       await say('t1', ['stuck ']);
       this.holding += 1;
       await new Promise<never>(() => undefined);
+    } else if (script === 'down' && (argument ?? '').split(',').includes(request.selection.model.id)) {
+      throw new AgentRunFailed('provider_unavailable', 503, request.agentSession);
+    } else if (script === 'flaky' && this.runs.filter((run) => run.prompt === request.prompt).length <= Number(argument)) {
+      throw new AgentRunFailed('provider_unavailable', 503, request.agentSession);
+    } else if (script === 'downafter') {
+      await say('t1', ['partial ']);
+      throw new AgentRunFailed('provider_unavailable', 529, request.agentSession);
+    } else if (script === 'rejected') {
+      throw new AgentRunFailed('provider_rejected', 400, request.agentSession);
     } else if (script === 'crash') {
       await say('t1', ['partial ']);
       throw new Error('scripted failure with a secret-looking detail: sk-not-a-real-key');

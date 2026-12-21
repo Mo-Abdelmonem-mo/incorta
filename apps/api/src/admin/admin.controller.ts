@@ -6,6 +6,7 @@ import { ApiError, parseInput } from '../common/api-error.js';
 import { Database } from '../database/database.js';
 import { PROFILE_IDS, type PromptVersion, SettingsService } from '../settings/settings.service.js';
 import { SandboxPool } from '../sandbox/sandbox-pool.js';
+import { OUTPUT_TOKEN_BOUNDS } from '../turns/routing.js';
 import { TurnsService } from '../turns/turns.service.js';
 import {
   AdminService,
@@ -20,7 +21,12 @@ import { recordAudit } from './audit.js';
 const id = z.string().min(1).max(100);
 const overviewQuery = z.object({ days: z.coerce.number().int().min(1).max(90).default(7) });
 const accessSchema = z.object({ agentId: id, modelId: id, enabled: z.boolean() });
-const profileSchema = z.object({ agentId: id, modelId: id });
+const profileSchema = z.object({
+  agentId: id,
+  modelId: id,
+  effort: z.string().min(1).max(20).nullable().default(null),
+  maxOutputTokens: z.number().int().min(OUTPUT_TOKEN_BOUNDS.min).max(OUTPUT_TOKEN_BOUNDS.max).nullable().default(null),
+});
 const promptSchema = z.object({ body: z.string().trim().min(1).max(8000), note: z.string().trim().max(200).default('') });
 const activeSchema = z.object({ version: z.number().int().positive().nullable() });
 const pauseSchema = z.object({ paused: z.boolean() });
@@ -73,8 +79,7 @@ export class AdminController {
   ): Promise<CatalogView> {
     const profile = PROFILE_IDS.find((candidate) => candidate === profileId);
     if (profile === undefined) throw new ApiError(404, 'profile_not_found', 'That profile does not exist.');
-    const { agentId, modelId } = parseInput(profileSchema, body);
-    await this.settings.setProfile(actor, profile, agentId, modelId);
+    await this.settings.setProfile(actor, profile, parseInput(profileSchema, body));
     return this.admin.catalog();
   }
 

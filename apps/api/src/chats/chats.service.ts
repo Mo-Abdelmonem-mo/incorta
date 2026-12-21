@@ -3,7 +3,8 @@ import type { UIMessage } from 'ai';
 import type { Principal } from '../auth/principal.js';
 import { ApiError } from '../common/api-error.js';
 import { Database } from '../database/database.js';
-import { SettingsService } from '../settings/settings.service.js';
+import { PROFILE_IDS, SettingsService } from '../settings/settings.service.js';
+import { routeAllows } from '../turns/routing.js';
 
 export interface Chat {
   id: string;
@@ -13,12 +14,14 @@ export interface Chat {
   modelId: string;
   /** A playground chat is an administrator's trial run and is not listed with ordinary chats. */
   kind: 'chat' | 'playground';
+  /** The profile the chat was started from, if any. Its effort and output limit apply to the chat's turns. */
+  profileId: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 const CHAT_COLUMNS = `id, title, agent_id as "agentId", provider_id as "providerId",
-  model_id as "modelId", kind, created_at as "createdAt", updated_at as "updatedAt"`;
+  model_id as "modelId", kind, profile_id as "profileId", created_at as "createdAt", updated_at as "updatedAt"`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -41,16 +44,23 @@ export class ChatsService {
    */
   async create(
     principal: Principal,
-    input: { title: string; agentId: string; modelId: string },
+    input: { title: string; agentId: string; modelId: string; profileId?: string | null | undefined },
     playground?: { promptVersion: number | null },
   ): Promise<Chat> {
-    const selection = this.settings.offered(await this.settings.read(), input.agentId, input.modelId);
-    if (selection === undefined) {
+    const settings = await this.settings.read();
+    const selection = this.settings.offered(settings, input.agentId, input.modelId);
+    // What the operation's route does not allow is not offered, whatever the catalog says.
+    if (selection === undefined || !routeAllows(settings.routing.routes[playground === undefined ? 'chat' : 'playground'], selection)) {
       throw new ApiError(422, 'unsupported_selection', 'This agent cannot run this model.');
     }
+    const profileId = PROFILE_IDS.find((id) => id === input.profileId) ?? null;
+    // A profile is a name for one pair: it cannot be attached to another.
+    if (profileId !== null && (settings.profiles[profileId].agentId !== selection.agent.id || settings.profiles[profileId].modelId !== selection.model.id)) {
+      throw new ApiError(422, 'profile_mismatch', 'That profile is for another agent or model.');
+    }
     const { rows } = await this.database.query<Chat>(
-      `insert into chats (owner_id, title, agent_id, provider_id, model_id, kind, prompt_version)
-       values ($1, $2, $3, $4, $5, $6, $7) returning ${CHAT_COLUMNS}`,
+      `insert into chats (owner_id, title, agent_id, provider_id, model_id, kind, prompt_version, profile_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8) returning ${CHAT_COLUMNS}`,
       [
         principal.userId,
         input.title,
@@ -59,6 +69,7 @@ export class ChatsService {
         selection.model.id,
         playground === undefined ? 'chat' : 'playground',
         playground?.promptVersion ?? null,
+        profileId,
       ],
     );
     return this.one(rows);

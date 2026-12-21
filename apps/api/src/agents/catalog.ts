@@ -118,6 +118,26 @@ export const MODELS: ReadonlyArray<ModelDefinition> = [
   },
 ];
 
+/**
+ * Which run-time settings an agent's adapter passes on to the provider. Each entry was observed
+ * on the provider request itself with the pinned adapters (the integration suite asserts it):
+ * Claude Code sends effort as `output_config.effort` and the output limit as `max_tokens`;
+ * OpenCode sends effort as `reasoning.effort` (OpenAI) or `output_config.effort` (Anthropic) and
+ * has no setting for the output limit or for its own retries. A setting that is not listed
+ * here is refused, never dropped silently.
+ */
+export interface AgentCapabilities {
+  efforts: ReadonlyArray<string>;
+  maxOutputTokens: boolean;
+  /** Whether the number of provider requests the agent repeats by itself can be set. */
+  providerRetries: boolean;
+}
+
+export const CAPABILITIES: Readonly<Record<AgentId, AgentCapabilities>> = {
+  'claude-code': { efforts: ['low', 'medium', 'high'], maxOutputTokens: true, providerRetries: true },
+  opencode: { efforts: ['low', 'medium', 'high'], maxOutputTokens: false, providerRetries: false },
+};
+
 export interface AgentSelection {
   agent: AgentDefinition;
   provider: ProviderDefinition;
