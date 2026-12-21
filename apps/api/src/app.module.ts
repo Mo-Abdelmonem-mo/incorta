@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin/admin.controller.js';
+import { UsersController } from './admin/users.controller.js';
+import { UsersService } from './admin/users.service.js';
 import { AdminService } from './admin/admin.service.js';
 import { AgentsController } from './agents/agents.controller.js';
 import { AdminGuard, PrincipalGuard, Sessions } from './auth/principal.js';
@@ -27,7 +29,7 @@ import { WorkspaceService } from './workspace/workspace.service.js';
 // Dependencies are injected by explicit token (`@Inject`) throughout, so the code does not
 // rely on emitted decorator metadata and behaves the same under tsc, tsx and Vitest.
 @Module({
-  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController, AdminController],
+  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController, AdminController, UsersController],
   providers: [
     { provide: APP_CONFIG, useFactory: () => loadAppConfig() },
     Database,
@@ -40,6 +42,7 @@ import { WorkspaceService } from './workspace/workspace.service.js';
     AdminGuard,
     SettingsService,
     AdminService,
+    UsersService,
     ChatsService,
     TurnEvents,
     TurnsService,
