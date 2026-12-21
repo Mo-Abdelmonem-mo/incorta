@@ -11,7 +11,9 @@
     "test:backend": "vitest run --project backend",
     "test:integration": "vitest run --project integration",
     "test:tls": "vitest run --project tls",
+    "bench": "vitest run --project bench",
     "browser-test-server": "tsx test/support/browser-test-server.ts",
+    "security-qa-server": "tsx scripts/security-qa-server.ts",
     "admin:create": "tsx scripts/create-admin.ts"
   },
   "dependencies": {
