@@ -1,3 +1,4 @@
+import type { Principal } from '@/api/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listAgents } from '@/api/chats';
 import type { Chat } from '@/api/types';
@@ -14,12 +15,13 @@ import { useMediaQuery } from '@/lib/use-media-query';
 import { useResource } from '@/lib/use-resource';
 
 interface AppProps {
-  /** Shows the link to the control center. Hiding it is a convenience; the API enforces the role. */
-  isAdmin: boolean;
+  /** The signed-in account. Its role only shows or hides the link to the control center; the API enforces it. */
+  principal: Principal;
+  onSignedOut: () => void;
 }
 
 /** The three-panel workspace: chats, the conversation, and the sandbox's preview and files. */
-export function App({ isAdmin }: AppProps) {
+export function App({ principal, onSignedOut }: AppProps) {
   const { chatId, navigate } = useChatRoute();
   const chats = useChats();
   const agents = useResource((signal) => listAgents(signal), []);
@@ -69,7 +71,8 @@ export function App({ isAdmin }: AppProps) {
     <ChatSidebar
       agents={agents.data}
       chats={chats}
-      isAdmin={isAdmin}
+      onSignedOut={onSignedOut}
+      principal={principal}
       onDeleted={(deletedId) => {
         if (deletedId === chatId) navigate(null, { replace: true });
       }}

@@ -27,45 +27,40 @@ export async function toApiError(response: Response): Promise<ApiError> {
   );
 }
 
-/** Who the browser is to the API. Mirrors `Principal` in apps/api. */
+/** Who the browser is signed in as. Mirrors `Principal` in apps/api. */
 export interface Principal {
   userId: string;
   role: 'user' | 'admin';
-  /** Null for a browser that has not signed in. */
-  email: string | null;
+  email: string;
 }
 
-let session: Promise<Principal> | undefined;
+const sessionListeners = new Set<() => void>();
 
-/**
- * Reads the browser's account, creating an anonymous one on first use. One request serves
- * every caller that asks at the same time, so a first visit never creates two accounts.
- */
-export function ensureSession(): Promise<Principal> {
-  session ??= fetch('/api/session', { method: 'POST', credentials: 'same-origin' })
-    .then(async (response) => {
-      if (!response.ok) throw await toApiError(response);
-      return (await response.json()) as Principal;
-    })
-    .finally(() => {
-      // A later 401 (an expired session) must be able to create a new one.
-      setTimeout(() => {
-        session = undefined;
-      }, 0);
-    });
-  return session;
+/** Calls `listener` whenever the API says this browser has no session any more. Returns how to stop. */
+export function onSessionEnded(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+/** Who this browser is signed in as, or `null` when it is not signed in. Never creates an account. */
+export async function currentSession(signal?: AbortSignal): Promise<Principal | null> {
+  const response = await fetch('/api/session', { method: 'POST', credentials: 'same-origin', ...(signal === undefined ? {} : { signal }) });
+  if (response.status === 401) return null;
+  if (!response.ok) throw await toApiError(response);
+  return (await response.json()) as Principal;
 }
 
 /**
- * `fetch` for the API: same-origin cookies, and one transparent retry after signing in when
- * the server says there is no session. Never used for the preview, which is another origin.
+ * `fetch` for the API, with same-origin cookies. When the server says there is no session
+ * (it ran out, was revoked, or the account was disabled) the app is told, and shows the
+ * sign-in page. Never used for the preview, which is another origin.
  */
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const request = (): Promise<Response> => fetch(input, { ...init, credentials: 'same-origin' });
-  const response = await request();
-  if (response.status !== 401) return response;
-  await ensureSession();
-  return request();
+  const response = await fetch(input, { ...init, credentials: 'same-origin' });
+  if (response.status === 401) for (const listener of sessionListeners) listener();
+  return response;
 }
 
 export interface RequestOptions {

@@ -1,5 +1,6 @@
 import { EllipsisIcon, MessagesSquareIcon, PencilIcon, PlusIcon, SlidersHorizontalIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
+import type { Principal } from '@/api/client';
 import { describeError } from '@/api/errors';
 import type { AgentOption, Chat } from '@/api/types';
 import { EmptyState, ErrorState } from '@/components/state-views';
@@ -7,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { adminPath, chatPath, isPlainClick as plainClick, navigateTo } from '@/lib/router';
+import { AccountMenu } from '@/features/auth/AccountMenu';
 import { cn } from '@/lib/utils';
 import { describeChatAgent } from './agents';
 import { DeleteChatDialog, RenameChatDialog } from './ChatDialogs';
@@ -19,13 +21,14 @@ interface ChatSidebarProps {
   openChatId: string | null;
   /** Known only for the open chat: the chat list itself carries no turn state. */
   openChatState: TurnState | null;
-  /** Adds the link to the control center. The API decides who may use it. */
-  isAdmin: boolean;
+  /** The signed-in account. An administrator also gets the link to the control center. */
+  principal: Principal;
+  onSignedOut: () => void;
   onOpen: (chatId: string | null) => void;
   onDeleted: (chatId: string) => void;
 }
 
-export function ChatSidebar({ chats, agents, openChatId, openChatState, isAdmin, onOpen, onDeleted }: ChatSidebarProps) {
+export function ChatSidebar({ chats, agents, openChatId, openChatState, principal, onSignedOut, onOpen, onDeleted }: ChatSidebarProps) {
   const [renaming, setRenaming] = useState<Chat | null>(null);
   const [deleting, setDeleting] = useState<Chat | null>(null);
 
@@ -132,8 +135,8 @@ export function ChatSidebar({ chats, agents, openChatId, openChatState, isAdmin,
           </ul>
         )}
       </div>
-      {isAdmin && (
-        <div className="border-t px-3 py-3">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t px-3 py-3">
+        {principal.role === 'admin' && (
           <Button asChild className="w-full justify-start" variant="ghost">
             <a
               href={adminPath('overview')}
@@ -147,8 +150,9 @@ export function ChatSidebar({ chats, agents, openChatId, openChatState, isAdmin,
               Control Center
             </a>
           </Button>
-        </div>
-      )}
+        )}
+        <AccountMenu onSignedOut={onSignedOut} principal={principal} />
+      </div>
       {renaming !== null && (
         <RenameChatDialog
           chat={renaming}

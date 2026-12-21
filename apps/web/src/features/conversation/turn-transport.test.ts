@@ -1,7 +1,7 @@
 import { Chat } from '@ai-sdk/react';
 import type { UIMessage, UIMessageChunk } from 'ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '@/api/client';
+import { ApiError, onSessionEnded } from '@/api/client';
 import { buildUserMessage, withoutTurnReply } from './messages';
 import { QUESTIONS_TOOL } from './questions';
 import { createTurnTransport } from './turn-transport';
@@ -94,21 +94,20 @@ describe('sending a message', () => {
     expect((errors[0] as ApiError).code).toBe('provider_not_configured');
   });
 
-  it('signs in and retries once when the session is missing', async () => {
-    let signedIn = false;
-    const calls = stubFetch((call) => {
-      if (call.url === '/api/session') {
-        signedIn = true;
-        return Response.json({ userId: 'u', role: 'user' });
-      }
-      return signedIn ? sse(reply('a1', 'ok')) : Response.json({ code: 'not_signed_in', message: 'A session is required.' }, { status: 401 });
+  it('reports a session that ended, without sending the message again or asking for a new session', async () => {
+    const calls = stubFetch(() => Response.json({ code: 'not_signed_in', message: 'A session is required.' }, { status: 401 }));
+    let ended = 0;
+    const stop = onSessionEnded(() => {
+      ended += 1;
     });
-    const { chat } = createChat();
+    const { chat, errors } = createChat();
 
     await chat.sendMessage(buildUserMessage(CHAT, 'm1', 'Hi', []));
+    stop();
 
-    expect(calls.map((call) => call.url)).toEqual([`/api/chats/${CHAT}/turns`, '/api/session', `/api/chats/${CHAT}/turns`]);
-    expect(textOf(chat.messages.at(-1))).toBe('ok');
+    expect(calls.map((call) => call.url)).toEqual([`/api/chats/${CHAT}/turns`]);
+    expect(ended).toBe(1);
+    expect((errors[0] as ApiError).code).toBe('not_signed_in');
   });
 });
 

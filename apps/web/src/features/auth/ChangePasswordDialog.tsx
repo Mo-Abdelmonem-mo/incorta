@@ -1,0 +1,154 @@
+import { type SyntheticEvent, useState } from 'react';
+import { describeError, errorCode } from '@/api/errors';
+import { changePassword, MIN_PASSWORD_LENGTH } from '@/api/session';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+
+interface ChangePasswordDialogProps {
+  onClose: () => void;
+}
+
+/** Lets the signed-in account replace its own password, for one that an administrator handed out. */
+export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = (event: SyntheticEvent): void => {
+    event.preventDefault();
+    if (saving) return;
+    const problem =
+      current === ''
+        ? 'Enter your current password.'
+        : next.length < MIN_PASSWORD_LENGTH
+          ? `The new password needs at least ${MIN_PASSWORD_LENGTH} characters.`
+          : next !== repeat
+            ? 'The two new passwords differ.'
+            : null;
+    if (problem !== null) {
+      setError(problem);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    changePassword(current, next).then(
+      () => {
+        setDone(true);
+        setSaving(false);
+      },
+      (failure: unknown) => {
+        const code = errorCode(failure);
+        setError(
+          code === 'password_not_right'
+            ? 'The current password is not right.'
+            : code === 'rate_limited'
+              ? 'Too many attempts. Try again later.'
+              : describeError(failure),
+        );
+        setSaving(false);
+      },
+    );
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose();
+      }}
+    >
+      <DialogContent>
+        {done ? (
+          <div className="grid gap-4">
+            <DialogHeader>
+              <DialogTitle>Password changed</DialogTitle>
+              <DialogDescription role="status">
+                Your new password is in use. Every other browser signed in to this account was signed out.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button onClick={onClose}>Done</Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <form className="grid gap-4" noValidate onSubmit={submit}>
+            <DialogHeader>
+              <DialogTitle>Change password</DialogTitle>
+              <DialogDescription>Other browsers signed in to this account are signed out. This one stays signed in.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-1.5">
+              <label className="font-semibold text-sm" htmlFor="password-current">
+                Current password
+              </label>
+              <Input
+                autoComplete="current-password"
+                autoFocus
+                disabled={saving}
+                id="password-current"
+                maxLength={1000}
+                onChange={(event) => {
+                  setCurrent(event.target.value);
+                }}
+                type="password"
+                value={current}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <label className="font-semibold text-sm" htmlFor="password-new">
+                New password
+              </label>
+              <Input
+                aria-describedby="password-new-note"
+                autoComplete="new-password"
+                disabled={saving}
+                id="password-new"
+                maxLength={1000}
+                onChange={(event) => {
+                  setNext(event.target.value);
+                }}
+                type="password"
+                value={next}
+              />
+              <p className="text-muted-foreground text-xs" id="password-new-note">
+                At least {MIN_PASSWORD_LENGTH} characters.
+              </p>
+            </div>
+            <div className="grid gap-1.5">
+              <label className="font-semibold text-sm" htmlFor="password-repeat">
+                Repeat the new password
+              </label>
+              <Input
+                autoComplete="new-password"
+                disabled={saving}
+                id="password-repeat"
+                maxLength={1000}
+                onChange={(event) => {
+                  setRepeat(event.target.value);
+                }}
+                type="password"
+                value={repeat}
+              />
+            </div>
+            {error !== null && (
+              <p className="text-destructive text-sm" role="alert">
+                {error}
+              </p>
+            )}
+            <DialogFooter>
+              <Button disabled={saving} onClick={onClose} type="button" variant="outline">
+                Cancel
+              </Button>
+              <Button disabled={saving} type="submit">
+                {saving ? 'Saving...' : 'Change password'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

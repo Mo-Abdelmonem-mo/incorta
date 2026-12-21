@@ -1,31 +1,60 @@
-import { useCallback } from 'react';
-import { ensureSession, type Principal } from '@/api/client';
+import { useCallback, useEffect, useState } from 'react';
+import { currentSession, onSessionEnded, type Principal } from '@/api/client';
 import { describeError } from '@/api/errors';
 import { ErrorState } from '@/components/state-views';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AdminApp } from '@/features/admin/AdminApp';
-import { useRoute } from '@/lib/router';
+import { LoginPage } from '@/features/auth/LoginPage';
+import { adminPath, chatPath, navigateTo, useRoute } from '@/lib/router';
 import { useResource } from '@/lib/use-resource';
 import { App } from './App';
 
+const ENDED = 'Your session has ended. Sign in again to continue.';
+
 /**
- * Knows who the browser is, then shows the workspace or the control center.
+ * Knows who the browser is signed in as, and shows the sign-in page to everyone who is not.
+ * Nothing of the workspace or the control center is rendered, or requested, without a session.
  *
- * Signing in or out gives the browser another account. Both parts are keyed by the account,
- * so everything loaded for the previous one (the chat list above all) is dropped and loaded
- * again. The role is used only to decide what to show; the API checks it on every request.
+ * Both parts are keyed by the account, so everything loaded for a previous one (the chat list
+ * above all) is dropped. The role only decides what to show; the API checks it on every request.
  */
 export function Root() {
   const route = useRoute();
-  const session = useResource<Principal>(() => ensureSession(), []);
-  const { set, reload } = session;
+  const session = useResource<Principal | null>((signal) => currentSession(signal), []);
+  const { set } = session;
+  const [notice, setNotice] = useState<string | null>(null);
+  const principal = session.status === 'ready' ? session.data : null;
+  const signedInAs = principal?.userId;
+
+  // Any request that finds the session gone (expired, revoked, account disabled) lands here.
+  useEffect(() => {
+    if (signedInAs === undefined) return;
+    return onSessionEnded(() => {
+      setNotice(ENDED);
+      set(null);
+    });
+  }, [signedInAs, set]);
+
+  // The control center is for administrators; anyone else asking for it gets the workspace.
+  const misplaced = principal !== null && principal.role !== 'admin' && route.kind === 'admin';
+  useEffect(() => {
+    if (misplaced) navigateTo(chatPath(null), { replace: true });
+  }, [misplaced]);
+
   const signedIn = useCallback(
-    (principal: Principal) => {
-      set(principal);
+    (next: Principal) => {
+      setNotice(null);
+      set(next);
+      // Administrators start in the control center, everyone else in the workspace.
+      if (next.role === 'admin' && window.location.pathname === '/') navigateTo(adminPath('overview'), { replace: true });
     },
     [set],
   );
+  const signedOut = useCallback(() => {
+    setNotice(null);
+    set(null);
+  }, [set]);
 
   if (session.status === 'loading') {
     return (
@@ -35,15 +64,15 @@ export function Root() {
     );
   }
   if (session.status === 'error') {
-    return <ErrorState className="bg-background" message={describeError(session.error)} onRetry={reload} title="The app could not start" />;
+    return <ErrorState className="bg-background" message={describeError(session.error)} onRetry={session.reload} title="The app could not start" />;
   }
-  const principal = session.data;
+  if (principal === null) return <LoginPage notice={notice} onSignedIn={signedIn} />;
   return (
     <TooltipProvider>
-      {route.kind === 'admin' ? (
-        <AdminApp key={principal.userId} onSessionEnded={reload} onSignedIn={signedIn} principal={principal} screen={route.screen} />
+      {route.kind === 'admin' && principal.role === 'admin' ? (
+        <AdminApp key={principal.userId} onSignedOut={signedOut} principal={principal} screen={route.screen} />
       ) : (
-        <App isAdmin={principal.role === 'admin'} key={principal.userId} />
+        <App key={principal.userId} onSignedOut={signedOut} principal={principal} />
       )}
     </TooltipProvider>
   );
