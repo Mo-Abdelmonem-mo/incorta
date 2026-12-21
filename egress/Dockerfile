@@ -8,7 +8,7 @@
 # 2. Debugging tools the sidecar never runs are removed: curl and its library, the DNS tools,
 #    a packet sniffer, a tracer, sudo and similar. They carry most of the image's Critical
 #    scanner matches and are of use only to someone who got into the container.
-# 3. The remaining Debian packages are upgraded to what Debian 12 currently offers.
+# 3. The remaining Debian packages are upgraded to what Debian 12 offered on a fixed date.
 # 4. incorta_guard.py is loaded after the upstream addon (see that file).
 #
 # Remove a change when an OpenSandbox release makes it unnecessary.
@@ -25,10 +25,17 @@ RUN SUDO_FORCE_REMOVE=yes apt-get purge -y curl libcurl4 dnsutils bind9-dnsutils
  && apt-get autoremove -y --purge \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v curl && ! command -v sudo && command -v pkill && command -v nft && command -v iptables
-# Debian's pending fixes for what stays (glibc, expat, zlib, util-linux, PAM and others). This
-# step follows the package archive of the day, so two builds can differ; the checks keep a
-# build from succeeding with a sidecar that cannot start.
-RUN apt-get update \
+# Debian's pending fixes for what stays (glibc, expat, zlib, util-linux, PAM and others), taken
+# from Debian's dated archive snapshot and not from the archive of the day, so every build gets
+# the same packages. To pick up later fixes, move the date and run the credential tests.
+ARG DEBIAN_SNAPSHOT=20261221T000000Z
+RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
+ && printf '%s\n' \
+      "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} bookworm main" \
+      "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} bookworm-updates main" \
+      "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT} bookworm-security main" \
+      > /etc/apt/sources.list \
+ && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* \
