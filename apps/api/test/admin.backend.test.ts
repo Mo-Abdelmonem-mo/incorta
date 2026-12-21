@@ -402,7 +402,12 @@ describe('the session cookie', () => {
     await resetTestData(config);
     const api = await startApi(config, new ScriptedRunner());
     try {
-      const response = await fetch(`${api.url}/api/session`, { method: 'POST', headers: { origin } });
+      await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+      const response = await fetch(`${api.url}/api/session/sign-in`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+      });
       return { status: response.status, cookie: response.headers.getSetCookie()[0] ?? '' };
     } finally {
       await api.close();
@@ -430,8 +435,8 @@ describe('limits on requests and on waiting', () => {
     await api.close();
   });
 
-  it('limits new anonymous accounts, sign-in attempts and turn starts', async () => {
-    const config = testConfig({ RATE_LIMIT_SESSIONS_PER_MINUTE: '3', RATE_LIMIT_TURNS_PER_MINUTE: '2', RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: '3' });
+  it('limits sign-in attempts and turn starts', async () => {
+    const config = testConfig({ RATE_LIMIT_TURNS_PER_MINUTE: '2', RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: '3' });
     await resetTestData(config);
     api = await startApi(config, new ScriptedRunner());
     await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
@@ -445,12 +450,6 @@ describe('limits on requests and on waiting', () => {
       sends.push(response.status);
     }
     expect(sends).toEqual([200, 200, 429]);
-
-    const sessions: number[] = [];
-    for (let attempt = 0; attempt < 3; attempt += 1) sessions.push((await fetch(`${api.url}/api/session`, { method: 'POST' })).status);
-    expect(sessions).toEqual([201, 201, 429]);
-    // An existing session is not a new account and is not counted.
-    expect((await user.request('POST', '/session')).status).toBe(201);
 
     // Successful sign-ins do not use up the account's attempts.
     for (let attempt = 0; attempt < 2; attempt += 1) expect(await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD)).toBeDefined();

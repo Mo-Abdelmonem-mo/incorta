@@ -17,14 +17,12 @@ import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from './passwords.j
 export interface Principal {
   userId: string;
   role: 'user' | 'admin';
-  /** Null for a browser that has not signed in. */
-  email: string | null;
+  email: string;
 }
 
 export const SESSION_COOKIE = 'incorta_session';
-const SESSION_DAYS = 30;
-/** A signed-in session is shorter: it can carry administrator rights. */
-const SIGNED_IN_HOURS = 12;
+/** How long a session lasts. There is no renewal: after this the browser signs in again. */
+const SESSION_HOURS = 12;
 
 export interface IssuedSession {
   token: string;
@@ -45,25 +43,14 @@ function readCookie(request: Request, name: string): string | undefined {
 }
 
 /**
- * Browser identity. A browser that has not signed in is given an anonymous account and an
- * HttpOnly cookie, and that account owns what it creates: enough to keep one person's chats,
- * turns and sandboxes away from another's. Accounts with a password exist only where the host
- * owner created them, and signing in to one always issues a new session.
+ * Browser identity. Every account has an e-mail address and a password: regular users are
+ * created by an administrator, administrators on the host. Signing in always issues a new
+ * session, kept in an HttpOnly cookie; only a hash of it is stored. A session is accepted only
+ * while its account is enabled, which is checked on every request.
  */
 @Injectable()
 export class Sessions {
   constructor(@Inject(Database) private readonly database: Database) {}
-
-  /** Creates an anonymous account and a session for it. The token is returned once and never stored. */
-  async create(): Promise<IssuedSession> {
-    return this.database.transaction(async (client) => {
-      await client.query('delete from auth_sessions where expires_at < now()');
-      const user = await client.query<{ id: string }>('insert into users default values returning id');
-      const id = user.rows[0]?.id;
-      if (id === undefined) throw new Error('The account was not created.');
-      return this.issue(client, { userId: id, role: 'user', email: null }, SESSION_DAYS * 24 * 60 * 60);
-    });
-  }
 
   private async issue(queryable: Queryable, principal: Principal, maxAgeSeconds: number): Promise<IssuedSession> {
     const token = randomBytes(32).toString('base64url');
@@ -81,18 +68,25 @@ export class Sessions {
    */
   async signIn(email: string, password: string): Promise<IssuedSession | undefined> {
     const address = email.trim().toLowerCase();
-    const { rows } = await this.database.query<{ id: string; role: Principal['role']; passwordHash: string }>(
-      'select id, role, password_hash as "passwordHash" from users where email = $1',
+    const { rows } = await this.database.query<{ id: string; role: Principal['role']; passwordHash: string; disabled: boolean }>(
+      'select id, role, password_hash as "passwordHash", disabled_at is not null as disabled from users where email = $1',
       [address],
     );
     const [account] = rows;
     this.decoyHash ??= hashPassword(randomBytes(16).toString('hex'));
     const matches = await verifyPassword(password, account?.passwordHash ?? (await this.decoyHash));
-    if (account === undefined || !matches) {
-      await recordAudit(this.database, { actorId: null, action: 'sign_in_failed', target: address.slice(0, 200) });
+    // A disabled account is refused only after its password was checked, and with the same
+    // answer as a wrong password: the reply never says whether an address has an account.
+    if (account === undefined || !matches || account.disabled) {
+      await recordAudit(this.database, {
+        actorId: null,
+        action: 'sign_in_failed',
+        target: address.slice(0, 200),
+        ...(account?.disabled === true && matches ? { detail: { reason: 'account_disabled' } } : {}),
+      });
       return undefined;
     }
-    const session = await this.issue(this.database, { userId: account.id, role: account.role, email: address }, SIGNED_IN_HOURS * 60 * 60);
+    const session = await this.issue(this.database, { userId: account.id, role: account.role, email: address }, SESSION_HOURS * 60 * 60);
     await recordAudit(this.database, { actorId: account.id, action: 'sign_in' });
     return session;
   }
@@ -119,7 +113,7 @@ export class Sessions {
     await this.database.transaction(async (client) => {
       const saved = await client.query<{ id: string }>(
         `insert into users (role, email, password_hash) values ('admin', $1, $2)
-         on conflict (email) do update set password_hash = excluded.password_hash, role = 'admin'
+         on conflict (email) do update set password_hash = excluded.password_hash, role = 'admin', disabled_at = null
          returning id`,
         [address, passwordHash],
       );
@@ -130,13 +124,40 @@ export class Sessions {
     });
   }
 
+  /**
+   * Replaces the caller's own password after checking the current one, and ends every other
+   * session of the account. Returns false when the current password is wrong.
+   */
+  async changePassword(request: Request, principal: Principal, current: string, next: string): Promise<boolean> {
+    const { rows } = await this.database.query<{ passwordHash: string }>(
+      'select password_hash as "passwordHash" from users where id = $1',
+      [principal.userId],
+    );
+    const stored = rows[0]?.passwordHash;
+    if (stored === undefined || !(await verifyPassword(current, stored))) {
+      await recordAudit(this.database, { actorId: principal.userId, action: 'password_change_failed' });
+      return false;
+    }
+    const passwordHash = await hashPassword(next);
+    const token = readCookie(request, SESSION_COOKIE) ?? '';
+    await this.database.transaction(async (client) => {
+      await client.query('update users set password_hash = $2 where id = $1', [principal.userId, passwordHash]);
+      await client.query('delete from auth_sessions where user_id = $1 and token_hash <> $2', [principal.userId, hashToken(token)]);
+      await recordAudit(client, { actorId: principal.userId, action: 'password_changed' });
+    });
+    return true;
+  }
+
   async resolve(request: Request): Promise<Principal | undefined> {
     const token = readCookie(request, SESSION_COOKIE);
     if (token === undefined || token === '') return undefined;
-    const { rows } = await this.database.query<{ id: string; role: Principal['role']; email: string | null }>(
+    // The one place a session becomes an identity. An account without an e-mail address (from
+    // before sign-in was required) and a disabled account have none, whatever cookie is sent.
+    const { rows } = await this.database.query<{ id: string; role: Principal['role']; email: string }>(
       `select users.id, users.role, users.email from auth_sessions
        join users on users.id = auth_sessions.user_id
-       where auth_sessions.token_hash = $1 and auth_sessions.expires_at > now()`,
+       where auth_sessions.token_hash = $1 and auth_sessions.expires_at > now()
+         and users.email is not null and users.disabled_at is null`,
       [hashToken(token)],
     );
     const [row] = rows;
@@ -145,7 +166,7 @@ export class Sessions {
 }
 
 /**
- * Requires a signed-in browser on every route it guards.
+ * Requires a signed-in, enabled account on every route it guards.
  *
  * The cookie is SameSite=Strict; as a second check, a state-changing request that carries an
  * Origin header must come from the web app's own origin.

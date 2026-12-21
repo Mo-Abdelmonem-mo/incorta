@@ -28,13 +28,11 @@ describe('sessions, agent selection and chats', () => {
     await api.close();
   });
 
-  it('issues an HttpOnly, SameSite=Strict session cookie and requires it everywhere else', async () => {
+  it('gives a browser without a session no account and no cookie, and requires a session everywhere else', async () => {
     const response = await fetch(`${api.url}/api/session`, { method: 'POST' });
-    const cookie = response.headers.getSetCookie()[0] ?? '';
-    expect(cookie).toMatch(/^incorta_session=[\w-]{43};/);
-    expect(cookie).toMatch(/HttpOnly/i);
-    expect(cookie).toMatch(/SameSite=Strict/i);
-    expect(await response.json()).toMatchObject({ role: 'user' });
+    expect(response.status).toBe(401);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(await alice.json('POST', '/session')).toMatchObject({ role: 'user' });
 
     for (const path of ['/chats', '/agents']) {
       expect((await fetch(`${api.url}/api${path}`)).status).toBe(401);

@@ -1,3 +1,4 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { UIMessageChunk } from 'ai';
@@ -33,8 +34,8 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     // Sandboxes made ahead of time would outlive the test that caused them; the pool has its own tests.
     WARM_SANDBOXES: '0',
     // Every test is a new visitor from the same address; the limits have their own tests.
-    RATE_LIMIT_SESSIONS_PER_MINUTE: '100000',
     RATE_LIMIT_TURNS_PER_MINUTE: '100000',
+    RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: '100000',
     ...overrides,
   });
 }
@@ -130,10 +131,29 @@ export class TestUser {
 
   constructor(private readonly baseUrl: string) {}
 
+  /**
+   * A new regular user with a session, written straight into the test database: the account
+   * has no usable password, so nothing can sign in to it. Signing in itself, and the accounts
+   * an administrator creates, have their own tests.
+   */
   static async signIn(baseUrl: string): Promise<TestUser> {
     const user = new TestUser(baseUrl);
-    const response = await fetch(`${baseUrl}/api/session`, { method: 'POST' });
-    user.cookie = (response.headers.getSetCookie()[0] ?? '').split(';')[0] ?? '';
+    const token = randomBytes(32).toString('base64url');
+    const client = new pg.Client({ connectionString: testConfig().databaseUrl });
+    await client.connect();
+    try {
+      const created = await client.query<{ id: string }>(
+        `insert into users (role, email, password_hash) values ('user', $1, 'no-password') returning id`,
+        [`user-${randomUUID()}@example.test`],
+      );
+      await client.query(`insert into auth_sessions (token_hash, user_id, expires_at) values ($1, $2, now() + interval '12 hours')`, [
+        createHash('sha256').update(token).digest(),
+        created.rows[0]?.id,
+      ]);
+    } finally {
+      await client.end();
+    }
+    user.cookie = `incorta_session=${token}`;
     return user;
   }
 

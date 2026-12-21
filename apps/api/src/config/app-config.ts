@@ -49,7 +49,6 @@ const envSchema = z.object({
   MAX_TURN_SECONDS: z.coerce.number().int().positive().default(600),
   MAX_ACTIVE_TURNS: z.coerce.number().int().positive().default(2),
   QUESTION_WAIT_SECONDS: z.coerce.number().int().positive().default(900),
-  RATE_LIMIT_SESSIONS_PER_MINUTE: z.coerce.number().int().positive().default(30),
   RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: z.coerce.number().int().positive().default(5),
   RATE_LIMIT_TURNS_PER_MINUTE: z.coerce.number().int().positive().default(20),
   RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(240),
@@ -94,8 +93,6 @@ export interface AppConfig {
   };
   /** Requests allowed per window. Counted in this process. */
   rateLimits: {
-    /** New anonymous accounts, per client address. */
-    sessionsPerMinute: number;
     /** Sign-in attempts, per account and per client address. */
     signInsPerQuarterHour: number;
     /** Turns started, per account. */
@@ -162,7 +159,6 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       questionWaitSeconds: values.QUESTION_WAIT_SECONDS,
     },
     rateLimits: {
-      sessionsPerMinute: values.RATE_LIMIT_SESSIONS_PER_MINUTE,
       signInsPerQuarterHour: values.RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR,
       turnsPerMinute: values.RATE_LIMIT_TURNS_PER_MINUTE,
       adminRequestsPerMinute: values.RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE,
