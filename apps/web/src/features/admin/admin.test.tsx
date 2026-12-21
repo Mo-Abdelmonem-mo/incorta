@@ -8,7 +8,8 @@ import { TurnUsageLine, usageParts } from '@/features/conversation/TurnUsageLine
 import { compactDetail } from './AuditLog';
 import { agentOptions, catalogPairs, limitProblems, pairFromKey, pairKey, pairLabel } from './catalog';
 import { readLimitsForm } from './LimitsScreen';
-import { signInFailureText } from './SignInForm';
+import { signInFailureText } from '@/features/auth/LoginPage';
+import { accountStatus, createFailureText } from './UsersScreen';
 
 const catalog: CatalogView = {
   pricingVersion: '2026-12-20',
@@ -123,6 +124,19 @@ describe('sign-in failures', () => {
     expect(signInFailureText(new ApiError(401, 'sign_in_failed', 'x'))).toBe('The e-mail address or password is not right.');
     expect(signInFailureText(new ApiError(429, 'rate_limited', 'x'))).toBe('Too many attempts. Try again later.');
     expect(signInFailureText(new TypeError('fetch failed'))).toContain('could not be reached');
+  });
+});
+
+describe('accounts', () => {
+  it('names an account by whether it may sign in', () => {
+    expect(accountStatus({ disabledAt: null })).toBe('Active');
+    expect(accountStatus({ disabledAt: '2026-12-21T10:00:00Z' })).toBe('Disabled');
+  });
+
+  it('explains a refused creation in words about the form', () => {
+    expect(createFailureText(new ApiError(409, 'email_in_use', 'x'), 'fallback')).toBe('An account with that e-mail address already exists.');
+    expect(createFailureText(new ApiError(400, 'invalid_input', 'x'), 'fallback')).toContain('full e-mail address');
+    expect(createFailureText(new ApiError(500, 'http_500', 'x'), 'fallback')).toBe('fallback');
   });
 });
 

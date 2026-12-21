@@ -12,49 +12,46 @@ import { LimitsScreen } from './LimitsScreen';
 import { OverviewScreen } from './OverviewScreen';
 import { AdminSessionContext } from './parts';
 import { PlaygroundScreen } from './PlaygroundScreen';
-import { SignInForm } from './SignInForm';
+import { UsersScreen } from './UsersScreen';
 
 const SCREEN_LABELS: Readonly<Record<AdminScreen, string>> = {
   overview: 'Overview',
   agents: 'Agents & Models',
   playground: 'Playground',
+  users: 'Users',
   limits: 'Limits & Security',
 };
 
 interface AdminAppProps {
   principal: Principal;
   screen: AdminScreen;
-  onSignedIn: (principal: Principal) => void;
-  /** The session ended or lost its rights: ask the server who this browser is now. */
-  onSessionEnded: () => void;
+  /** Called after signing out, and when the API says this session is not an administrator's any more. */
+  onSignedOut: () => void;
 }
 
 /**
- * The control center: four screens behind a sign-in. Nothing under `/api/admin` is requested
+ * The control center, shown to administrators only. Nothing under `/api/admin` is requested
  * unless the session says administrator, and the API checks the role again on every request.
  */
-export function AdminApp({ principal, screen, onSignedIn, onSessionEnded }: AdminAppProps) {
-  const isAdmin = principal.role === 'admin';
+export function AdminApp({ principal, screen, onSignedOut }: AdminAppProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
-    document.title = isAdmin ? `${SCREEN_LABELS[screen]} · Control Center` : 'Sign in · Control Center';
-  }, [isAdmin, screen]);
-
-  if (!isAdmin) return <SignInForm currentEmail={principal.email} onSignedIn={onSignedIn} />;
+    document.title = `${SCREEN_LABELS[screen]} · Control Center`;
+  }, [screen]);
 
   const leave = (): void => {
     setSigningOut(true);
     setSignOutError(null);
-    signOut().then(onSessionEnded, (failure: unknown) => {
+    signOut().then(onSignedOut, (failure: unknown) => {
       setSignOutError(describeError(failure));
       setSigningOut(false);
     });
   };
 
   return (
-    <AdminSessionContext.Provider value={onSessionEnded}>
+    <AdminSessionContext.Provider value={onSignedOut}>
       <a
         className="sr-only rounded-lg bg-paper px-3 py-2 font-semibold text-heading focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
         href="#main"
@@ -128,6 +125,7 @@ export function AdminApp({ principal, screen, onSignedIn, onSessionEnded }: Admi
               {screen === 'overview' && <OverviewScreen />}
               {screen === 'agents' && <AgentsScreen />}
               {screen === 'playground' && <PlaygroundScreen />}
+              {screen === 'users' && <UsersScreen />}
               {screen === 'limits' && <LimitsScreen />}
             </ErrorBoundary>
           </div>

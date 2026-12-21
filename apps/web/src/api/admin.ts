@@ -120,7 +120,6 @@ export interface LimitsView {
     sandboxMemory: string;
     sandboxLifetimeSeconds: number;
     rateLimits: {
-      sessionsPerMinute: number;
       signInsPerQuarterHour: number;
       turnsPerMinute: number;
       adminRequestsPerMinute: number;
@@ -195,3 +194,39 @@ export const listPlaygroundRuns = (signal?: AbortSignal): Promise<TurnRecord[]> 
 
 export const getAudit = (before?: number, signal?: AbortSignal): Promise<AuditRecord[]> =>
   api(`/admin/audit?limit=${AUDIT_PAGE_SIZE}${before === undefined ? '' : `&before=${before}`}`, { signal });
+
+export interface UserAccount {
+  id: string;
+  email: string;
+  role: 'user' | 'admin';
+  createdAt: string;
+  /** Null while the account may sign in. */
+  disabledAt: string | null;
+  activeSessions: number;
+  lastSignInAt: string | null;
+  chats: number;
+  turns: number;
+  chargedMicroUsd: number;
+  lastTurnAt: string | null;
+}
+
+export interface UsersView {
+  users: UserAccount[];
+  /** Accounts from before sign-in was required: kept, and reachable by nobody. */
+  earlier: { accounts: number; chats: number; turns: number; chargedMicroUsd: number; lastTurnAt: string | null };
+}
+
+export const getUsers = (signal?: AbortSignal): Promise<UsersView> => api('/admin/users', { signal });
+
+/** Creates a regular user. The password in the answer is shown once and cannot be read again. */
+export const createUser = (email: string): Promise<{ id: string; email: string; password: string }> =>
+  api('/admin/users', { method: 'POST', json: { email } });
+
+export const setUserEnabled = (userId: string, enabled: boolean): Promise<void> =>
+  api(`/admin/users/${encodeURIComponent(userId)}/status`, { method: 'PUT', json: { enabled } });
+
+export const resetUserPassword = (userId: string): Promise<{ password: string }> =>
+  api(`/admin/users/${encodeURIComponent(userId)}/password-reset`, { method: 'POST' });
+
+export const revokeUserSessions = (userId: string): Promise<{ revoked: number }> =>
+  api(`/admin/users/${encodeURIComponent(userId)}/sessions/revoke`, { method: 'POST' });

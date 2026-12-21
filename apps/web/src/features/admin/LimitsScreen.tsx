@@ -369,7 +369,6 @@ function FixedValues({ view }: { view: LimitsView }) {
     ['Sandbox CPU', fixed.sandboxCpu],
     ['Sandbox memory', fixed.sandboxMemory],
     ['Sandbox lifetime after its last turn began', formatSeconds(fixed.sandboxLifetimeSeconds)],
-    ['New anonymous sessions, per client address', `${fixed.rateLimits.sessionsPerMinute} a minute`],
     ['Sign-in attempts, per account', `${fixed.rateLimits.signInsPerQuarterHour} in 15 minutes`],
     ['Turns started, per account', `${fixed.rateLimits.turnsPerMinute} a minute`],
     ['Control Center requests, per administrator', `${fixed.rateLimits.adminRequestsPerMinute} a minute`],
