@@ -12,6 +12,13 @@ const optionalSecret = z
 const envSchema = z.object({
   API_PORT: port.default(3001),
   WEB_PORT: port.default(5173),
+  // Set only when the app is served from somewhere other than this machine, and then it must
+  // be HTTPS: the session cookie is marked `Secure` and no plain-HTTP origin is accepted.
+  WEB_ORIGIN: z
+    .string()
+    .optional()
+    .transform((value) => (value === undefined || value.trim() === '' ? undefined : value.trim()))
+    .refine((value) => value === undefined || /^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/.test(value)),
   POSTGRES_PORT: port.default(55432),
   POSTGRES_PASSWORD: z.string().min(1),
   POSTGRES_DB: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('incorta'),
@@ -28,6 +35,8 @@ const envSchema = z.object({
     .optional()
     .transform((value) => (value === undefined || value.trim() === '' ? undefined : value.trim()))
     .refine((value) => value === undefined || /^http:\/\/(\d{1,3}\.){3}\d{1,3}:\d{2,5}$/.test(value)),
+  // Shared with the mirror only. It signs the token that tells the mirror which sandbox is asking.
+  PACKAGE_REGISTRY_SECRET: optionalSecret,
   ANTHROPIC_API_KEY: optionalSecret,
   OPENAI_API_KEY: optionalSecret,
   // No limit configured means no spending is allowed.
@@ -54,6 +63,8 @@ export interface AppConfig {
   apiPort: number;
   /** Browser origins allowed to call the API. */
   webOrigins: string[];
+  /** True when the app is served over HTTPS: the session cookie is then never sent in clear. */
+  secureCookies: boolean;
   databaseUrl: string;
   redisUrl: string;
   redisKeyPrefix: string;
@@ -64,7 +75,7 @@ export interface AppConfig {
     resource: { cpu: string; memory: string };
     timeoutSeconds: number;
     /** The read-only package mirror sandboxes may reach, and nothing else at that address. */
-    packageRegistry: { url: string; address: string; port: number } | undefined;
+    packageRegistry: { url: string; address: string; port: number; tokenSecret: string } | undefined;
   };
   providers: Record<ProviderId, ProviderSettings>;
   turns: {
@@ -102,11 +113,16 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const values = parsed.data;
   const registry = values.PACKAGE_REGISTRY_URL === undefined ? undefined : new URL(values.PACKAGE_REGISTRY_URL);
+  const registrySecret = values.PACKAGE_REGISTRY_SECRET;
+  if (registry !== undefined && (registrySecret === undefined || registrySecret.length < 32)) {
+    throw new Error('Invalid or missing configuration: PACKAGE_REGISTRY_SECRET. Run `pnpm setup:env`.');
+  }
   return {
     apiPort: values.API_PORT,
     // Only `localhost`: sandbox previews are published on 127.0.0.1, and cookies ignore the
     // port, so a session started on 127.0.0.1 would be sent to pages an agent wrote.
-    webOrigins: [`http://localhost:${values.WEB_PORT}`],
+    webOrigins: [values.WEB_ORIGIN ?? `http://localhost:${values.WEB_PORT}`],
+    secureCookies: values.WEB_ORIGIN !== undefined,
     databaseUrl: `postgresql://incorta:${encodeURIComponent(values.POSTGRES_PASSWORD)}@127.0.0.1:${values.POSTGRES_PORT}/${values.POSTGRES_DB}`,
     redisUrl: `redis://:${encodeURIComponent(values.REDIS_PASSWORD)}@127.0.0.1:${values.REDIS_PORT}`,
     redisKeyPrefix: values.REDIS_KEY_PREFIX,
@@ -119,7 +135,9 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       resource: { cpu: '1', memory: '2Gi' },
       timeoutSeconds: 60 * 60,
       packageRegistry:
-        registry === undefined ? undefined : { url: registry.origin, address: registry.hostname, port: Number(registry.port) },
+        registry === undefined || registrySecret === undefined
+          ? undefined
+          : { url: registry.origin, address: registry.hostname, port: Number(registry.port), tokenSecret: registrySecret },
     },
     providers: {
       anthropic: {

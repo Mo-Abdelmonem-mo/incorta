@@ -22,6 +22,30 @@ describe('loadAppConfig', () => {
     expect(() => loadAppConfig({ ...complete, OPENAI_SPEND_LIMIT_USD: '-1' })).toThrow(/OPENAI_SPEND_LIMIT_USD/);
   });
 
+  it('marks the session cookie Secure only for an HTTPS origin, and accepts no other outside origin', () => {
+    expect(loadAppConfig(complete)).toMatchObject({ webOrigins: ['http://localhost:5173'], secureCookies: false });
+    expect(loadAppConfig({ ...complete, WEB_ORIGIN: 'https://workspace.example.com' })).toMatchObject({
+      webOrigins: ['https://workspace.example.com'],
+      secureCookies: true,
+    });
+    for (const origin of ['http://workspace.example.com', 'https://workspace.example.com/app', 'workspace.example.com']) {
+      expect(() => loadAppConfig({ ...complete, WEB_ORIGIN: origin })).toThrow(/WEB_ORIGIN/);
+    }
+  });
+
+  it('requires the mirror secret whenever a mirror is configured', () => {
+    const mirror = { ...complete, PACKAGE_REGISTRY_URL: 'http://192.168.65.254:4873' };
+    expect(() => loadAppConfig(mirror)).toThrow(/PACKAGE_REGISTRY_SECRET/);
+    expect(() => loadAppConfig({ ...mirror, PACKAGE_REGISTRY_SECRET: 'short' })).toThrow(/PACKAGE_REGISTRY_SECRET/);
+    expect(loadAppConfig({ ...mirror, PACKAGE_REGISTRY_SECRET: 's'.repeat(48) }).sandbox.packageRegistry).toEqual({
+      url: 'http://192.168.65.254:4873',
+      address: '192.168.65.254',
+      port: 4873,
+      tokenSecret: 's'.repeat(48),
+    });
+    expect(loadAppConfig(complete).sandbox.packageRegistry).toBeUndefined();
+  });
+
   it('names the missing settings without echoing any value', () => {
     const attempt = () => loadAppConfig({ POSTGRES_PASSWORD: 'super-secret-value' });
     expect(attempt).toThrow(/REDIS_PASSWORD, OPENSANDBOX_API_KEY/);

@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConnectionConfig, Sandbox, SandboxApiException } from '@alibaba-group/opensandbox';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
@@ -14,6 +15,17 @@ export interface SandboxAccess {
   allowedHosts: ReadonlyArray<string>;
   /** Set when the sandbox may use a provider credential, and only for these requests. */
   credentialPolicy?: CredentialPolicy;
+}
+
+/**
+ * The mirror address for one sandbox. Every sandbox reaches the mirror from the same address,
+ * so each is given its own signed path, and the mirror limits requests per path. The format is
+ * the one `registry/proxy.mjs` checks.
+ */
+export function packageRegistryUrl(registry: { url: string; tokenSecret: string }): string {
+  const clientId = randomBytes(16).toString('hex');
+  const signature = createHmac('sha256', registry.tokenSecret).update(clientId).digest('base64url');
+  return `${registry.url}/c/${clientId}.${signature}/`;
 }
 
 /** Creates, reattaches and removes OpenSandbox sandboxes with the product's fixed limits. */
@@ -46,17 +58,22 @@ export class OpenSandboxService {
           ...(registry === undefined ? [] : [{ action: 'allow' as const, target: registry.address, ports: [registry.port] }]),
         ],
       },
-      ...(registry === undefined
-        ? {}
-        : {
-            env: {
-              npm_config_registry: `${registry.url}/`,
+      env: {
+        // The sandbox's start script waits 15 s before trusting a sidecar certificate that was
+        // already there, in case it is left over from an earlier sidecar. A new sandbox gets a
+        // new, empty volume, so there is nothing left over; a wrong certificate would only make
+        // TLS fail, and the script keeps watching for a replacement.
+        MITM_CA_STABILIZE_WINDOW: '0',
+        ...(registry === undefined
+          ? {}
+          : {
+              npm_config_registry: packageRegistryUrl(registry),
               // The mirror is read-only: these would only produce refused requests.
               npm_config_audit: 'false',
               npm_config_fund: 'false',
               npm_config_update_notifier: 'false',
-            },
-          }),
+            }),
+      },
       // Real credentials are injected by the egress sidecar, outside the workload.
       credentialProxy: { enabled: true },
       ...(abortSignal === undefined ? {} : { signal: abortSignal }),

@@ -93,11 +93,14 @@ services:
     image: incorta-registry:local
     environment:
       PUBLIC_URL: ${PACKAGE_REGISTRY_URL:-http://127.0.0.1:4873}
+      TOKEN_SECRET: ${PACKAGE_REGISTRY_SECRET:?Run `pnpm setup:env` to create .env}
     ports:
       - "127.0.0.1:${REGISTRY_PORT:-4873}:4873"
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 128
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4873/-/ping').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 5s

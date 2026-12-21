@@ -34,7 +34,9 @@ describe('package installation through the read-only mirror', () => {
   });
 
   it('cannot publish, sign in, audit or reach the registry or any other site directly', async () => {
-    const url = registry?.url ?? '';
+    // The sandbox's own address at the mirror, as it was given it.
+    const url = (await sh(sandbox, 'printenv npm_config_registry')).replace(/\/$/, '');
+    expect(url.startsWith(`${registry?.url ?? ''}/c/`)).toBe(true);
     const output = await sh(
       sandbox,
       `node -e "Promise.all([${[
@@ -42,12 +44,14 @@ describe('package installation through the read-only mirror', () => {
         probe('login', `${url}/-/user/org.couchdb.user:someone`, 'PUT'),
         probe('audit', `${url}/-/npm/v1/security/audits/quick`, 'POST'),
         probe('search', `${url}/-/v1/search?text=x`),
+        probe('no-token', `${registry?.url ?? ''}/is-number`),
+        probe('forged', `${url.replace(/\.[A-Za-z0-9_-]{43}$/, `.${'A'.repeat(43)}`)}/is-number`),
         probe('direct', 'https://registry.npmjs.org/is-number'),
         probe('site', 'https://example.com/'),
         probe('metadata', 'http://169.254.169.254/'),
       ].join(',')}])"`,
     );
-    expect(output.split('\n').sort()).toEqual(['audit 405', 'direct BLOCKED', 'login 405', 'metadata BLOCKED', 'put 405', 'search 404', 'site BLOCKED']);
+    expect(output.split('\n').sort()).toEqual(['audit 405', 'direct BLOCKED', 'forged 403', 'login 405', 'metadata BLOCKED', 'no-token 403', 'put 405', 'search 404', 'site BLOCKED']);
     const publish = await sh(sandbox, 'cd /workspace/a && npm publish 2>&1 | grep -c -i "E405\\|405\\|ENEEDAUTH" || true');
     expect(Number(publish)).toBeGreaterThan(0);
   });

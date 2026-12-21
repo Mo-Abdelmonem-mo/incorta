@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/api-error.js';
 import { RateLimiter } from '../common/rate-limiter.js';
@@ -52,7 +52,7 @@ export class SessionController {
   async signOut(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
     this.requireOwnOrigin(request);
     await this.sessions.signOut(request);
-    response.clearCookie(SESSION_COOKIE, { path: '/api' });
+    response.clearCookie(SESSION_COOKIE, this.cookieOptions());
   }
 
   /** These routes run before any session exists, so the origin check of the guard is repeated here. */
@@ -63,14 +63,13 @@ export class SessionController {
     }
   }
 
+  /** `Secure` whenever the app is served over HTTPS; local development is plain HTTP on loopback. */
+  private cookieOptions(): CookieOptions {
+    return { httpOnly: true, sameSite: 'strict', path: '/api', secure: this.config.secureCookies };
+  }
+
   private setCookie(response: Response, session: IssuedSession): Principal {
-    // Local development is plain HTTP on loopback; a hosted deployment must add `Secure`.
-    response.cookie(SESSION_COOKIE, session.token, {
-      httpOnly: true,
-      sameSite: 'strict',
-      path: '/api',
-      maxAge: session.maxAgeSeconds * 1000,
-    });
+    response.cookie(SESSION_COOKIE, session.token, { ...this.cookieOptions(), maxAge: session.maxAgeSeconds * 1000 });
     return session.principal;
   }
 }
