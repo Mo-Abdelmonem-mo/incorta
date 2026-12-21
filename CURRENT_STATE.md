@@ -1,6 +1,6 @@
 # Current state
 
-Updated 21 December 2026, Batch A (skills, model routing, effort, fallback) on top of Milestone 07. **One live validation
+Updated 21 December 2026, Batch B (providers, cross-agent fallback, Codex, snapshots, preview gateway, full skills, operations) on top of Batch A. **One live validation
 run was made with a real Anthropic key** in Milestone 05: 13 turns with Claude Code and
 OpenCode on Claude Haiku 5.5, estimated at USD 0.053 from reported tokens. The provider's own
 charge is not known here. OpenAI has not been run live. **No paid request was made in
@@ -8,16 +8,20 @@ Milestone 06**: everything it measured used the scripted local stand-in, and is 
 Its speed-ups are therefore proven for the product's own share of a turn, not for a model.
 **No paid request was made in Milestone 07 or in Batch A either**, and no security scan was
 started. Skills, effort settings and fallback are verified against the scripted stand-in only.
+**No paid request was made in Batch B.** Codex and every OpenAI path have never run against the
+real service. Where an earlier section below says something Batch B changed (fallback within one
+provider only, the preview outside the sign-in, the message sent twice, no Python, the breaker
+in memory), the Batch B section is the current word.
 
 ## How to read the test names
 
 | Suite | What is real | What is scripted |
 |---|---|---|
-| `pnpm test` (197 API, 116 web) | Pure logic and component logic | n/a |
-| `pnpm test:backend` (120) | API, PostgreSQL, Redis | The agent |
-| `pnpm test:integration` (66) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
+| `pnpm test` (283 API, 178 web) | Pure logic and component logic | n/a |
+| `pnpm test:backend` (174) | API, PostgreSQL, Redis | The agent |
+| `pnpm test:integration` (83) | API, PostgreSQL, Redis, OpenSandbox, the object store, sandbox image, Claude Code, OpenCode and Codex CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
 | `pnpm test:tls` (9) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
-| `pnpm test:browser` (22) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
+| `pnpm test:browser` (27) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
 
 All five pass locally on the final tree. CI runs lint, typecheck, build, the first two suites,
 a dependency audit and the secret scan; it does not run sandboxes or a browser.
@@ -315,6 +319,115 @@ this repository. Its paths assume `~/.claude/skills`, so it is not offered to Op
 - **The preview is still not behind the sign-in** (risk 11). Release blocker for the
   infrastructure batch. No temporary proxy was added.
 
+## Changed and verified in Batch B (providers, cross-agent fallback, Codex, snapshots, preview gateway, full skills, operations)
+
+Everything in this section was verified with the **scripted provider**. No request went to
+Anthropic or OpenAI, no security scan was started, and nothing here says what a live provider
+does. Codex and every OpenAI path have never run against the real service.
+
+**Requirement by requirement**
+
+| Area | State | Evidence |
+|---|---|---|
+| Providers & API Keys screen: add, enable, disable, remove, store, replace, revoke | Done | `providers.backend.test.ts` (17); screen logic unit-tested; browser `providers.e2e.ts`: a key is stored, only its fingerprint is shown, it is revoked |
+| Keys encrypted at rest, master key on the host | Done: AES-256-GCM, provider id and key version as associated data, 32-byte `CREDENTIAL_MASTER_KEY` in `.env` | A row copied to another provider, a flipped byte in ciphertext, nonce or tag, and a different master key each give "undecryptable"; no master key: storing is refused (503) and the environment key still works |
+| Keys never returned | Done | The three stored values searched (plain, hex, Base64, prefix, suffix) in every response, the logs, the audit log, the tables and Redis: absent. A malformed request body is not echoed |
+| Environment keys as bootstrap | Done | A provider with no row uses the environment key, as before |
+| Integration with broker, catalog, budgets, routing | Done | Turn admission, the warm pool, the agents list and the routing view read the same registry; disabling or removing a provider stops its turns (`disabled`, `provider_not_configured`); spending limits unchanged, still from `.env` |
+| Connection test, model discovery | Done for Anthropic and OpenAI (`GET` model list). Discovery never changes the catalog | Against the stand-in: the right header per provider, 401/500/garbage/2 MB mapped to names. **The real request shapes were not run** |
+| SSRF, arbitrary destinations, redirects | Done by construction: there is no destination field. `baseUrl`, `url`, `host`, `headers`, `path` are refused on every route (422); redirects are errors | A 302 to a second local server: that server receives nothing |
+| Google, OpenRouter | **Not built.** The provider list is a typed table; nothing claims them | n/a |
+| Fallback across agents and providers | Done | Claude Code on Anthropic → Codex on OpenAI on real sandboxes: new sandbox, files there, old sandbox gone, each provider saw only its own key, the message sent once, the earlier conversation present (`continuity.integration.test.ts`) |
+| Selected agent and model preserved | Done | The chat keeps its pair; the next turn returns to it (same test, and `routing.backend.test.ts`) |
+| Skip unavailable providers | Done | A link with no credential, switched off or with an open breaker is passed over and named in the turn record |
+| Breaker state in Redis | Done: decided in memory, written through, loaded at start | `availability.backend.test.ts` (3): a second instance on the same Redis, which is what a restarted API is, finds the breaker open, keeps it for the rest of the cool-down, then lets one attempt through. The API process itself was not killed and started again |
+| Duplicated user message on fallback | Fixed | The fallback model's request holds the message once (was twice; the old test pinned the defect) |
+| Sessions never assumed portable | Done: a new session every time the agent, model or provider differs | Follow-ups on the same pair still continue the same session and sandbox |
+| Old credential revoked before the new one is active | Done, in that order, in the runner | The order is in the code; **not asserted by a test of its own** |
+| Fallback only when provably safe | Done: outage status **and** silent stream **and** unchanged workspace fingerprint | Scripted runner: a changed workspace, and one that could not be compared, both end the turn with one run. Real sandbox: no second model after a tool ran |
+| Shared deadline, bounded attempts, cumulative reservations | Kept from Batch A | `routing.backend.test.ts` (17) |
+| Requested and effective agent, provider, model, reason | Done | Turn record, audit row and the line under the answer |
+| Codex through the pinned adapter, in OpenSandbox | Done: `@ai-sdk/harness-codex` 1.0.213 (Codex CLI 0.172.0) | `codex.integration.test.ts` (5): a turn, a follow-up in the same session, a shell command as uid 1000, effort in the request, an outage classified, stop |
+| Switching agent and model in a chat | Done, between turns | Claude Code → OpenCode → Codex in one chat on real sandboxes, files and conversation kept; refused during a turn (409) |
+| Concurrent workspace changes | Prevented: one turn per chat; a save and a turn exclude each other on the chat's row lock | A turn sent while saving: 409 `workspace_busy`; both at once: one goes first, nothing lost |
+| Object storage, idle stop, restore | Done: MinIO in Compose; default 15 minutes idle | Idle sweep on a real sandbox: saved, read back, hash matched, sandbox removed; next message restores files and a link into a new sandbox |
+| Snapshot metadata | Owner, version, SHA-256, bytes, entries, archive format, sandbox image, reason | `workspace_snapshots` table |
+| No credential in a snapshot | Done: only `/workspace` is packed | The stored object searched for both canary keys, the agent's directory and the prompt text: absent |
+| Archive validation | Paths, entry kinds, hard links, nothing beneath a symbolic link, sizes, entry count, decompression bound | `workspace-archive.test.ts` (8), without unpacking anything on the host |
+| Interrupted upload, corrupted snapshot, failed restore | Done | A failed upload and a copy that reads back differently both keep the sandbox running; a damaged newest copy falls back to the one before; with none usable the turn fails as `workspace_unavailable`, nothing half-restored, and only the owner can choose to start empty |
+| Last workspace never destroyed unverified | Done | The sandbox is removed only after the stored copy matched its hash |
+| Lifecycle in the UI and the warm pool | Status pill and a line under the chat header ("stopped, files saved", "saving"), the Files and Preview panes, the sandbox list in the control center; a restore takes a pooled sandbox | Wording unit-tested; **the stopped state was not looked at in a browser** |
+| Preview: authenticated, owner-only, HTTP, WebSocket, assets | Done | `preview.backend.test.ts` (18): owner's page, asset, a 200 KB POST and a WebSocket echo pass; another user 404, no session 401, foreign Origin 403 |
+| Short-lived, scoped, revocable | 160-bit capability in the host name, 10 minutes, renewed while the pane is open | Stops serving after sign-out, session deletion, a disabled account, a deleted chat and expiry; an open WebSocket is closed. **Cut-off takes up to about 3 s, not instant** |
+| Open proxy, SSRF, token leakage | The target comes from the chat's sandbox on the server; absolute URLs, `//host`, `CONNECT` refused; cookies, authorization and forwarding headers never reach the sandbox | Same file |
+| Direct access to sandbox ports | **Not closed locally** (see blockers) | The browser is never told the address; the status response no longer carries it |
+| Live reload and interactive previews | WebSocket proxying is tested with an echo server | **A real dev server's hot reload through the gateway was not run** |
+| Full UI UX Pro Max skill | Done: imported whole (45 files, 3.3 MB) | Real sandbox, Claude Code, scripted provider: the agent's shell tool ran the package's own `scripts/search.py "form error validation" --domain ux -n 2` against its data files, exit 0, with results; the turn records the skill as used. **Whether a real model chooses to run it is not known** |
+| Pinned Python | Python 3.13 from the image's Debian release, asserted at build | `python3 --version` in a real sandbox |
+| Bounded, validated bundles | 64 files, 1 MiB each, 4 MiB in all, text extensions only | `skills.backend.test.ts` (22), `skill-package.test.ts` |
+| Scripts only in the sandbox, no extra network, key or privilege | Done | A skill's script run by the agent's shell tool as `node`; from that sandbox Python cannot reach the internet and the environment holds no key |
+| Provisioned versus used | Done | A turn that did not touch the skill records `skillsUsed: []`; one that ran its script records it |
+| Sandbox inventory with owner, state, age, resources; stop, snapshot, delete | Done, audited, administrators only | `operations.backend.test.ts` (7) against a stand-in lifecycle; **the three actions were not run from the screen against a real sandbox** |
+| Per-chat usage, cache tokens, estimated cost | Done: in the control center and a total in the chat | Same file; unit tests |
+| Charts, provider and model health | Four small charts with the numbers in a table; health from the registry and the breaker | Unit-tested helpers |
+| Password-reset cancellation test | Added | `accounts.backend.test.ts` |
+
+**Adapter and provider compatibility, as observed** (pinned versions, scripted provider):
+
+| | Claude Code | OpenCode | Codex |
+|---|---|---|---|
+| Providers | Anthropic | Anthropic, OpenAI | OpenAI |
+| Endpoint | `POST /v1/messages` | per provider | `POST /v1/responses` |
+| Streaming text, tool calls | Yes | Yes | Yes |
+| Follow-up in the same session | Yes | Yes | Yes |
+| Stop | Yes | Yes | Yes |
+| Questions to the user | Yes (tested) | **Not verified**: no test drives one | **Not verified**: Codex offers `request_user_input`; no test drove it |
+| Effort | low to max | yes | low, medium, high |
+| Largest answer, own repeats | Yes | No | No (refused, not dropped) |
+| Skills directory | `~/.claude/skills` | `~/.agents/skills` | `~/.agents/skills` |
+| Own sandbox | n/a | n/a | Switched off by the adapter: the container is the boundary |
+| Attachments | Copied into the workspace | Same | Same; **not tested with Codex** |
+| Reported cost | Yes | No | No; tokens are reported |
+
+**Security findings and release blockers of this batch**
+
+1. **Sandbox preview ports are still published on loopback without a token** (was risk 11,
+   narrowed). The browser no longer learns or uses them and nothing off the machine can reach
+   them, but any local process can. OpenSandbox's Docker runtime has no per-port access token.
+   **Release blocker for a shared or hosted machine** until sandbox ports are firewalled to the
+   gateway only.
+2. **The preview frame has no same-origin rights**, so a dev server that needs CORS for module
+   scripts or hot reload may not work through it. Not run with a real dev server. Giving the
+   frame same-origin rights on its own preview origin is an owner decision.
+3. **Preview revocation is polled** (session, account and ownership re-read at most every 2 s;
+   open sockets swept every second), so access ends within about 3 s of sign-out, not at once.
+4. **An undecryptable stored key, or a missing master key, falls back to the environment key**
+   and says so in the status. One line changes this to "no key at all". Owner decision.
+5. **The object store image is `cgr.dev/chainguard/minio:latest` pinned by digest**: MinIO's own
+   images are no longer published on Docker Hub or Quay. A digest pins the bytes, but there is
+   no version tag to read. MinIO is AGPLv3; it runs unmodified as a separate service.
+6. **The import route buffers up to 8 MiB before the sign-in is checked** (2 MiB before).
+7. **UI UX Pro Max's licence is not established from the copy on disk** (no licence file,
+   version or origin in it). Its publisher's repository states MIT; that was not matched to this copy.
+8. **Found by the browser suite and closed: the Vite development server answered any
+   `*.localhost` page with permissive cross-origin headers**, so a preview page could read the
+   body of an API answer it asked for. No cookie went with such a request (it got 401
+   `not_signed_in`), so nothing of a user's was readable; the development server's cross-origin
+   answers are now off (`server.cors: false`) and the test expects the request to be refused.
+   The production build is served without that server.
+9. Unchanged from before: local infrastructure secrets must be rotated before any hosted
+   deployment (risk 17); the sidecar's remaining scanner matches; no security scan has been run.
+
+**Cost of this batch**
+
+- Sandbox image 1.52 GB → 2.19 GB (Codex bridge and CLI, Python).
+- One more container (object store, 512 MB memory limit) and a volume.
+- A fallback, a switch or a restore costs one sandbox start (about 6 s cold, well under 1 s
+  from the pool) plus packing and unpacking the workspace; a turn with a fallback chain takes two
+  extra commands in the sandbox for the fingerprints. Not benchmarked.
+- A workspace over `WORKSPACE_SNAPSHOT_MAX_MB` (256 MB) cannot be saved or moved: its sandbox
+  is kept until it expires, and a fallback or switch for it fails as `workspace_unavailable`.
+
 ## Measurements
 
 **Live model** (Anthropic, Claude Haiku 5.5, 13 turns on 21 Dec 2026, API clock from the start
@@ -470,7 +583,10 @@ Open risks, each for an explicit decision:
 9. **In tests only**, stand-in sandboxes are allowed the host by name, which opens every port
    of the host to them. Product sandboxes get one address and one port.
 10. **Rate limits and the list of running turns are in the memory of one API process.**
-11. **Cookies ignore ports.** The preview frame gets no session cookie (tested). A preview
+11. **Narrowed in Batch B**: previews are now served only through the authenticated gateway on
+    names under `preview.localhost`, another site, and the browser never learns a sandbox
+    address. What is left is that the sandbox's own port is still open on loopback (Batch B,
+    finding 1). The earlier text follows. **Cookies ignore ports.** The preview frame gets no session cookie (tested). A preview
     opened in its own tab is a page on `127.0.0.1` that could send the browser on to
     `localhost:<port>/api/...`, where the cookie would be sent; reasoned, not tested. The agent
     cannot receive anything from such a page except through the sandbox, which reaches only its
@@ -583,26 +699,33 @@ Milestone 06:
 - The Debian 13 sidecar candidate with a live provider request, and on arm64 (its lock file
   is x86-64 only). It passed the real-sandbox and HTTPS suites with the stand-in on this machine.
 - A security scan through Security QA (registered, disabled, never run).
+- **Batch B:** Codex and OpenAI with a real key; a provider connection test or model discovery
+  against the real services; questions to the user from Codex and OpenCode; attachments with
+  Codex; a real development server's hot reload through the preview gateway; the stopped
+  ("files saved") state looked at in a browser; the administrator's stop, snapshot and delete
+  pressed on the screen against a real sandbox (the delete dialog is browser-tested against a
+  stand-in); the API process killed and started again with an open breaker; sandbox ports
+  firewalled to the gateway; a workspace near the 256 MB limit.
 - **Effort, answer size, skills and fallback with a real provider.** The request fields were
   read at the scripted stand-in. Whether a real model behaves differently with them, whether an
   agent actually follows a provisioned skill, and what a real outage looks like, is not known.
-- UI UX Pro Max inside a sandbox in a real turn: it was imported and its rules resolve; no turn
-  was run with it, because that would be a paid request. The fixture skills of the tests were.
+- UI UX Pro Max with a real model: its script runs in a real sandbox when the scripted agent
+  calls it (Batch B); no paid turn was run with it.
 - The dry run of the live checklist was not repeated in this batch (it needs the development
   app stopped); its flows are covered by the browser suite, which passed.
 - Two API processes sharing one pool (they could fill it to twice the target).
 
 ## Not built
 
-- Fallback across providers or agents; a breaker shared between API processes; binary skill
-  assets; Python in the sandbox image; an approval workflow for skills beyond "an administrator
-  imports and activates".
+- Google and OpenRouter as providers (the provider table is typed and nothing claims them).
+  A destination field for a provider, by decision.
+- Binary skill assets; an approval workflow for skills beyond "an administrator imports and
+  activates". Saving or moving a native agent session: a moved or restored chat starts a new
+  session with the conversation handed over as text.
+- A firewall between sandbox ports and everything but the preview gateway.
 - Self-service registration and password reset, e-mail, single sign-on, a second factor, more than the two roles.
-- Stopping idle sandboxes and restoring them from storage. Starting an agent before the first message.
-- A list of sandboxes with delete in the control center (stop and emergency stop are built).
-- Cache tokens and a running total per chat in the user's view (they are in the control center).
-- Charts; the overview is tables and figures.
-- Codex. A cloud deployment document. The five-minute video.
+- Starting an agent before the first message.
+- A cloud deployment document. The five-minute video.
 
 ## Next
 
@@ -614,7 +737,9 @@ Milestone 06:
 5. Owner: approve (or not) a small live re-measurement of first-token time on a warm sandbox.
 6. Owner: enable Security QA and start a scan against the isolated target, if wanted.
 7. Rotate the local infrastructure secrets before any hosted deployment (risk 17).
-8. Infrastructure batch: put the preview behind the session (release blocker, risk 11), Codex
-   and snapshots, as the owner schedules them.
+8. Owner: the decisions listed under "Security findings and release blockers of this batch"
+   (same-origin rights for the preview frame, what an undecryptable stored key should do, the
+   object store image, the UI UX Pro Max licence). Before any shared or hosted machine: sandbox
+   ports reachable by the gateway only.
 9. Owner: approve (or not) a small live check of effort, answer size and a skill in a real turn.
 10. Record the video; final check from a clean clone on 22 December.

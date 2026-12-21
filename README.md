@@ -1,6 +1,6 @@
 # Agent Workspace
 
-A chat workspace that runs real coding agents (Claude Code, OpenCode) inside isolated
+A chat workspace that runs real coding agents (Claude Code, OpenCode, Codex) inside isolated
 [OpenSandbox](https://github.com/alibaba/OpenSandbox) containers through the AI SDK harness.
 
 > **Status: the workspace and its control center work end to end against a scripted provider.**
@@ -9,7 +9,8 @@ A chat workspace that runs real coding agents (Claude Code, OpenCode) inside iso
 > the browser against the real API, real sandboxes and the real agent CLIs. On 21 December 2026 the
 > same flows were also run once with a **live Anthropic model**, with Claude Code and with
 > OpenCode (13 turns, results in [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md)). OpenAI
-> has not been run live. The automated suites use a scripted local stand-in.
+> has not been run live, so Codex and every OpenAI path are proven with the scripted provider
+> only. The automated suites use a scripted local stand-in.
 > [CURRENT_STATE.md](CURRENT_STATE.md) lists exactly what is proven and what is not.
 
 ![The workspace: chats, a turn with reasoning and tool calls, and the live preview](docs/screenshots/02-turn-with-tools-and-preview.png)
@@ -26,15 +27,16 @@ pnpm admin:create you@example.com
 ```
 
 `pnpm dev` creates `.env` with generated local-only infrastructure secrets, builds the sandbox
-and egress images, starts PostgreSQL, Redis, the OpenSandbox server and the read-only package
-mirror, then runs the API (`http://127.0.0.1:3001/api/health`) and the web app.
+and egress images, starts PostgreSQL, Redis, the OpenSandbox server, the read-only package
+mirror and an S3-compatible object store (MinIO) for saved workspaces, then runs the API
+(`http://127.0.0.1:3001/api/health`) and the web app.
 
 Open **`http://localhost:5173`** and sign in with that account. Everything is behind the
 sign-in: there is no anonymous use and no registration. The administrator can use the
 workspace directly and creates accounts for everyone else in the control center (Users).
-Use `localhost`, not `127.0.0.1`: previews of what an agent
-builds are served on `127.0.0.1`, and keeping the app on a different host name is what keeps
-its session cookie away from those pages. To send a message you need a provider key and a
+Previews of what an agent builds are served by a separate listener of the API, at
+`http://<random name>.preview.localhost:3002`: an origin of their own, so a page an agent wrote
+never shares the app's cookie. Chromium and Firefox resolve `*.localhost` by themselves. To send a message you need a provider key and a
 spending limit in `.env` (next section); without them the app runs and says what is missing.
 
 The first run builds the sandbox image and pulls the runtime images: the builds took about five
@@ -87,8 +89,18 @@ MAX_ACTIVE_TURNS=2
 ```
 
 Edit the file in an editor; do not `echo` a key on a command line. Restart `pnpm dev`. The
-control center (Agents & Models) then shows each credential as *Present* or *Missing*; no
-screen, log or API response shows a value.
+control center then shows each credential as *Present* or *Missing*; no screen, log or API
+response shows a value.
+
+**Or store the key in the control center** (Providers & API Keys): add, replace, revoke,
+enable, disable or remove a provider's key without a restart. A stored key is encrypted with
+AES-256-GCM under `CREDENTIAL_MASTER_KEY`, which `pnpm dev` generates into `.env` and which is
+never in the database; a stored key takes precedence over the one in `.env`, which remains the
+bootstrap. Only Anthropic and OpenAI exist: the destinations are fixed in the code, and an
+administrator cannot enter a URL. "Test connection" and "Discover models" call the provider's
+model list with the key (free of charge, and the only requests the API itself makes to a
+provider); discovery shows what the key can see and never changes the catalog. The spending
+limits stay in `.env`.
 
 **3. Revoke when done.** Delete the key at the provider after a test session. Stopping a turn,
 its deadline, an emergency stop and an API restart each withdraw the credential from the
@@ -99,7 +111,9 @@ An administrator can lower these limits in the control center but never raise th
 
 Hosting it somewhere other than this machine (not done, not tested): set `WEB_ORIGIN` to the
 HTTPS origin of the web app. The API then accepts only that origin and marks its session
-cookie `Secure`. Previews would need their own domain; see choice 10 in DECISIONS.md.
+cookie `Secure`. Previews need a wildcard DNS record and certificate on a domain of their own
+(`PREVIEW_BASE_DOMAIN`, ideally not a subdomain of the app's), with the gateway port behind
+TLS; sandbox ports must stay on loopback or a private interface. See choice 7 in DECISIONS.md.
 
 ## Control center
 
@@ -109,7 +123,8 @@ here, a regular user in the workspace. Create the first administrator on the hos
 
 | Screen | What it holds |
 |---|---|
-| Overview | Turns, tokens and latency per model and per day; spending against each limit; running turns with a stop button |
+| Overview | Turns, tokens and latency per model and per day; spending against each limit; running turns with a stop button; provider and model health; four small trend charts with the numbers behind them; every sandbox with its owner, state, age, memory and CPU, and audited snapshot, stop and delete actions; usage per chat with cache tokens and estimated cost |
+| Providers & API Keys | Each provider's state, where its key comes from (stored or environment), a fingerprint, and add, replace, revoke, enable, disable, remove, test connection and discover models |
 | Agents & Models | Providers and their credential references (present or missing, never a value), which agent may run which model, the four profiles, and versioned instructions with restore |
 | Model Routing | For the two operations that make a model request (a chat turn, a playground turn): on or off, allowed agents and providers, the pair a new chat starts with, an ordered fallback chain, effort, largest answer, the agent's own repeats, longest turn, a budget and an instructions version. Model availability with its circuit breaker, and a dry run that shows what a turn would run on |
 | Skills | Import a `SKILL.md` with supporting text files as a new version, put a version in use (which is also the rollback), enable or disable, choose compatible agents and the rules that give the skill to a turn, edit the keyword categories, and try the rules on a sample message |
@@ -134,54 +149,75 @@ model says so under its answer ("Answered by … because … could not be used")
   agent cannot pass on is refused when the route or profile is saved and again when a turn
   starts; it is never dropped. The four profiles carry an effort and, for Claude Code, an answer
   size; a chat started from a profile runs with them.
-- **Fallback is off until an administrator lists a chain**, and only another model of the same
-  agent and the same provider qualifies. It is used before anything is sent (the requested model
-  is switched off, or set aside by the circuit breaker), or when the provider answers with an
-  outage status (408, 429, 5xx, 529) and the turn has produced nothing yet. After the first piece
-  of output, a stop, a refused request or a failure of unknown cause, the turn ends, keeps its
-  partial reply and workspace, and the user decides whether to send again.
-- **Every attempt holds its own reservation**, and an attempt is not made when the limit has no
-  room for it. Retries of the same model (0 to 2) and fallbacks (0 to 3) are bounded per turn.
-- **The circuit breaker is per model and in memory.** After a number of outage answers in a row
-  a model is not tried for a while, then one turn is let through.
+- **Fallback is off until an administrator lists a chain**, which may cross agents and
+  providers (Claude Code on Anthropic, then Codex on OpenAI, for example). A link without a
+  credential, switched off or set aside by the circuit breaker is passed over and named.
+- **It is used only on evidence that nothing was done.** Before anything is sent; or when the
+  provider answers with an outage status (408, 429, 5xx, 529), the turn's stream held no
+  output, and the workspace has the same fingerprint (every entry's kind, size, time and name)
+  as before the attempt. A silent stream alone is not enough. After any output, a changed file,
+  a stop, a refused request or a failure of unknown cause the turn ends, keeps its partial reply
+  and workspace, and the user decides whether to send again.
+- **A fallback, and a change of agent or model by the user, runs in a new sandbox** made for
+  that provider. The files are copied over, the old sandbox loses its credential first and is
+  removed after, and the new agent session is given the conversation as text and the user's
+  message once. No agent's own session is moved. The chat keeps the agent and model its user
+  chose; the next turn goes back to them.
+- **Every attempt holds its own reservation** inside one shared deadline, and an attempt is not
+  made when the limit has no room for it. Retries of the same model (0 to 2) and fallbacks
+  (0 to 3) are bounded per turn. With a chain in place the agent's own repeats are switched
+  off, so the host decides.
+- **The circuit breaker is per model, and its state is kept in Redis** across restarts.
+
+The user can change a chat's agent and model between turns, in the composer; not while a turn
+runs. Under each answer: the agent and model that answered, why if it was not the chosen one,
+and the skills provisioned and seen in use.
 
 Verified with the scripted provider only: no live provider request was made for this.
 
 ### Skills
 
-A skill is approved text: `SKILL.md` plus supporting text files (64 files, 256 KiB each, 1 MiB
-in all; no symlinks, no binary files, paths checked, every file hashed). Versions are never
-edited. Which skills a turn gets is decided by rules on the words of the message (keyword
-categories, "every turn", or "given earlier in this chat"), without asking a model, and users do
-not choose. The harness's own `skills` setting writes the active versions into the chat's
-sandbox before the agent starts (`~/.claude/skills` for Claude Code, `~/.agents/skills` for
-OpenCode) and removes the ones no longer given. Nothing of a skill runs on the host, and a
-skill has no key, network access or budget of its own: its scripts, if an agent runs them, run
-inside the sandbox under the same limits as everything else there.
+A skill is an approved bundle: `SKILL.md` plus supporting text files such as data and scripts
+(64 files, 1 MiB each, 4 MiB in all; no symlinks, no binary files, a fixed list of extensions,
+paths checked, every file hashed). Versions are never edited. Which skills a turn gets is
+decided by rules on the words of the message (keyword categories, "every turn", or "given
+earlier in this chat"), without asking a model, and users do not choose. The harness's own
+`skills` setting writes the active versions into the chat's sandbox before the agent starts
+(`~/.claude/skills` for Claude Code, `~/.agents/skills` for OpenCode and Codex) and removes the
+ones no longer given. Nothing of a skill runs on the host. A script runs only when an agent
+runs it, inside the sandbox, as the sandbox user, with the image's Python 3.13 (standard
+library only), the sandbox's network policy and no credential. A turn records the skills it
+was *given* and, separately, the ones a tool call was *seen to use* (a path under the skill's
+directory in a command or file argument); a skill the model merely read about is not counted.
 
 ```bash
-# from a folder on the host; symlinks are refused
-pnpm --filter @incorta/api skills:import <folder> [--only-skill-md]
+# from a folder on the host; symlinks are refused; caches and test folders are left out and listed
+pnpm --filter @incorta/api skills:import <folder> [--note "..."] [--exclude <path>]... [--only-skill-md]
+# rehearsal: prints every file with size and hash, and touches no database
+node apps/api/node_modules/tsx/dist/cli.mjs apps/api/scripts/import-skill.ts <folder> --dry-run
 ```
 
-The first approved skill in the development database is
-[UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (MIT, © 2024 Next
-Level Builder), imported as its `SKILL.md` only: its data files exceed the limits above and its
-search scripts need Python, which the sandbox image does not have. It is not copied into this
-repository.
+The approved skill in the development database is UI UX Pro Max, imported whole: `SKILL.md`,
+its data and its search scripts (45 files, 3.3 MB). Its commands name `~/.claude/skills`, so it
+is approved for Claude Code only. The copy was taken from a local installation that carries no
+licence file, version or origin; its publisher's repository
+([nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill))
+states MIT, which was not verified against this copy. It is not copied into this repository.
 
 ## Architecture
 
 ```
 Browser (React, Vite)
-   │  /api
-NestJS API ── PostgreSQL (users, chats, messages, attachments, turns and their charges)
-   │        └ Redis (one replayable event stream per turn)
+   │  /api                         │  <capability>.preview.localhost:3002
+NestJS API ─────────────────── preview gateway (same process, own listener)
+   │   ├ PostgreSQL (users, chats, messages, turns, encrypted provider keys, snapshot records)
+   │   ├ Redis (one replayable event stream per turn, circuit-breaker state)
+   │   └ object store (saved workspaces)
    │  OpenSandbox SDK                       trusted
 ───┼──────────────────────────────────────────────────
    │  HTTP / WebSocket on 127.0.0.1         untrusted
-OpenSandbox container, one per chat
-   ├─ harness bridge → agent CLI (Claude Code / OpenCode)
+OpenSandbox container, one per chat and provider
+   ├─ harness bridge → agent CLI (Claude Code / OpenCode / Codex)
    ├─ /workspace, dev server on :8080 → live preview
    └─ egress sidecar: default deny, injects provider credentials on the wire
 ```
@@ -190,6 +226,11 @@ OpenSandbox container, one per chat
   (`HarnessV1NetworkSandboxSession`) implemented on OpenSandbox.
 - `apps/api/src/turns/` is the one turn lifecycle: start, stream, stop, answer, record, recover.
 - `apps/api/src/workspace/` serves sandbox status, the read-only file tree and attachments.
+- `apps/api/src/preview/` is the preview gateway: the only way a browser reaches what a sandbox
+  serves, authorized per request, on an origin of its own.
+- `apps/api/src/providers/` holds provider configuration and the encrypted keys.
+- `apps/api/src/sandbox/workspace-archive.ts`, `snapshot-store.ts` and `sandbox-lifecycle.ts`
+  move a workspace between sandboxes, store it, and stop and restore idle sandboxes.
 - `apps/api/src/agents/catalog.ts` lists the allowed agent, provider and model combinations.
 - `apps/api/src/admin/` and `apps/api/src/settings/` are the control center: what an
   administrator may change, user accounts, the usage queries and the audit log.
@@ -205,7 +246,7 @@ OpenSandbox container, one per chat
 - `apps/api/src/turns/provider-destination.ts` decides where model requests may go; it refuses
   instead of defaulting, so a test can never reach a real provider and a real key never
   reaches a stand-in.
-- `sandbox/` is the runtime image. Both agent bridges are installed at build time through the
+- `sandbox/` is the runtime image, with a pinned Python for skill scripts. The three agent bridges are installed at build time through the
   harness's own template API, so a chat starts without fetching or installing anything.
 - `apps/api/src/sandbox/sandbox-pool.ts` keeps a few sandboxes ready (`WARM_SANDBOXES`, default
   2 per provider with a key, 0 to switch off). An idle one holds no credential, file or agent;
@@ -223,7 +264,7 @@ Must-haves from the brief:
 |---|---|---|
 | Chats | Sidebar: create, open, rename, delete | Done; browser-tested |
 | Chats | Stored in PostgreSQL; nothing lost on reload or restart | Done; tested (reload in the browser, restart at the API) |
-| Chats | Pick agent and model per chat | Done (Claude Code; OpenCode with Anthropic or OpenAI models); browser-tested with both agents |
+| Chats | Pick agent and model per chat | Done (Claude Code; OpenCode with Anthropic or OpenAI models; Codex with OpenAI models), and changeable between turns; Claude Code and OpenCode browser-tested, Codex tested at the API on real sandboxes |
 | Agent turns | Stream text, reasoning and tool calls with AI Elements | Done; browser-tested with the real Claude Code CLI and a scripted model |
 | Agent turns | Stop ends the turn cleanly and keeps the partial answer | Done; browser-tested |
 | Agent turns | A refresh mid-answer resumes the stream through Redis | Done; browser-tested, no repeated text |
@@ -232,7 +273,7 @@ Must-haves from the brief:
 | Sandboxes | Follow-ups continue the same agent session | Done; tested, including across an API restart |
 | Sandboxes | Sandbox status visible (starting, ready, error) | Done; "starting" and "ready" browser-tested on a real sandbox, "error" with a stubbed status response |
 | Workspace | File tree with a read-only viewer | Done; browser-tested |
-| Workspace | Live preview of the dev server | Done; browser-tested |
+| Workspace | Live preview of the dev server | Done, through the authenticated preview gateway; browser-tested |
 | Workspace | Attach an image or file to a message | Done; browser-tested with a text file and an image |
 
 Not yet shown with a live model: everything above ran with the scripted provider.
@@ -243,11 +284,11 @@ Stretch goals:
 |---|---|
 | Fast first reply (first token under 2 s, sandbox ready under 1 s) | Sandbox ready: met with the warm pool (0.08 s when one is waiting; 6 s when the pool is empty or off). First token: not shown to be met. With a scripted provider the product's own share of a Claude Code first turn fell from 16.2 s to 1.0 s (OpenCode: 3.4 s); with a live model, before these changes, first output took 19 to 36 s on a first turn and 3.5 to 5.7 s later, and that was not measured again |
 | Keys never enter the sandbox | Done with synthetic keys over HTTP and HTTPS, including the real agent CLIs over HTTPS; not yet with a real key |
-| Idle stop and seamless resume | Not built. A sandbox is replaced 60 minutes after its last turn began; the conversation is kept, files are not |
-| Tokens and cost | Partly. Under each answer: input and output tokens and an estimated cost. Cache-read and cache-write tokens, the price table and totals per model and per day are in the control center, not in the chat; there is no running total per chat. Prices were checked against the public price pages on 21 Dec 2026, not against a bill |
+| Idle stop and seamless resume | Done for files and conversation: an idle sandbox (15 minutes by default) is saved to object storage, verified and stopped, and the next message restores the files into a new sandbox. The agent's own session is not saved; the new one is given the conversation as text |
+| Tokens and cost | Done. Under each answer: input and output tokens and an estimated cost; a total per chat above the composer; cache tokens and cost per chat, per model and per day in the control center. Prices were checked against the public price pages on 21 Dec 2026, not against a bill |
 | "Worked for 1m 12s" | Done, worded "Active 1m 12s"; waiting for the user is not counted |
-| More agents and models | Two agents, four models, two providers |
-| Ops view | Partly: running turns with stop, emergency stop, usage and audit. No list of sandboxes with delete |
+| More agents and models | Three agents, four models, two providers; Codex and OpenAI with a scripted provider only |
+| Ops view | Done: running turns with stop, emergency stop, usage, audit, sandbox inventory with snapshot, stop and delete, provider and model health, trend charts |
 | Cloud-ready document | Not written |
 
 Hand-in:

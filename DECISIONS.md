@@ -1,101 +1,68 @@
 # Decisions
 
-One page: what was chosen, why, and what it costs. Open findings are in [CURRENT_STATE.md](CURRENT_STATE.md).
+One page: what was chosen, why, and what it costs. The longer record of earlier decisions is
+in [docs/DECISIONS-HISTORY.md](docs/DECISIONS-HISTORY.md); open findings and evidence are in
+[CURRENT_STATE.md](CURRENT_STATE.md).
 
-**Trust.** Trusted: the API process (provider keys, database, Redis), the OpenSandbox server
-(the only container with the Docker socket) and each sandbox's egress sidecar (network policy
-and the injected key). Untrusted: the sandbox (agent CLI, model output, user code), the preview
-it serves, and the browser. Whatever an agent produces is untrusted input to the API and the UI.
+**Trust.** Trusted: the API process (keys, database, Redis, object store), the OpenSandbox
+server and each sandbox's egress sidecar. Untrusted: the sandbox (agent, model output, user
+code), the preview it serves, skill files, saved workspaces, and the browser.
 
-1. **Harness 1.0.x, not 2.0.x.** 2.0 needs a process stdin channel the OpenSandbox JavaScript
-   SDK lacks. In 1.0 the bridge runs in the sandbox and the API connects over an authenticated
-   WebSocket. Cost: one major behind; the adapter is about 300 lines.
-2. **Claude Code on Anthropic; OpenCode on OpenAI or Anthropic.** One typed catalog says which
-   agent runs which model and what it costs. The user picks both per chat. No Codex.
-3. **Agent bridges baked into the sandbox image, by the harness's own template API.** Its
-   files, commands and "already prepared" markers go into the image, so a first turn installs
-   nothing (it reinstalled for 4 to 7 s before). Cost: a 1.5 GB image, a rebuild to upgrade.
-4. **Default-deny egress, fixed when the sandbox is created.** Packages come through a
-   read-only mirror we run: GET and HEAD, metadata and tarballs, one upstream, no redirects,
-   one port on one address, and a path token the API signs per sandbox, by which request and
-   concurrency limits are counted. Cost: package names reach the registry's logs.
-5. **Keys never enter the sandbox.** It holds a placeholder; the sidecar swaps in the key only
-   on `POST` to one path of one host over HTTPS, only while a turn is working. Our addon blanks
-   the key (plain, hex, Base64) in responses, stops after 60 requests a minute, and stops by
-   itself a turn's working time after a stored key is first used, even if the API has died.
-   Limit: code in the sandbox can spend the key at that rate during a turn.
-6. **Where model requests go is stated, never defaulted.** The application is wired to the
-   providers, tests to a local stand-in; a synthetic key is refused for a provider and a real
-   key for a stand-in. Tests never see provider keys and their sandboxes reach only this host.
-7. **The container is the boundary; uid 1000 is defence in depth.** Code in a sandbox gets no
-   root, no capabilities and no way to change the egress policy or read the key (tested).
-8. **One turn lifecycle, owned by the server.** A turn outlives the browser; its events go to a
-   bounded Redis stream any tab replays; PostgreSQL is the record. Cost: one API process.
-9. **Workspace files are read through the sandbox and never trusted.** Paths are checked in
-   the API, passed as data, resolved again inside; content is returned as JSON, never as a page.
-10. **Previews load straight from the sandbox on another host name** (`127.0.0.1`, the app on
-    `localhost`), in a frame without same-origin rights, never through the API. Every port
-    binds to loopback. Cookies ignore ports: hosted, previews need their own domain (not built).
-11. **Images pinned by tag and digest, dependencies exact.** Exceptions, each stated: `ws`
-    forced to a fixed release; the sidecar is derived from the pinned image with two Python
-    packages replaced, unused tools removed and Debian's upgrades from a dated archive snapshot.
-12. **The application's spending limit is bookkeeping, not a cap.** A fixed amount is reserved
-    under a lock before a turn starts (default limit 0), so the application stops *starting*
-    turns at its limit. It does not bound what a provider charges: a turn can cost more than
-    its reservation. Only a blocking limit at the provider caps actual charges.
-13. **Fail closed on doubt.** Turns are admitted one at a time under one lock. A stored limit
-    that cannot be read blocks new turns. An emergency stop stops turns even if the pause
-    cannot be saved, and a turn admitted while one runs. The host configuration is the outer
-    bound: an administrator can only tighten.
-14. **Everyone signs in; nobody registers.** One sign-in page, one 12-hour HttpOnly,
-    SameSite=Strict session (`Secure` on HTTPS); the account's status is read on every request,
-    so disabling or revoking takes effect at once. An administrator creates regular users and
-    the server makes each password, shown once. Administrators are created and reset on the
-    host only: no route changes a role or touches an administrator, which rules out lockout
-    and escalation with one rule. Chats from the anonymous period are kept, unreachable, and
-    never given to another account. Cost: no self-service reset, no e-mail, no SSO.
-15. **The control center is seven screens in the same app** (Users, Skills and Model Routing
-    added by the owner's briefs to the four the reference names) and shows turn records, never
-    message content. Three money figures stay apart: estimated, agent-reported, charged.
-16. **Attachments live in PostgreSQL** and are copied into the workspace at turn start. Works
-    for every agent; images are not also sent to the model as image input.
-17. **A sandbox lives 60 minutes after its last turn began;** then a new, empty one is made.
-    The conversation is kept, files are not.
-18. **Time is measured on the API's clock; waiting for the user is kept apart** and is not
-    working time. No key is held while a turn waits.
-19. **A small warm pool, one per destination.** Two sandboxes (0 to 4) per provider with a
-    key are made ahead of time, with that provider's egress rule and nothing else: no key, no
-    file, no agent. A claim deletes its row in the statement that selects it (`for update skip
-    locked`), so one sandbox goes to one chat and none comes back. Rows are in PostgreSQL, so
-    a restart finds them; labelled sandboxes nothing records are removed after 90 s. Paused
-    or emergency-stopped, it is emptied and not refilled. Any doubt falls back to creating one
-    (6 s). Cost: 75 MB per idle sandbox. Not started ahead: the agent, which needs the
-    chat's session and a stored key. Two upstream waits are shortened by their own settings.
-20. **Plain SQL migrations and `pg`, no ORM.** OpenCode's title request is off; its five
-    automatic retries cannot be switched off and are bounded by the deadline and reservation.
+1. **Harness 1.0.x; three agents.** Claude Code (Anthropic), OpenCode (either provider) and
+   Codex (OpenAI) run through the pinned AI SDK harness adapters, their bridges baked into the
+   sandbox image. One typed catalog says which agent runs which model and which settings each
+   adapter really has; a setting an adapter lacks is refused, never dropped.
+2. **Keys never enter the sandbox.** It holds a placeholder; the sidecar adds the key only on
+   `POST` to one path of one fixed host, only while a turn works. Egress is default-deny.
+   Limit: code in a sandbox can spend the key at a bounded rate during a turn.
+3. **Provider keys are stored encrypted, or come from the environment.** AES-256-GCM, with
+   the provider's id bound in, under a master key that lives on the host and not in the
+   database. A stored key wins; the environment key stays as the bootstrap. No API, log or audit
+   row returns a key. Destinations are fixed in code: an administrator cannot name a URL, so
+   there is nothing to point at an internal address. Cost: one API process holds the keys in
+   memory; rotating the master key has no procedure yet.
+4. **One mechanism for fallback, switching and resume:** a new sandbox for the destination, the
+   chat's files copied in, a new agent session told what was said. Native sessions are never
+   moved or saved, because nothing shows they are portable. The archive is packed and unpacked
+   by `tar` inside sandboxes; the host only checks bytes (size, entry kinds, paths, nothing
+   stored beneath a link, hash). The old sandbox loses its credential first and is removed last.
+   Cost: every change of agent, model or provider costs a sandbox start, and the new session
+   knows the text of the conversation, not the old one's tool history.
+5. **Fallback happens only on evidence.** An administrator lists the chain, across agents and
+   providers. It is used before anything is sent, or after a provider outage when the stream
+   was silent *and* the workspace has the same fingerprint as before the attempt. Otherwise the
+   turn ends with what it produced. Each attempt holds its own reservation inside one deadline.
+   The breaker state is written through to Redis. With a chain, the agent's own repeats are off.
+6. **Idle sandboxes are saved, verified, then stopped.** The workspace goes to S3-compatible
+   object storage, is read back and compared with its hash, and only then is the sandbox
+   removed. Two versions are kept; a failed save keeps the sandbox; a turn and a save exclude
+   each other on the chat's row lock. A damaged copy fails the turn safely; only the owner can
+   choose to start empty. Cost: without object storage, files are lost after 60 minutes.
+7. **Previews come only through an authenticated gateway on their own origin.** A second
+   listener serves `<160-bit capability>.<preview domain>`; every request and WebSocket
+   re-checks the capability, the session it was issued to, the account and chat ownership; the
+   target is derived on the server. The sandbox never sees the app's cookie. Limit: on one
+   machine the sandbox ports stay published on loopback, so a local process can still reach them.
+8. **Skills are versioned bundles an administrator approves; rules pick them, not a model.**
+   Up to 64 text files and 4 MiB, so a full package with data and scripts fits. Scripts run
+   only in the sandbox, with its Python 3.13, its network policy and no credential. A turn
+   records what was provisioned and, separately, what a tool call was seen to use.
+9. **One turn lifecycle, owned by the server.** A turn outlives the browser; events go to a
+   bounded Redis stream; PostgreSQL is the record. Cost: one API process.
+10. **The spending limit is bookkeeping, not a cap.** A fixed amount is reserved before each
+    attempt; the application stops *starting* turns at its limit. Only the provider caps charges.
+11. **Fail closed on doubt.** One admission lock; an unreadable limit blocks turns; an emergency
+    stop works even if it cannot be saved; an administrator can only tighten the host's bounds.
+12. **Everyone signs in; nobody registers.** Administrators are made on the host only. The
+    control center shows records and actions, never message content or chat titles.
+13. **Plain SQL migrations, exact dependency versions, images pinned by digest.**
 
-21. **Fallback is off until an administrator lists one, and never replays work** (replaces
-    "no automatic switch"). Only another model of the same agent and provider qualifies: a
-    sandbox reaches one provider and a session is not portable. It is used before anything is
-    sent, or when the provider answers with an outage status and the turn has produced nothing.
-    After any output, stop, refusal or unknown failure the turn ends with its partial reply.
-    Each attempt holds its own reservation; requested and effective model are recorded. The
-    per-model breaker is in memory. Cost: no cross-provider rescue.
-22. **Two routed operations, because there are two:** a chat turn and a playground turn. What
-    an agent does inside a turn uses that one model. Effort, answer size and the agent's own
-    repeats are passed only where the adapter has a setting; elsewhere they are refused, never
-    dropped (OpenCode: effort only).
-23. **Skills are versioned, hashed text an administrator approves; rules pick them, not a
-    model.** Activating an older version is the rollback. The harness's own `skills` setting
-    writes them into the sandbox as its user; nothing of a skill runs on the host.
+**Not built.** More than one API process; self-service accounts; Google and OpenRouter (the
+provider list is a typed table, nothing pretends to support them); master-key rotation; moving
+an agent's native session; a hosted deployment.
 
-**Cut.** Codex; stopping idle sandboxes and restoring them from object storage;
-more than one API process; self-service accounts; charts; a per-chat cost total and cache
-tokens in the chat view; deleting a sandbox from the control center; a cloud deployment document.
+**With another week.** Sandbox ports unreachable from the host except through the gateway;
+running turns in Redis so the API can scale out; real sandboxes in CI; a live OpenAI run.
 
-**With another week.** Starting the agent before the first message; snapshot and restore of `/workspace`; running
-turns and rate limits in Redis so the API can scale out; previews on their own domain; real
-sandboxes in CI on native Linux; Codex.
-
-**Platform.** Verified only on Docker Desktop for Windows. OpenSandbox's Docker runtime has no
-access tokens for previews, so they are protected only by binding to loopback.
+**Platform.** Verified only on Docker Desktop for Windows, with scripted providers; the live
+run so far is Claude Code on Anthropic.

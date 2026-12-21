@@ -220,6 +220,44 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   skill imported into the product's own registry (its `SKILL.md` only). No other packaged
   skill was run. The Security QA service was not used.
 
+## Batch B (providers, cross-agent fallback, Codex, snapshots, preview gateway, full skills, operations)
+
+- Claude Code wrote the design, the shared contracts, the turn-lifecycle and runner changes,
+  the workspace archive, the object-store client, the idle lifecycle, the real-sandbox tests
+  and these documents, and made the commits. No paid model request was made and no security
+  scan was started.
+- **Measured before designed, again.** Before any Codex code, a throwaway run in a real sandbox
+  against the scripted provider showed what the pinned Codex adapter does: one `POST
+  /v1/responses` per step with the key added by the egress broker, its own sandbox switched off
+  by the adapter (so the container is the boundary), the shell tool's name and shape, and the
+  skills directory. Its outage wording was learnt later from a failing test and added to the
+  error classifier. What it found is asserted by `codex.integration.test.ts`.
+- An advisor model reviewed the plan at the start. Followed: prove Codex first; rebuild the
+  sandbox image once; make the workspace archive the one foundation for fallback, switching and
+  restore; fall back only on evidence; keep the core turn files in one pair of hands.
+- **Five subagents worked in parallel, each with its own files and a written contract:**
+  provider keys and their screen; the preview gateway; full skill bundles and the import
+  command; the operations sections of the control center and the password-reset test; the
+  chat-side switcher, usage line and routing screen. They were allowed type-checks, lint, unit
+  tests and their own database test file under a shared lock; none ran real sandboxes, a
+  browser or the whole suite, and none committed. Each reported what it did not run.
+- **What Claude Code did with their work:** wired the provider registry into turn admission and
+  the warm pool; added the lifecycle status and idle "touch" to the workspace and preview
+  code; closed a stale read one subagent reported (a chat's agent could change between the read
+  and the admission lock); blanked the master key in the security-test target as another
+  suggested; then ran everything they could not.
+- **Found by real-sandbox tests, not by reading:** the archive's own root entry was counted as
+  a file, which would have failed every restore; a workspace with a link to outside it (a
+  virtual environment makes one) could not be moved at all, so links are now accepted as inert
+  names and anything stored *beneath* a link is refused instead; Claude Code repeated a failing
+  request for minutes before the host could fall back to Codex, so its repeats are switched off
+  when a chain exists; Codex's outage was recorded as an unknown failure; the turn list did not
+  say why a turn failed.
+- Skills: the installed `ui-ux-pro-max` skill was not run in this batch. It was imported whole
+  into the product's own registry, and its search script was executed inside a product sandbox
+  (see CURRENT_STATE.md). No other packaged skill was used. The Browser QA service and the
+  Security QA service were not used.
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of
