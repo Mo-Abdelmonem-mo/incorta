@@ -15,15 +15,26 @@ RUN apt-get update \
 COPY isolation.toml /etc/opensandbox/isolation.toml
 ENV EXECD_ISOLATION_CONFIG=/etc/opensandbox/isolation.toml
 
+# The runtime's command daemon keeps a finished command's event stream open for 200 ms by
+# default, so that a network-policy change made by the command can reach the egress sidecar
+# before the caller goes on. Here the policy is fixed when the sandbox is created and nothing
+# changes it, and every event has been written before the wait begins, so most of the wait is
+# idle time: about ten times at the start of an agent and four times before every later turn.
+# A short margin is kept. This is the daemon's own documented setting, not a patch.
+ENV EXECD_API_GRACE_SHUTDOWN=20ms
+
 USER node
 ENV HOME=/home/node
 WORKDIR /home/node/.ai-sdk-harness
 
-# Bridge recipes exported from the pinned harness packages by `pnpm sandbox:build`.
+# What the pinned harness prepares in a sandbox before an agent can start, produced by its own
+# template API in `pnpm sandbox:build`: the files it writes, the commands it runs (prepare.sh)
+# and the markers that tell it this was done. With the markers in the image, an agent's first
+# turn does not install its dependencies again; this build fails if any command does.
 COPY --chown=node:node .bootstrap/ ./
-RUN for dir in .harness-bootstrap/*/; do \
-      (cd "$dir" && pnpm install --frozen-lockfile --store-dir .pnpm-store) || exit 1; \
-    done \
+RUN sh ./prepare.sh \
+ && rm ./prepare.sh \
+ && ls .harness-bootstrap/claude-code/.bootstrap-*.ok .harness-bootstrap/opencode/.bootstrap-*.ok \
  && .harness-bootstrap/claude-code/node_modules/.bin/claude --version \
  && .harness-bootstrap/opencode/node_modules/.bin/opencode --version
 
