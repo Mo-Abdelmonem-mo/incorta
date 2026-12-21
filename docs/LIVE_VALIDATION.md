@@ -78,13 +78,13 @@ pnpm admin:create you@example.com         # hidden password prompt
 
 ## Running it
 
-In a second terminal (PowerShell 7 shown; the password is read from the environment and never
-printed):
+In a second terminal (Windows PowerShell; the password is typed at a hidden prompt, read from
+the environment by the run and never printed):
 
 ```powershell
 $env:LIVE_PROVIDER_TESTS = "I-approve-paid-requests"
 $env:LIVE_ADMIN_EMAIL = "you@example.com"
-$env:LIVE_ADMIN_PASSWORD = Read-Host -MaskInput "Admin password"
+$env:LIVE_ADMIN_PASSWORD = [Net.NetworkCredential]::new("", (Read-Host -AsSecureString "Admin password")).Password
 pnpm test:live
 ```
 

@@ -140,6 +140,16 @@ async function isOffered(visitor: Page, pair: Pair): Promise<boolean> {
 /** The value under a label in the overview's figures. */
 const figure = async (page: Page, label: string): Promise<string> => (await page.locator(`dt:text-is("${label}") + dd`).first().innerText()).trim();
 
+/**
+ * What must happen whatever becomes of the test: the application is given back as it was found
+ * and the record of the turns that ran is written. Playwright awaits this hook after a
+ * timeout too, which it does not do for a `finally` in the test body.
+ */
+let conclude: (() => Promise<void>) | undefined;
+test.afterEach(async () => {
+  await conclude?.();
+});
+
 test('walks through the workspace and the control center, and records what each scenario showed', async ({ page, browser }) => {
   test.setTimeout(LIVE ? 40 * 60_000 : 30 * 60_000);
   const startedAt = new Date().toISOString();
@@ -181,6 +191,23 @@ test('walks through the workspace and the control center, and records what each 
     });
   };
 
+  /** Set once the administrator is signed in: from then on the run may have changed a switch. */
+  let touched = false;
+  /** Puts back the two things this run switches: new turns allowed, and the pair it takes out of use. Says so loudly if it cannot. */
+  const restore = async (): Promise<void> => {
+    if (!touched || session.admin === undefined) return;
+    const calls: Array<[string, string, unknown]> = [
+      ['new turns may be left PAUSED', '/api/admin/pause', { paused: false }],
+      [`${SWITCHED.agent} with ${SWITCHED.model} may be left SWITCHED OFF`, '/api/admin/access', { agentId: SWITCHED.agentId, modelId: SWITCHED.modelId, enabled: true }],
+    ];
+    for (const [consequence, path, data] of calls) {
+      const ok = await session.admin.request.put(path, { data }).then((response) => response.ok(), () => false);
+      if (!ok) {
+        console.error(`RESTORE FAILED: ${consequence}. Check Limits & Security and Agents & Models in the control center.`);
+        results.push({ id: 'restore', name: 'The application is given back as it was found', status: 'FAIL', note: consequence, ms: null, measurements: {} });
+      }
+    }
+  };
   const adminPage = (): Page => {
     if (session.admin === undefined) throw new NotRun('the administrator is not signed in');
     return session.admin;
@@ -549,9 +576,8 @@ test('walks through the workspace and the control center, and records what each 
         await expect(control.getByText(`${SWITCHED.agent} \u00b7 ${SWITCHED.model} is offered again.`)).toBeVisible();
         expect(await isOffered(visitor, SWITCHED), 'offered after').toBe(true);
       } finally {
-        // It was on before (checked above, and in the live precheck): never leave it off.
-        await control.request.put('/api/admin/access', { data: { agentId: SWITCHED.agentId, modelId: SWITCHED.modelId, enabled: true } });
         await visitorContext.close();
+        await restore();
       }
       return `${SWITCHED.agent} with ${SWITCHED.model}`;
     });
@@ -569,6 +595,9 @@ test('walks through the workspace and the control center, and records what each 
           if (LIVE && ENDED.has(now.status)) throw new Inconclusive('the answer finished before the administrator could stop it');
           throw new Error(`The overview did not list the running turn (the turn is ${now.status}).`);
         }
+        // The stop is for every account. It goes ahead only if this run's turn is the only one running.
+        const others = (await getJson<Overview>(control, '/api/admin/overview?days=7')).activeTurns.filter((turn) => turn.chatId !== sent.chatId);
+        if (others.length > 0) throw new NotRun(`${others.length} other turn(s) are running, and an emergency stop would end them too`);
         await openAdminScreen(control, 'Limits & Security');
         await control.getByRole('button', { name: 'Emergency stop' }).click();
         const dialog = control.getByRole('alertdialog', { name: 'Stop every running turn?' });
@@ -597,7 +626,7 @@ test('walks through the workspace and the control center, and records what each 
         await control.getByRole('button', { name: 'Resume new turns' }).click();
         await expect(control.getByText('New turns are allowed')).toBeVisible();
       } finally {
-        await control.request.put('/api/admin/pause', { data: { paused: false } });
+        await restore();
       }
       return '';
     });
@@ -674,6 +703,7 @@ test('walks through the workspace and the control center, and records what each 
       getJson<Overview>(admin, '/api/admin/overview?days=7'),
     ]);
     totals['before'] = { totals: overview.totals, providers: overview.providers };
+    touched = true;
     const problems: string[] = [];
     if (limits.paused) problems.push('New turns are paused. Resume them in Limits & Security first.');
     if (limits.damaged.length > 0) problems.push('A stored setting cannot be read, so no turn can start.');
@@ -699,6 +729,8 @@ test('walks through the workspace and the control center, and records what each 
       } else usable.add(provider.id);
     }
     console.log(`Reservation per turn ${formatUsd(reservation)}, longest turn ${limits.limits.maxTurnSeconds} s, turns running at once ${limits.limits.maxActiveTurns}.`);
+    if (LIVE && overview.activeTurns.length > 0) problems.push(`${overview.activeTurns.length} turn(s) are running on this application; the emergency-stop step would end them.`);
+    if (LIVE && overview.paused) problems.push('New turns are paused on this application.');
     for (const pair of [CLAUDE_CODE_HAIKU, OPENCODE_MINI, OPENCODE_HAIKU, SWITCHED]) {
       const enabled = catalog.models.find((model) => model.id === pair.modelId)?.agents.find((agent) => agent.agentId === pair.agentId)?.enabled;
       if (enabled !== true) problems.push(`${pair.agent} with ${pair.model} is switched off or not in the catalog.`);
@@ -712,6 +744,30 @@ test('walks through the workspace and the control center, and records what each 
       problems,
     });
     return problems;
+  };
+
+  let concluded = false;
+  conclude = async () => {
+    if (concluded) return;
+    concluded = true;
+    await restore();
+    record('12', 'backend restart', 'NOT RUN', 'manual step, see docs', null, {});
+    const perProvider: Record<string, number> = {};
+    for (const turn of turns) perProvider[turn.provider] = (perProvider[turn.provider] ?? 0) + 1;
+    const path = writeEvidence({
+      mode: MODE,
+      provider: LIVE ? 'real model providers, paid requests' : 'scripted local stand-in: not evidence of a live provider integration',
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      precheck: preflight,
+      scenarios: results,
+      turnsStarted: { total: turns.length, ...perProvider },
+      turns,
+      usageLinesAtEnd,
+      appTotals: totals,
+    });
+    console.log(`Evidence written to ${path}`);
+    await session.context?.close();
   };
 
   try {
@@ -738,23 +794,7 @@ test('walks through the workspace and the control center, and records what each 
       }
     }
   } finally {
-    record('12', 'backend restart', 'NOT RUN', 'manual step, see docs', null, {});
-    const perProvider: Record<string, number> = {};
-    for (const turn of turns) perProvider[turn.provider] = (perProvider[turn.provider] ?? 0) + 1;
-    const path = writeEvidence({
-      mode: MODE,
-      provider: LIVE ? 'real model providers, paid requests' : 'scripted local stand-in: not evidence of a live provider integration',
-      startedAt,
-      finishedAt: new Date().toISOString(),
-      precheck: preflight,
-      scenarios: results,
-      turnsStarted: { total: turns.length, ...perProvider },
-      turns,
-      usageLinesAtEnd,
-      appTotals: totals,
-    });
-    console.log(`Evidence written to ${path}`);
-    await session.context?.close();
+    await conclude();
   }
 
   expect(results.filter((result) => result.status === 'FAIL').map((result) => `${result.id} ${result.name}: ${result.note}`)).toEqual([]);

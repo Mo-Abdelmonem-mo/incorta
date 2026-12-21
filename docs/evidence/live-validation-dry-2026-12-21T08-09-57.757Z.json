@@ -1,8 +1,8 @@
 {
   "mode": "dry",
   "provider": "scripted local stand-in: not evidence of a live provider integration",
-  "startedAt": "2026-12-21T07:47:58.728Z",
-  "finishedAt": "2026-12-21T07:51:07.579Z",
+  "startedAt": "2026-12-21T08:06:53.060Z",
+  "finishedAt": "2026-12-21T08:09:57.757Z",
   "precheck": {
     "providers": {
       "anthropic": {
@@ -42,10 +42,10 @@
       "name": "New chat, agent and model picked, streamed answer",
       "status": "PASS",
       "note": "Claude Code with Claude Haiku 5.5",
-      "ms": 17198,
+      "ms": 16605,
       "measurements": {
-        "msToSandboxReadyPill": 8137,
-        "msToFirstText": 16059,
+        "msToSandboxReadyPill": 6505,
+        "msToFirstText": 15602,
         "sawSandboxStarting": true,
         "reasoningPartShown": false,
         "method": "Browser clock, from the click on Send (includes creating the chat). The pill follows a status request every 1.5 s."
@@ -56,7 +56,7 @@
       "name": "Tool calls, the file in the tree and the viewer, the page in the preview",
       "status": "PASS",
       "note": "",
-      "ms": 18839,
+      "ms": 17633,
       "measurements": {
         "toolCallsShown": 2,
         "toolCallsDone": 2,
@@ -76,7 +76,7 @@
       "name": "Follow-up that needs the earlier turns, on the same sandbox",
       "status": "PASS",
       "note": "dry mode shows a second answer on the same sandbox; the recall itself needs a model",
-      "ms": 1841,
+      "ms": 1853,
       "measurements": {
         "sawSandboxStarting": false,
         "sandboxCreatedForThisTurn": false
@@ -87,7 +87,7 @@
       "name": "Refresh while the answer streams",
       "status": "PASS",
       "note": "",
-      "ms": 84978,
+      "ms": 84840,
       "measurements": {
         "charactersSeenWhileResumed": 1359,
         "charactersInTheEnd": 1359
@@ -98,7 +98,7 @@
       "name": "Stop keeps the partial answer",
       "status": "PASS",
       "note": "",
-      "ms": 3134,
+      "ms": 2935,
       "measurements": {
         "charactersKept": 5
       }
@@ -108,9 +108,9 @@
       "name": "The agent asks a question, the answer is given inline, the turn continues",
       "status": "PASS",
       "note": "",
-      "ms": 3151,
+      "ms": 3096,
       "measurements": {
-        "waitedForAnswerMs": 1260
+        "waitedForAnswerMs": 1261
       }
     },
     {
@@ -118,7 +118,7 @@
       "name": "A text file and an image attached to a message",
       "status": "PASS",
       "note": "",
-      "ms": 3278,
+      "ms": 2716,
       "measurements": {}
     },
     {
@@ -126,7 +126,7 @@
       "name": "A turn the provider refuses is shown as failed",
       "status": "PASS",
       "note": "",
-      "ms": 18647,
+      "ms": 17877,
       "measurements": {}
     },
     {
@@ -142,10 +142,10 @@
       "name": "OpenCode with an Anthropic model",
       "status": "PASS",
       "note": "OpenCode with Claude Haiku 5.5",
-      "ms": 16066,
+      "ms": 16202,
       "measurements": {
-        "msToSandboxReadyPill": 8090,
-        "msToFirstText": 15591,
+        "msToSandboxReadyPill": 8052,
+        "msToFirstText": 15287,
         "sawSandboxStarting": true,
         "reasoningPartShown": false,
         "method": "Browser clock, from the click on Send (includes creating the chat). The pill follows a status request every 1.5 s."
@@ -156,7 +156,7 @@
       "name": "Administrator switches a model off for new chats and on again",
       "status": "PASS",
       "note": "OpenCode with Claude Sonnet 5.5",
-      "ms": 1640,
+      "ms": 1443,
       "measurements": {}
     },
     {
@@ -164,7 +164,7 @@
       "name": "Emergency stop ends a running turn, the user sees new turns paused, then resume",
       "status": "PASS",
       "note": "",
-      "ms": 3051,
+      "ms": 2897,
       "measurements": {
         "adminMessage": "Emergency stop done: 1 running turn was stopped. New turns stay paused until you resume them.",
         "turnsInChatAfterRefusal": 6
@@ -175,7 +175,7 @@
       "name": "Overview shows the usage figures",
       "status": "PASS",
       "note": "",
-      "ms": 191,
+      "ms": 146,
       "measurements": {
         "turnsShown": "10"
       }
@@ -185,7 +185,7 @@
       "name": "Every turn of this run has its usage line",
       "status": "PASS",
       "note": "",
-      "ms": 2843,
+      "ms": 2672,
       "measurements": {
         "turnsEnded": 10,
         "turnsWithALine": 10,
@@ -214,15 +214,15 @@
       "provider": "anthropic",
       "status": "completed",
       "browserMs": {
-        "sandboxReadyPill": 8137,
-        "firstText": 16059,
-        "finished": 16595
+        "sandboxReadyPill": 6505,
+        "firstText": 15602,
+        "finished": 16122
       },
       "displayed": {
-        "text": "This turn: Active 16.0 s First output 15.9 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "text": "This turn: Active 15.5 s First output 15.4 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
         "ending": null,
-        "active": "16.0 s",
-        "firstOutput": "15.9 s",
+        "active": "15.5 s",
+        "firstOutput": "15.4 s",
         "tokensIn": "12",
         "tokensOut": "7",
         "estimatedCost": "< $0.0001"
@@ -234,10 +234,10 @@
         "cacheWriteTokens": 0,
         "usageCostMicroUsd": 24,
         "chargedMicroUsd": 500000,
-        "activeMs": 15970.615,
+        "activeMs": 15504.622,
         "waitingMs": 0,
-        "firstOutputMs": 15877,
-        "sandboxReadyMs": 6112,
+        "firstOutputMs": 15386,
+        "sandboxReadyMs": 5936,
         "sandboxCreated": true
       }
     },
@@ -251,13 +251,13 @@
       "browserMs": {
         "sandboxReadyPill": null,
         "firstText": null,
-        "finished": 17632
+        "finished": 16510
       },
       "displayed": {
-        "text": "This turn: Active 17.0 s First output 16.8 s Tokens 36 in, 21 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "text": "This turn: Active 16.3 s First output 16.0 s Tokens 36 in, 21 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
         "ending": null,
-        "active": "17.0 s",
-        "firstOutput": "16.8 s",
+        "active": "16.3 s",
+        "firstOutput": "16.0 s",
         "tokensIn": "36",
         "tokensOut": "21",
         "estimatedCost": "< $0.0001"
@@ -269,10 +269,10 @@
         "cacheWriteTokens": 0,
         "usageCostMicroUsd": 71,
         "chargedMicroUsd": 500000,
-        "activeMs": 17027.417,
+        "activeMs": 16271.277,
         "waitingMs": 0,
-        "firstOutputMs": 16791,
-        "sandboxReadyMs": 6392,
+        "firstOutputMs": 16011,
+        "sandboxReadyMs": 6247,
         "sandboxCreated": true
       }
     },
@@ -286,13 +286,13 @@
       "browserMs": {
         "sandboxReadyPill": null,
         "firstText": null,
-        "finished": 1644
+        "finished": 1617
       },
       "displayed": {
-        "text": "This turn: Active 1.3 s First output 1.2 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "text": "This turn: Active 1.4 s First output 1.3 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
         "ending": null,
-        "active": "1.3 s",
-        "firstOutput": "1.2 s",
+        "active": "1.4 s",
+        "firstOutput": "1.3 s",
         "tokensIn": "12",
         "tokensOut": "7",
         "estimatedCost": "< $0.0001"
@@ -304,10 +304,10 @@
         "cacheWriteTokens": 0,
         "usageCostMicroUsd": 24,
         "chargedMicroUsd": 500000,
-        "activeMs": 1327.103,
+        "activeMs": 1358.918,
         "waitingMs": 0,
-        "firstOutputMs": 1213,
-        "sandboxReadyMs": 68,
+        "firstOutputMs": 1274,
+        "sandboxReadyMs": 80,
         "sandboxCreated": false
       }
     },
@@ -320,8 +320,8 @@
       "status": "completed",
       "browserMs": {
         "sandboxReadyPill": null,
-        "firstText": 2154,
-        "finished": 84482
+        "firstText": 2155,
+        "finished": 84426
       },
       "displayed": {
         "text": "This turn: Active 1 m 24 s First output 2.1 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
@@ -339,10 +339,10 @@
         "cacheWriteTokens": 0,
         "usageCostMicroUsd": 24,
         "chargedMicroUsd": 500000,
-        "activeMs": 84245.266,
+        "activeMs": 84206.973,
         "waitingMs": 0,
-        "firstOutputMs": 2056,
-        "sandboxReadyMs": 64,
+        "firstOutputMs": 2071,
+        "sandboxReadyMs": 65,
         "sandboxCreated": false
       }
     },
@@ -355,14 +355,14 @@
       "status": "cancelled",
       "browserMs": {
         "sandboxReadyPill": null,
-        "firstText": 2261,
-        "finished": 2824
+        "firstText": 2146,
+        "finished": 2697
       },
       "displayed": {
-        "text": "This turn: Stopped Active 2.2 s First output 2.1 s",
+        "text": "This turn: Stopped Active 2.1 s First output 2.0 s",
         "ending": "Stopped",
-        "active": "2.2 s",
-        "firstOutput": "2.1 s",
+        "active": "2.1 s",
+        "firstOutput": "2.0 s",
         "tokensIn": null,
         "tokensOut": null,
         "estimatedCost": null
@@ -374,10 +374,10 @@
         "cacheWriteTokens": null,
         "usageCostMicroUsd": null,
         "chargedMicroUsd": 500000,
-        "activeMs": 2236.594,
+        "activeMs": 2120.192,
         "waitingMs": 0,
-        "firstOutputMs": 2076,
-        "sandboxReadyMs": 78,
+        "firstOutputMs": 2011,
+        "sandboxReadyMs": 66,
         "sandboxCreated": false
       }
     },
@@ -391,13 +391,13 @@
       "browserMs": {
         "sandboxReadyPill": null,
         "firstText": null,
-        "finished": 3122
+        "finished": 3073
       },
       "displayed": {
-        "text": "This turn: Active 1.4 s First output 2.6 s Tokens 32 in, 37 out (as reported) est. $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "text": "This turn: Active 1.3 s First output 2.5 s Tokens 32 in, 37 out (as reported) est. $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
         "ending": null,
-        "active": "1.4 s",
-        "firstOutput": "2.6 s",
+        "active": "1.3 s",
+        "firstOutput": "2.5 s",
         "tokensIn": "32",
         "tokensOut": "37",
         "estimatedCost": "$0.0001"
@@ -409,9 +409,9 @@
         "cacheWriteTokens": 0,
         "usageCostMicroUsd": 109,
         "chargedMicroUsd": 500000,
-        "activeMs": 1399.506,
-        "waitingMs": 1260,
-        "firstOutputMs": 2588,
+        "activeMs": 1344.506,
+        "waitingMs": 1261,
+        "firstOutputMs": 2538,
         "sandboxReadyMs": 66,
         "sandboxCreated": false
       }
@@ -426,13 +426,13 @@
       "browserMs": {
         "sandboxReadyPill": null,
         "firstText": null,
-        "finished": 2143
+        "finished": 1574
       },
       "displayed": {
-        "text": "This turn: Active 1.6 s First output 1.5 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "text": "This turn: Active 1.5 s First output 1.4 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
         "ending": null,
-        "active": "1.6 s",
-        "firstOutput": "1.5 s",
+        "active": "1.5 s",
+        "firstOutput": "1.4 s",
         "tokensIn": "12",
         "tokensOut": "7",
         "estimatedCost": "< $0.0001"
@@ -444,10 +444,10 @@
         "cacheWriteTokens": 0,
         "usageCostMicroUsd": 24,
         "chargedMicroUsd": 500000,
-        "activeMs": 1618.213,
+        "activeMs": 1505.188,
         "waitingMs": 0,
-        "firstOutputMs": 1523,
-        "sandboxReadyMs": 69,
+        "firstOutputMs": 1429,
+        "sandboxReadyMs": 56,
         "sandboxCreated": false
       }
     },
@@ -461,12 +461,12 @@
       "browserMs": {
         "sandboxReadyPill": null,
         "firstText": null,
-        "finished": 18184
+        "finished": 17551
       },
       "displayed": {
-        "text": "This turn: Failed Active 18.0 s",
+        "text": "This turn: Failed Active 17.2 s",
         "ending": "Failed",
-        "active": "18.0 s",
+        "active": "17.2 s",
         "firstOutput": null,
         "tokensIn": null,
         "tokensOut": null,
@@ -479,10 +479,10 @@
         "cacheWriteTokens": null,
         "usageCostMicroUsd": null,
         "chargedMicroUsd": 500000,
-        "activeMs": 18032.383,
+        "activeMs": 17179.736,
         "waitingMs": 0,
         "firstOutputMs": null,
-        "sandboxReadyMs": 6362,
+        "sandboxReadyMs": 6833,
         "sandboxCreated": true
       }
     },
@@ -494,15 +494,15 @@
       "provider": "anthropic",
       "status": "completed",
       "browserMs": {
-        "sandboxReadyPill": 8090,
-        "firstText": 15591,
-        "finished": 15601
+        "sandboxReadyPill": 8052,
+        "firstText": 15287,
+        "finished": 15818
       },
       "displayed": {
-        "text": "This turn: Active 15.4 s First output 15.3 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "text": "This turn: Active 15.3 s First output 15.2 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
         "ending": null,
-        "active": "15.4 s",
-        "firstOutput": "15.3 s",
+        "active": "15.3 s",
+        "firstOutput": "15.2 s",
         "tokensIn": "12",
         "tokensOut": "7",
         "estimatedCost": "< $0.0001"
@@ -514,10 +514,10 @@
         "cacheWriteTokens": 0,
         "usageCostMicroUsd": 24,
         "chargedMicroUsd": 500000,
-        "activeMs": 15371.911,
+        "activeMs": 15298.964,
         "waitingMs": 0,
-        "firstOutputMs": 15347,
-        "sandboxReadyMs": 6213,
+        "firstOutputMs": 15154,
+        "sandboxReadyMs": 6241,
         "sandboxCreated": true
       }
     },
@@ -530,8 +530,8 @@
       "status": "cancelled",
       "browserMs": {
         "sandboxReadyPill": null,
-        "firstText": 2190,
-        "finished": 2501
+        "firstText": 2174,
+        "finished": 2463
       },
       "displayed": {
         "text": "This turn: Stopped Active 2.4 s First output 2.0 s",
@@ -549,32 +549,32 @@
         "cacheWriteTokens": null,
         "usageCostMicroUsd": null,
         "chargedMicroUsd": 500000,
-        "activeMs": 2374.302,
+        "activeMs": 2355.594,
         "waitingMs": 0,
-        "firstOutputMs": 2019,
-        "sandboxReadyMs": 64,
+        "firstOutputMs": 2025,
+        "sandboxReadyMs": 83,
         "sandboxCreated": false
       }
     }
   ],
   "usageLinesAtEnd": {
     "A": [
-      "This turn: Active 16.0 s First output 15.9 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Active 15.5 s First output 15.4 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
       "This turn: Active 1 m 24 s First output 2.1 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
-      "This turn: Stopped Active 2.2 s First output 2.1 s",
-      "This turn: Active 1.4 s First output 2.6 s Tokens 32 in, 37 out (as reported) est. $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
-      "This turn: Active 1.6 s First output 1.5 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Stopped Active 2.1 s First output 2.0 s",
+      "This turn: Active 1.3 s First output 2.5 s Tokens 32 in, 37 out (as reported) est. $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Active 1.5 s First output 1.4 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
       "This turn: Stopped Active 2.4 s First output 2.0 s"
     ],
     "B": [
-      "This turn: Active 17.0 s First output 16.8 s Tokens 36 in, 21 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
-      "This turn: Active 1.3 s First output 1.2 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill."
+      "This turn: Active 16.3 s First output 16.0 s Tokens 36 in, 21 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Active 1.4 s First output 1.3 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill."
     ],
     "F": [
-      "This turn: Failed Active 18.0 s"
+      "This turn: Failed Active 17.2 s"
     ],
     "D": [
-      "This turn: Active 15.4 s First output 15.3 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill."
+      "This turn: Active 15.3 s First output 15.2 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill."
     ]
   },
   "appTotals": {
@@ -622,9 +622,9 @@
       "Budget row: Anthropic": "Anthropic $5.00 $500.00 $495.00",
       "Budget row: OpenAI": "OpenAI $0.00 $0.00 $0.00",
       "Latency p50: First output": "2.1 s",
-      "Latency p50: Sandbox cold start": "6.3 s",
-      "Latency p50: Sandbox warm reattach": "67 ms",
-      "Latency p50: Active time": "8.9 s"
+      "Latency p50: Sandbox cold start": "6.2 s",
+      "Latency p50: Sandbox warm reattach": "66 ms",
+      "Latency p50: Active time": "8.8 s"
     },
     "period": "Last 7 days on this server, every account; budgets are all time.",
     "after": {
@@ -642,13 +642,13 @@
         "chargedMicroUsd": 5000000
       },
       "latency": {
-        "firstOutputP50": 2076,
-        "firstOutputP95": 16425.4,
-        "sandboxColdP50": 6287.5,
-        "sandboxColdP95": 6387.5,
-        "sandboxWarmP50": 67,
-        "activeP50": 8873.1065,
-        "activeP95": 54449.46864999993
+        "firstOutputP50": 2071,
+        "firstOutputP95": 15761,
+        "sandboxColdP50": 6244,
+        "sandboxColdP95": 6745.099999999999,
+        "sandboxWarmP50": 66,
+        "activeP50": 8827.278999999999,
+        "activeP95": 54044.71634999993
       },
       "providers": [
         {
@@ -680,13 +680,13 @@
           "usageCostMicroUsd": 276,
           "reportedCostMicroUsd": 147,
           "chargedMicroUsd": 4500000,
-          "firstOutputP50": 2066,
-          "firstOutputP95": 16471.1,
-          "sandboxColdP50": 6362,
-          "sandboxColdP95": 6389,
-          "sandboxWarmP50": 67,
-          "activeP50": 2374.302,
-          "activeP95": 57760.11279999998
+          "firstOutputP50": 2048,
+          "firstOutputP95": 15792.25,
+          "sandboxColdP50": 6247,
+          "sandboxColdP95": 6774.4,
+          "sandboxWarmP50": 66,
+          "activeP50": 2355.594,
+          "activeP95": 57396.078199999974
         },
         {
           "agentId": "opencode",
@@ -703,13 +703,13 @@
           "usageCostMicroUsd": 24,
           "reportedCostMicroUsd": 0,
           "chargedMicroUsd": 500000,
-          "firstOutputP50": 15347,
-          "firstOutputP95": 15347,
-          "sandboxColdP50": 6213,
-          "sandboxColdP95": 6213,
+          "firstOutputP50": 15154,
+          "firstOutputP95": 15154,
+          "sandboxColdP50": 6241,
+          "sandboxColdP95": 6241,
           "sandboxWarmP50": null,
-          "activeP50": 15371.911,
-          "activeP95": 15371.911
+          "activeP50": 15298.964,
+          "activeP95": 15298.964
         }
       ]
     }
