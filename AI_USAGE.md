@@ -290,8 +290,7 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   OWASP ZAP or any other dynamic scanner, and the NewMirac Security QA service (registered,
   disabled, needs the owner). The NewMirac Browser QA service was only listed, not driven.
 - **Packaged skills and plugins, as asked for by name:**
-  `ui-ux-pro-max`: used, for the accessibility audit (its rule checklist, and searches of its
-  `ux` data during the fixes). PR Review Toolkit: its code-reviewer agent was used
+  `ui-ux-pro-max`: used, for the accessibility audit (its rule checklist) and one query during the fixes. PR Review Toolkit: its code-reviewer agent was used
   for the security reviews and the final review. Feature-dev's code-reviewer: used for the API
   review. Superpowers: its session guidance was loaded; its verification checklist was followed
   before completion. Not used: Code Review (it reviews a pull request; there is none), Code

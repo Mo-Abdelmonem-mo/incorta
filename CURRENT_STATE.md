@@ -465,8 +465,8 @@ test; NARROWED means part is closed and part is open; OPEN means not changed.
 | C6 | Low | Requests that change something relied on the Origin header alone | FIXED: `Sec-Fetch-Site` and a JSON content type are required as well; API answers carry no-frame, no-sniff and a closed content policy; the app refuses to be framed |
 | C7 | Low | The earlier conversation handed to a new session could close its own marker | FIXED: a random marker per hand-over |
 | C8 | Low | Expired sessions were never deleted | FIXED |
-| C9 | Info | PostgreSQL was pinned at 18.1 (68 High matches in the server, fixed in 18.7) | FIXED: 18.7 by digest; the development database was backed up first and kept its data |
-| C10 | High by scanner, on the key's path | The sidecar's TLS used OpenSSL 3.4.1 bundled in a Python wheel | FIXED: cryptography 48.0.1 and pyOpenSSL 26.2.0, hash-pinned; OpenSSL 4.0.1. **This build has never carried a connection to a real provider** |
+| C9 | Info | PostgreSQL was pinned at 18.1 (68 High matches in the server, fixed in 18.7) | NARROWED: 18.7 by digest; the development database was backed up first and kept its data. Rescanned: 1 Critical (krb5-libs) and 9 High (busybox), all in the image's Alpine packages with fixes published; before, 10 and 184 |
+| C10 | High by scanner, on the key's path | The sidecar's TLS used OpenSSL 3.4.1 bundled in a Python wheel | NARROWED: cryptography 48.0.1 and pyOpenSSL 26.2.0, hash-pinned; OpenSSL 4.0.1. Rescanned: the image is at 5 Critical and 115 High (118 before); **cryptography 48.0.1 itself still matches four High advisories, fixed in 49.0.0 and 50.0.0, which were not tried**; mitmproxy, tornado and msgpack matches are unchanged. **This build has never carried a connection to a real provider** |
 | C11 | Critical by scanner | OpenSandbox server image 1.3.1: 19 Critical matches; it runs as root with the Docker socket | OPEN. 16 are libcurl, used by no Python module in it; one is CPython's certificate denylist. Only a newer upstream image changes this: owner decision |
 | C12 | Low | A preview setting meant for `co.uk`-style endings could place previews on the application's own site | FIXED in the final review |
 
@@ -477,7 +477,8 @@ review found nothing above Medium, and that is a review, not a proof.
 the 92 commits it reported scanning and 0 in the working tree; `pnpm audit`, 0 advisories in 581
 packages; Grype 0.124.0 on eight images and the lockfile (lockfile 0; sandbox image 22 Critical
 and 189 High, all inside the sandbox boundary or Windows-only; sidecar 5 Critical, the four
-recorded CVEs; none flagged as known-exploited); Semgrep 1.189.0 Community with metrics off, 6
+recorded CVEs; none flagged as known-exploited; the sidecar and PostgreSQL were scanned again
+after their changes, figures in C9 and C10; the other six were not changed); Semgrep 1.189.0 Community with metrics off, 6
 findings, none a defect. Semgrep's community rule packs are thin: this is not an OWASP audit.
 
 **Runtime skills.** The UI UX Pro Max package in the registry was compared with its publisher's
@@ -512,11 +513,11 @@ its engine has no model configured, and no run exists; its target is the separat
 |---|---|
 | Typecheck (API, web), lint | clean |
 | Web unit | 186 passed (14 files) |
-| API unit and backend | 500 passed, 1 skipped (29 files): 298 unit, 202 backend |
+| API unit and backend | 500 passed, 1 skipped (the skill reader's symbolic-link case: this Windows host may not create a link; CI's Linux runner runs it); 29 files: 298 unit, 202 backend |
 | The same as CI runs it (no sandbox server, no object store) | 500 passed, 1 skipped |
 | Integration (real sandboxes, real agent CLIs, stand-in provider) | 105 passed (15 files) |
 | TLS | 12 passed |
-| Browser | 27 passed (Chromium, 9.7 minutes). A second run, made to rewrite the screenshots, failed once in `switching.e2e.ts`: a narrow-screen overflow check read the page in the instant after the resize. The check now waits for the layout; the file then passed 5 runs of 5. The full suite was not run a third time. |
+| Browser | 27 passed (Chromium, 9.7 minutes). A second run, made to rewrite the screenshots, failed once in `switching.e2e.ts`: a narrow-screen overflow check, probably read in the instant after the resize (it failed 2 runs of 5 before the change). The check now waits for the layout; the file then passed 5 runs of 5. The full suite was not run a third time. |
 | Builds | API and web: exit 0 |
 
 **Release blockers that remain**

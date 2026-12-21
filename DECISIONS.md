@@ -17,14 +17,12 @@ code), the preview it serves, skill files, saved workspaces, and the browser.
    that host: a request the key was not put into is dropped, so a sandbox cannot talk to the
    provider under a key of its own. Egress is default-deny. Limit: code in a sandbox can spend
    the key at a bounded rate during a turn.
-3. **Provider keys are stored encrypted, or come from the environment.** AES-256-GCM, with
-   the provider's id bound in, under a master key that lives on the host and not in the
-   database. A stored key wins; the environment key is only the bootstrap. A stored key that
-   cannot be read leaves the provider with no key: the environment's is never used in its place.
-   Revoking, replacing or switching off a key stops the turns running on it before the next key
-   takes effect. No API, log or audit row returns a key. Destinations are fixed in code, so
-   there is nothing to point at an internal address. The master key is changed with one host
-   command, all rows or none. Cost: one API process holds the keys in memory.
+3. **Provider keys are stored encrypted, or come from the environment.** AES-256-GCM under a
+   master key kept on the host, not in the database. A stored key wins; one that cannot be
+   read leaves the provider with no key, never the environment's. Changing or revoking a key
+   stops the turns running on it first. No API, log or audit row returns a key; destinations
+   are fixed in code. One host command changes the master key, all rows or none. Cost: one API
+   process holds the keys in memory.
 4. **One mechanism for fallback, switching and resume:** a new sandbox for the destination, the
    chat's files copied in, a new agent session told what was said. Native sessions are never
    moved or saved, because nothing shows they are portable. The archive is packed and unpacked
@@ -45,12 +43,12 @@ code), the preview it serves, skill files, saved workspaces, and the browser.
    choose to start empty. Cost: without object storage, files are lost after 60 minutes.
 7. **Previews come only through an authenticated gateway on their own origin.** A second
    listener serves `<160-bit capability>.<preview domain>`; every request and WebSocket
-   re-checks the capability, the session it was issued to, the account and chat ownership; the
-   target is derived on the server. The sandbox never sees the app's cookie. The frame has an
-   origin of its own, which a development server's hot reload needs; that is safe only because
-   the preview domain is another site than the app, which start-up enforces. A sandbox's command
-   port demands a per-sandbox token the workload does not hold. Limit: the pinned runtime still
-   publishes the preview port on loopback, so a local process can reach it past the gateway.
+   re-checks the capability, its session, the account and chat ownership; the sandbox never
+   sees the app's cookie. The frame keeps its own origin, as hot reload needs; that is safe
+   only because the preview domain is another site than the app, which start-up enforces. A
+   sandbox's command port demands a per-sandbox token the workload does not hold. Limit: the
+   pinned runtime still publishes the preview port on loopback, where a local process can
+   reach it past the gateway.
 8. **Skills are versioned bundles an administrator approves; rules pick them, not a model.**
    Up to 64 text files and 4 MiB, so a full package with data and scripts fits. Scripts run
    only in the sandbox, with its Python 3.13, its network policy and no credential. A turn

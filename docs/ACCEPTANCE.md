@@ -51,7 +51,7 @@ run live. Summary and the one failure: [LIVE_VALIDATION.md](LIVE_VALIDATION.md).
 - *new in Batch C*: the test file was added in this batch. It ran in the final regression and passed.
 
 **The last column** is the outcome of the final regression for the tests the row cites: web unit
-186 passed; API unit and backend 500 passed, 1 skipped (a CI-only case); integration 105 passed;
+186 passed; API unit and backend 500 passed, 1 skipped (a symbolic-link case this Windows host cannot set up); integration 105 passed;
 TLS 12 passed; browser 27 passed (Chromium). Every one of those ran with a **scripted provider**.
 PASS there means the cited tests passed on this tree, nothing more: it does not close the row's
 gaps, and it is not a live result.
@@ -93,7 +93,7 @@ gaps, and it is not a live result.
 |---|---|---|---|---|---|---|
 | H1 | Git repository with small commits | `.git` | **manual**: 92 commits before Batch C, all dated 20 and 21 December 2026 | n/a | **PARTIAL.** The latest feature commits are whole batches (one adds stored keys, Codex, fallback, snapshots, the preview gateway and skills together). Batch C itself is committed as a handful of commits by area, not as small steps. | PARTIAL |
 | H2 | README | `README.md` (331 lines) | **manual** | n/a | No automated check of its commands or claims. Its "Requirements covered" table is shorter than this page and points here. | Read by a person; no test |
-| H3 | DECISIONS.md, one page | `DECISIONS.md` (77 lines, 1010 words); earlier record in `docs/DECISIONS-HISTORY.md` | **manual** | n/a | Whether 1010 words is "one page" depends on how it is printed; not measured. | Read by a person; no test |
+| H3 | DECISIONS.md, one page | `DECISIONS.md` (75 lines, 953 words); earlier record in `docs/DECISIONS-HISTORY.md` | **manual** | n/a | Whether 953 words is "one page" depends on how it is printed; not measured. | Read by a person; no test |
 | H4 | Five-minute video | not in the repository | **none** | n/a | **OWNER.** README.md says "Not recorded yet". | OWNER |
 | H5 | Numbers (measurements) | `README.md` ("Numbers"); `CURRENT_STATE.md` ("Measurements"); `apps/api/test/latency.bench.ts` | **scripted record** the two `docs/evidence/benchmark-scripted-*.json` files. **live** L1, L2, L3 | L1 to L3: 13 turns, Claude Haiku 5.5 | The live figures predate the warm pool and were not repeated. The benchmark's provider answers at once, so its "first text" excludes the model. No figure was compared with a provider bill. Nothing was measured on OpenAI. | Scripted benchmark re-run on this tree; live figures not repeated |
 | H6 | How AI was used | `AI_USAGE.md` (305 lines) | **manual** | n/a | A written account; nothing checks it. | Read by a person; no test |
