@@ -9,7 +9,9 @@ import {
   openAdminScreen,
   REPLY,
   shot,
+  fillSignIn,
   signInAsAdmin,
+  signInAsNewUser,
   SLOW,
   startChat,
   usageLine,
@@ -42,67 +44,89 @@ async function deletePlaygroundChat(request: APIRequestContext, chatId: string):
   expect((await request.delete(`/api/chats/${chatId}`)).status()).toBe(204);
 }
 
-test('keeps the control center behind a sign-in: a visitor sees only the form and reaches no admin data', async ({ page }) => {
+test('keeps everything behind one sign-in: no session sees only the form, a user gets the workspace, an administrator the control center', async ({ page }) => {
   const adminRequests = watchAdminRequests(page);
+  const signInHeading = page.getByRole('heading', { level: 1, name: 'Sign in' });
 
-  // An ordinary visitor: no link in the workspace, and /admin is only the sign-in form.
-  await page.goto('/');
-  await expect(composer(page)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Control Center' })).toHaveCount(0);
-  await page.goto('/admin');
-  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to the Control Center' })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Control Center' })).toHaveCount(0);
-  await shot(page, '12-admin-sign-in');
-  await expectNoAccessibilityViolations(page);
-  for (const path of ['/admin/agents', '/admin/playground', '/admin/limits']) {
+  // Without a session every address is the sign-in page, and nothing behind it is asked for.
+  for (const path of ['/', '/c/00000000-0000-4000-8000-000000000000', '/admin', '/admin/agents', '/admin/playground', '/admin/users', '/admin/limits']) {
     await page.goto(path);
-    await expect(page.getByRole('heading', { level: 1, name: 'Sign in to the Control Center' })).toBeVisible();
+    await expect(signInHeading).toBeVisible();
+    await expect(page.getByRole('navigation')).toHaveCount(0);
   }
+  await shot(page, '12-sign-in');
+  await expectNoAccessibilityViolations(page);
   await page.waitForLoadState('networkidle');
-  // The page itself asked the admin API for nothing, and the API refuses the visitor's session.
   expect(adminRequests).toEqual([]);
-  expect((await page.request.get('/api/admin/overview')).status()).toBe(403);
-  expect((await page.request.post('/api/admin/emergency-stop')).status()).toBe(403);
+  expect((await page.request.get('/api/admin/overview')).status()).toBe(401);
+  expect((await page.request.get('/api/chats')).status()).toBe(401);
+  expect((await page.request.post('/api/chats', { data: { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' } })).status()).toBe(401);
 
-  // A wrong password says so next to the field, without saying which part was wrong.
-  await page.getByLabel('E-mail address').fill(ADMIN_EMAIL);
-  await page.getByLabel('Password').fill('not the password');
+  // An empty form and a wrong password say so next to the field, without saying which part was wrong.
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Enter your e-mail address and password.');
+  await fillSignIn(page, ADMIN_EMAIL, 'not the password');
   await expect(page.getByRole('alert')).toHaveText('The e-mail address or password is not right.');
-  await expect(page.getByLabel('Password')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('Password', { exact: true })).toBeFocused();
   await expectNoAccessibilityViolations(page);
   expect(adminRequests).toEqual([]);
 
-  // The right password opens the screen the address names.
-  await page.getByLabel('Password').fill(ADMIN_PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  // The password can be shown while typing; the keyboard alone signs in, and the address asked for opens.
+  await page.getByLabel('Password', { exact: true }).fill(ADMIN_PASSWORD);
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'text');
+  await page.getByLabel('Password', { exact: true }).press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Limits & Security' })).toBeVisible();
   await expect(page.getByRole('banner').getByText(ADMIN_EMAIL)).toBeVisible();
   await expect.poll(() => adminRequests.filter((request) => request.status === 200).length).toBeGreaterThan(0);
 
-  // The workspace now links to the control center, and belongs to the administrator's account.
+  // The workspace links to the control center, and belongs to the administrator's account.
   await page.getByRole('link', { name: 'Workspace' }).click();
-  await expect(page.getByRole('link', { name: 'Control Center' })).toBeVisible();
+  await expect(composer(page)).toBeVisible();
   await page.getByRole('link', { name: 'Control Center' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
 
-  // Signing out closes it again.
+  // Signing out closes everything again.
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to the Control Center' })).toBeVisible();
-  expect((await page.request.get('/api/admin/overview')).status()).toBe(403);
+  await expect(signInHeading).toBeVisible();
+  expect((await page.request.get('/api/admin/overview')).status()).toBe(401);
+
+  // An administrator who signs in at the front door starts in the control center.
+  await page.goto('/');
+  await fillSignIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/);
+
+  // A regular user gets the workspace, also when the address asks for the control center.
+  const user = await signInAsNewUser(page);
   await page.goto('/');
   await expect(composer(page)).toBeVisible();
+  adminRequests.length = 0;
+  for (const path of ['/admin', '/admin/users']) {
+    await page.goto(path);
+    await expect(composer(page)).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+  }
   await expect(page.getByRole('link', { name: 'Control Center' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Account: ${user.email}` })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  // The page asked the admin API for nothing, and the API refuses the user's session.
+  expect(adminRequests).toEqual([]);
+  expect((await page.request.get('/api/admin/overview')).status()).toBe(403);
+  expect((await page.request.get('/api/admin/users')).status()).toBe(403);
+  expect((await page.request.post('/api/admin/emergency-stop')).status()).toBe(403);
 });
 
-test('fits the sign-in form and the four screens on a narrow screen without sideways page scrolling', async ({ page }) => {
+test('fits the sign-in page and every screen on a narrow screen without sideways page scrolling', async ({ page }) => {
   const fitsTheScreen = (): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/admin');
-  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to the Control Center' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
   expect(await fitsTheScreen()).toBe(true);
+  await expectNoAccessibilityViolations(page);
   await signInAsAdmin(page);
-  for (const name of ['Overview', 'Agents & Models', 'Playground', 'Limits & Security'] as const) {
+  for (const name of ['Overview', 'Agents & Models', 'Playground', 'Users', 'Limits & Security'] as const) {
     await openAdminScreen(page, name);
     await page.waitForLoadState('networkidle');
     expect(await fitsTheScreen(), name).toBe(true);
@@ -238,6 +262,7 @@ test('takes a model out of use for new chats and puts it back', async ({ page, b
   await signInAsAdmin(page);
   const visitorContext = await browser.newContext();
   const visitor = await visitorContext.newPage();
+  await signInAsNewUser(visitor);
   /** Whether the visitor's new-chat screen offers each model of Claude Code. */
   const offered = async (): Promise<{ sonnet: number; haiku: number }> => {
     await visitor.goto('/');
@@ -327,6 +352,7 @@ test('saves a prompt version, makes it active and goes back to no added instruct
 test('stops running turns in an emergency, keeps new turns paused until resumed, and stops one turn', async ({ page, browser }) => {
   test.setTimeout(360_000);
   // `page` is an ordinary user with a running turn; the administrator is another browser.
+  await signInAsNewUser(page);
   await startChat(page, `${SLOW} Take your time.`);
   await expect(conversation(page).getByText(REPLY).first()).toBeVisible();
 

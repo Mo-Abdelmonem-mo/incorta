@@ -1,0 +1,142 @@
+import { expect, type Page, test } from '@playwright/test';
+import { ADMIN_EMAIL, composer, expectNoAccessibilityViolations, fillSignIn, openAdminScreen, shot, signInAsAdmin } from './support';
+
+/**
+ * Accounts in a browser, against the real API: an administrator creates a user, and what the
+ * administrator then does to the account is seen from the user's own browser. No agent turn
+ * runs here.
+ */
+test.describe.configure({ mode: 'serial' });
+
+const signInHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Sign in' });
+const issuedPassword = async (page: Page): Promise<string> => (await page.locator('[data-slot=issued-password]').innerText()).trim();
+/** Chooses an action from the row's menu and confirms the dialog that explains what it does. */
+async function act(admin: Page, email: string, item: string, confirm: string): Promise<void> {
+  await admin.getByRole('button', { name: `Manage ${email}` }).click();
+  await admin.getByRole('menuitem', { name: item }).click();
+  const dialog = admin.getByRole('alertdialog');
+  await expect(dialog).toContainText(email);
+  await dialog.getByRole('button', { name: confirm }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+test('an administrator creates a user, who signs in, changes the password, and is signed out, disabled, enabled and reset from the Users screen', async ({ page: admin, browser }) => {
+  test.setTimeout(180_000);
+  const email = `nora-${crypto.randomUUID().slice(0, 8)}@example.test`;
+  const row = admin.getByRole('row', { name: new RegExp(email) });
+  await signInAsAdmin(admin);
+  await openAdminScreen(admin, 'Users');
+
+  // The administrator's own row offers nothing: administrators are managed on the host.
+  await expect(admin.getByRole('row', { name: new RegExp(ADMIN_EMAIL) })).toContainText('Managed on the host');
+  await expect(admin.getByRole('row', { name: new RegExp(ADMIN_EMAIL) }).getByRole('button')).toHaveCount(0);
+
+  // A malformed address is refused next to the field; a good one makes the account and shows its password once.
+  await admin.getByLabel('E-mail address').fill('not an address');
+  await admin.getByRole('button', { name: 'Create user' }).click();
+  await expect(admin.getByRole('alert')).toContainText('Enter a full e-mail address');
+  await admin.getByLabel('E-mail address').fill(email);
+  await admin.getByLabel('E-mail address').press('Enter');
+  await expect(admin.getByRole('heading', { level: 2, name: `Account created for ${email}` })).toBeFocused();
+  const firstPassword = await issuedPassword(admin);
+  expect(firstPassword).toMatch(/^[\w-]{20}$/);
+  await expect(row).toContainText('Active');
+  await expect(row).toContainText('User');
+  await shot(admin, '27-admin-users');
+  await expectNoAccessibilityViolations(admin);
+
+  // The same address again is refused, and nothing is created.
+  await admin.getByLabel('E-mail address').fill(email);
+  await admin.getByRole('button', { name: 'Create user' }).click();
+  await expect(admin.getByRole('alert')).toHaveText('An account with that e-mail address already exists.');
+  await admin.getByRole('button', { name: 'I have passed it on' }).click();
+  await expect(admin.locator('[data-slot=issued-password]')).toHaveCount(0);
+  // The password cannot be read again: not on the page, not from the API.
+  expect(JSON.stringify(await (await admin.request.get('/api/admin/users')).json())).not.toContain(firstPassword);
+
+  const userContext = await browser.newContext();
+  const user = await userContext.newPage();
+  try {
+    // The user signs in at the front door and lands in the workspace, without the control center.
+    await user.goto('/');
+    await fillSignIn(user, email, firstPassword);
+    await expect(composer(user)).toBeVisible();
+    await expect(user.getByRole('link', { name: 'Control Center' })).toHaveCount(0);
+    await expectNoAccessibilityViolations(user);
+
+    // They replace the password they were handed. Mistakes are named; the dialog works from the keyboard.
+    const chosen = 'a password nora chose herself';
+    await user.getByRole('button', { name: `Account: ${email}` }).click();
+    await user.getByRole('menuitem', { name: 'Change password' }).click();
+    const dialog = user.getByRole('dialog', { name: 'Change password' });
+    await expect(dialog.getByLabel('Current password')).toBeFocused();
+    await dialog.getByLabel('Current password').fill(firstPassword);
+    await dialog.getByLabel('New password', { exact: true }).fill('short');
+    await dialog.getByLabel('Repeat the new password').fill('short');
+    await dialog.getByRole('button', { name: 'Change password' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('The new password needs at least 12 characters.');
+    await expectNoAccessibilityViolations(user);
+    await dialog.getByLabel('New password', { exact: true }).fill(chosen);
+    await dialog.getByLabel('Repeat the new password').fill(chosen);
+    await dialog.getByLabel('Repeat the new password').press('Enter');
+    await expect(user.getByRole('dialog', { name: 'Password changed' })).toBeVisible();
+    await user.getByRole('button', { name: 'Done' }).click();
+
+    // The administrator sees the sign-in and the session, and signs the user out everywhere.
+    await admin.reload();
+    await expect(row.getByRole('cell').nth(4)).toHaveText('1');
+    await act(admin, email, 'Sign out everywhere', 'Sign out everywhere');
+    await expect(admin.getByRole('status').filter({ hasText: 'was signed out of 1 session' })).toBeVisible();
+    // With no session left there is nothing to sign out, and the menu says so.
+    await admin.getByRole('button', { name: `Manage ${email}` }).click();
+    await expect(admin.getByRole('menuitem', { name: 'Sign out everywhere' })).toBeDisabled();
+    await admin.keyboard.press('Escape');
+    // The user's next action finds the session gone: the sign-in page says why, and nothing was sent twice.
+    await composer(user).fill('Say hello.');
+    await user.getByRole('button', { name: 'Send message' }).click();
+    await expect(signInHeading(user)).toBeVisible();
+    await expect(user.getByRole('status')).toHaveText('Your session has ended. Sign in again to continue.');
+    await shot(user, '28-session-ended');
+    // The old password is gone, the chosen one works.
+    await fillSignIn(user, email, firstPassword);
+    await expect(user.getByRole('alert')).toHaveText('The e-mail address or password is not right.');
+    await fillSignIn(user, email, chosen);
+    await expect(composer(user)).toBeVisible();
+
+    // Disabled: signed out at once, and the right password is refused with the usual words.
+    await act(admin, email, 'Disable account', 'Disable account');
+    await expect(row).toContainText('Disabled');
+    await user.reload();
+    await expect(signInHeading(user)).toBeVisible();
+    await fillSignIn(user, email, chosen);
+    await expect(user.getByRole('alert')).toHaveText('The e-mail address or password is not right.');
+
+    // Enabled again, then reset: only the new password, shown once to the administrator, signs in.
+    await act(admin, email, 'Enable account', 'Enable account');
+    await expect(row).toContainText('Active');
+    await act(admin, email, 'Reset password', 'Reset password');
+    await expect(admin.getByRole('heading', { level: 2, name: `New password for ${email}` })).toBeFocused();
+    const resetPassword = await issuedPassword(admin);
+    expect(resetPassword).not.toBe(firstPassword);
+    await fillSignIn(user, email, chosen);
+    await expect(user.getByRole('alert')).toHaveText('The e-mail address or password is not right.');
+    await fillSignIn(user, email, resetPassword);
+    await expect(composer(user)).toBeVisible();
+
+    // Signing out from the account menu ends it.
+    await user.getByRole('button', { name: `Account: ${email}` }).click();
+    await user.getByRole('menuitem', { name: 'Sign out' }).click();
+    await expect(signInHeading(user)).toBeVisible();
+    expect((await user.request.get('/api/chats')).status()).toBe(401);
+
+    // Every step is in the audit log, and no password is.
+    await openAdminScreen(admin, 'Limits & Security');
+    const audit = admin.getByRole('group', { name: 'Audit log' });
+    for (const action of ['user_created', 'user_sessions_revoked', 'user_disabled', 'user_enabled', 'user_password_reset', 'password_changed']) {
+      await expect(audit.getByRole('row', { name: new RegExp(action) }).first()).toBeVisible();
+    }
+    for (const secret of [firstPassword, chosen, resetPassword]) await expect(audit).not.toContainText(secret);
+  } finally {
+    await userContext.close();
+  }
+});

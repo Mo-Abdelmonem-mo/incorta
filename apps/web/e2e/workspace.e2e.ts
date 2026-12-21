@@ -12,6 +12,7 @@ import {
   REPLY,
   shot,
   sidebarChats,
+  signInAsNewUser,
   SLOW,
   startChat,
   usageLine,
@@ -19,7 +20,12 @@ import {
 
 test.describe.configure({ mode: 'serial' });
 
-// Every test is a new visitor. Deleting its chats removes their sandboxes, so nothing is left running.
+// Every test is a new user with nothing in their workspace.
+test.beforeEach(async ({ page }) => {
+  await signInAsNewUser(page);
+});
+
+// Deleting the user's chats removes their sandboxes, so nothing is left running.
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await deleteAllChats(page);
@@ -175,12 +181,16 @@ test('works on a narrow screen and from the keyboard', async ({ page }) => {
   await expect(conversation(page).getByText(REPLY)).toBeVisible();
 });
 
-test('renames and deletes chats, and keeps them from another visitor', async ({ page, browser }) => {
+test('renames and deletes chats, and keeps them from another user', async ({ page, browser }) => {
   const chatId = await startChat(page, 'Say hello.');
   await expect(conversation(page).getByText(REPLY)).toBeVisible();
 
   const other = await browser.newContext();
   const stranger = await other.newPage();
+  // Without a session the address shows only the sign-in page; with another account, nothing of the chat.
+  await stranger.goto(`/c/${chatId}`);
+  await expect(stranger.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+  await signInAsNewUser(stranger);
   await stranger.goto(`/c/${chatId}`);
   await expect(stranger.getByText('Chat not found')).toBeVisible();
   await expect(sidebarChats(stranger)).toHaveCount(0);

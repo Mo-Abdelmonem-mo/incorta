@@ -63,6 +63,8 @@ export async function deleteFirstChat(page: Page): Promise<void> {
  * left running. Waits afterwards only when something was deleted.
  */
 export async function deleteAllChats(page: Page): Promise<void> {
+  // A test that ended signed out has nothing this page can list or delete.
+  if ((await page.request.post('/api/session')).status() === 401) return;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Chats' }).getByRole('link', { name: 'New chat' })).toBeVisible();
@@ -74,17 +76,39 @@ export async function deleteAllChats(page: Page): Promise<void> {
   if (found > 0) await page.waitForTimeout(6000);
 }
 
+/**
+ * Gives the page's browser a session as a regular user made for this test, the way a person
+ * gets one: the administrator creates the account, and the user signs in with the password
+ * that was shown once. Done through the API, so a test starts in the workspace; the sign-in
+ * page itself has its own tests.
+ */
+export async function signInAsNewUser(page: Page): Promise<{ email: string; password: string }> {
+  const email = `user-${crypto.randomUUID()}@example.test`;
+  const asAdmin = await page.request.post('/api/session/sign-in', { data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  expect(asAdmin.status()).toBe(200);
+  const created = await page.request.post('/api/admin/users', { data: { email } });
+  expect(created.status()).toBe(201);
+  const { password } = (await created.json()) as { password: string };
+  expect((await page.request.post('/api/session/sign-in', { data: { email, password } })).status()).toBe(200);
+  return { email, password };
+}
+
+/** Fills the sign-in page, which must be showing, and submits it. */
+export async function fillSignIn(page: Page, email: string, password: string): Promise<void> {
+  await page.getByLabel('E-mail address').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
 /** Opens the control center and signs in as the synthetic administrator. */
 export async function signInAsAdmin(page: Page): Promise<void> {
   await page.goto('/admin');
-  await page.getByLabel('E-mail address').fill(ADMIN_EMAIL);
-  await page.getByLabel('Password').fill(ADMIN_PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await fillSignIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
 }
 
-/** Moves to one of the four control-center screens through its navigation. */
-export async function openAdminScreen(page: Page, name: 'Overview' | 'Agents & Models' | 'Playground' | 'Limits & Security'): Promise<void> {
+/** Moves to one of the control-center screens through its navigation. */
+export async function openAdminScreen(page: Page, name: 'Overview' | 'Agents & Models' | 'Playground' | 'Users' | 'Limits & Security'): Promise<void> {
   await page.getByRole('navigation', { name: 'Control Center' }).getByRole('link', { name }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }

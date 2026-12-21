@@ -118,7 +118,7 @@ async function signIn(page: Page): Promise<void> {
   try {
     await page.goto('/admin');
     await page.getByLabel('E-mail address').fill(email);
-    await page.getByLabel('Password').fill(password);
+    await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible({ timeout: 30_000 });
   } catch {
@@ -144,7 +144,7 @@ async function pick(page: Page, pair: Pair): Promise<void> {
   await expect(model).toContainText(pair.model);
 }
 
-/** Whether a new visitor is offered the pair on the new-chat screen. */
+/** Whether another user is offered the pair on the new-chat screen. */
 async function isOffered(visitor: Page, pair: Pair): Promise<boolean> {
   await visitor.goto('/');
   await visitor.getByRole('combobox', { name: 'Agent' }).click();
@@ -589,6 +589,7 @@ test('walks through the workspace and the control center, and records what each 
       const visitorContext = await browser.newContext();
       try {
         const visitor = await visitorContext.newPage();
+        await becomeUser(visitor);
         expect(await isOffered(visitor, SWITCHED), 'offered before').toBe(true);
         await openAdminScreen(control, 'Agents & Models');
         const toggle = control.getByRole('switch', { name: `${SWITCHED.model} with ${SWITCHED.agent}` });
@@ -731,6 +732,18 @@ test('walks through the workspace and the control center, and records what each 
   };
 
   /**
+   * Signs the page in as a regular user made for this run. The administrator creates the
+   * account, as for any user; the password is used once here and is not recorded.
+   */
+  const becomeUser = async (target: Page): Promise<void> => {
+    const email = `validation-${crypto.randomUUID().slice(0, 8)}@example.test`;
+    const created = await adminPage().request.post('/api/admin/users', { data: { email } });
+    expect(created.status(), 'the administrator creates a user').toBe(201);
+    const { password } = (await created.json()) as { password: string };
+    expect((await target.request.post('/api/session/sign-in', { data: { email, password } })).status(), 'the user signs in').toBe(200);
+  };
+
+  /**
    * Reads, and changes nothing: are the credentials present, what are the limits, is there room
    * for the planned turns. In live mode any problem ends the run before a turn is sent.
    */
@@ -825,6 +838,8 @@ test('walks through the workspace and the control center, and records what each 
       problems = [describeFailure(error)];
       session.admin = undefined;
     }
+    // Every turn of the run belongs to one regular user; without an administrator there is none.
+    if (session.admin !== undefined) await becomeUser(page).catch((error: unknown) => problems.push(describeFailure(error)));
     await page.goto('/');
     await expect(composer(page)).toBeVisible();
     const ownChatsOnly = (await sidebarChats(page).count()) === 0;
@@ -836,7 +851,7 @@ test('walks through the workspace and the control center, and records what each 
       try {
         await runScenarios();
       } finally {
-        // This visitor was new, so every chat it lists was made here. Deleting them removes their sandboxes.
+        // This user was new, so every chat it lists was made here. Deleting them removes their sandboxes.
         if (ownChatsOnly) await deleteAllChats(page).catch(() => undefined);
       }
     }
