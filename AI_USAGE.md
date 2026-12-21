@@ -253,8 +253,8 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   request for minutes before the host could fall back to Codex, so its repeats are switched off
   when a chain exists; Codex's outage was recorded as an unknown failure; the turn list did not
   say why a turn failed.
-- Skills: the installed `ui-ux-pro-max` skill was not run in this batch. It was imported whole
-  into the product's own registry, and its search script was executed inside a product sandbox
+- Skills: the installed `ui-ux-pro-max` skill was not run in this batch. Its working files (not its
+  tests) were imported into the product's own registry as a version that is not yet in use, and its search script was executed inside a product sandbox
   (see CURRENT_STATE.md). No other packaged skill was used. The Browser QA service and the
   Security QA service were not used.
 

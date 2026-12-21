@@ -36,7 +36,8 @@ sign-in: there is no anonymous use and no registration. The administrator can us
 workspace directly and creates accounts for everyone else in the control center (Users).
 Previews of what an agent builds are served by a separate listener of the API, at
 `http://<random name>.preview.localhost:3002`: an origin of their own, so a page an agent wrote
-never shares the app's cookie. Chromium and Firefox resolve `*.localhost` by themselves. To send a message you need a provider key and a
+never shares the app's cookie. Chromium-based browsers and Firefox resolve `*.localhost` to this machine by themselves; only
+Chromium was tested, and Safari is known not to, so use Chrome or Edge for the preview. To send a message you need a provider key and a
 spending limit in `.env` (next section); without them the app runs and says what is missing.
 
 The first run builds the sandbox image and pulls the runtime images: the builds took about five
@@ -197,9 +198,12 @@ pnpm --filter @incorta/api skills:import <folder> [--note "..."] [--exclude <pat
 node apps/api/node_modules/tsx/dist/cli.mjs apps/api/scripts/import-skill.ts <folder> --dry-run
 ```
 
-The approved skill in the development database is UI UX Pro Max, imported whole: `SKILL.md`,
-its data and its search scripts (45 files, 3.3 MB). Its commands name `~/.claude/skills`, so it
-is approved for Claude Code only. The copy was taken from a local installation that carries no
+The skill in the development database is UI UX Pro Max, approved for Claude Code only because
+its commands name `~/.claude/skills`. Version 1 (its `SKILL.md` alone) is the one in use.
+Version 2 is the working package: `SKILL.md`, its data and its search scripts (45 files,
+3.3 MB); the package's own tests and Python cache folders (26 files) were left out by the
+import. Version 2 is stored but **not in use**: putting a package with scripts and an
+unconfirmed licence in use is the owner's decision, made under Skills in the control center. The copy was taken from a local installation that carries no
 licence file, version or origin; its publisher's repository
 ([nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill))
 states MIT, which was not verified against this copy. It is not copied into this repository.

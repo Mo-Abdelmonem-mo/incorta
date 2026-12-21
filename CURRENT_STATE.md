@@ -11,7 +11,8 @@ started. Skills, effort settings and fallback are verified against the scripted 
 **No paid request was made in Batch B.** Codex and every OpenAI path have never run against the
 real service. Where an earlier section below says something Batch B changed (fallback within one
 provider only, the preview outside the sign-in, the message sent twice, no Python, the breaker
-in memory), the Batch B section is the current word.
+in memory, UI UX Pro Max's size and its licence stated as MIT), the Batch B section is the
+current word.
 
 ## How to read the test names
 
@@ -362,7 +363,7 @@ does. Codex and every OpenAI path have never run against the real service.
 | Open proxy, SSRF, token leakage | The target comes from the chat's sandbox on the server; absolute URLs, `//host`, `CONNECT` refused; cookies, authorization and forwarding headers never reach the sandbox | Same file |
 | Direct access to sandbox ports | **Not closed locally** (see blockers) | The browser is never told the address; the status response no longer carries it |
 | Live reload and interactive previews | WebSocket proxying is tested with an echo server | **A real dev server's hot reload through the gateway was not run** |
-| Full UI UX Pro Max skill | Done: imported whole (45 files, 3.3 MB) | Real sandbox, Claude Code, scripted provider: the agent's shell tool ran the package's own `scripts/search.py "form error validation" --domain ux -n 2` against its data files, exit 0, with results; the turn records the skill as used. **Whether a real model chooses to run it is not known** |
+| Full UI UX Pro Max skill | Done: `SKILL.md`, data and scripts (45 files, 3.3 MB); the package's own tests and Python cache folders (26 files) are left out by the import. In the development database it is version 2, **stored and not in use**: version 1 (`SKILL.md` alone) stays active until the owner activates the package | Real sandbox, Claude Code, scripted provider: the agent's shell tool ran the package's own `scripts/search.py "form error validation" --domain ux -n 2` against its data files, exit 0, with results; the turn records the skill as used. **Whether a real model chooses to run it is not known** |
 | Pinned Python | Python 3.13 from the image's Debian release, asserted at build | `python3 --version` in a real sandbox |
 | Bounded, validated bundles | 64 files, 1 MiB each, 4 MiB in all, text extensions only | `skills.backend.test.ts` (22), `skill-package.test.ts` |
 | Scripts only in the sandbox, no extra network, key or privilege | Done | A skill's script run by the agent's shell tool as `node`; from that sandbox Python cannot reach the internet and the environment holds no key |
@@ -699,7 +700,10 @@ Milestone 06:
 - The Debian 13 sidecar candidate with a live provider request, and on arm64 (its lock file
   is x86-64 only). It passed the real-sandbox and HTTPS suites with the stand-in on this machine.
 - A security scan through Security QA (registered, disabled, never run).
-- **Batch B:** Codex and OpenAI with a real key; a provider connection test or model discovery
+- **Batch B:** previews in any browser but Chromium (they need `*.localhost` to resolve to this
+  machine; Firefox should, Safari does not); the real UI UX Pro Max script test on a machine
+  without that package installed (it is skipped there, CI included; a synthetic skill with a
+  script is always run); Codex and OpenAI with a real key; a provider connection test or model discovery
   against the real services; questions to the user from Codex and OpenCode; attachments with
   Codex; a real development server's hot reload through the preview gateway; the stopped
   ("files saved") state looked at in a browser; the administrator's stop, snapshot and delete
@@ -739,7 +743,7 @@ Milestone 06:
 7. Rotate the local infrastructure secrets before any hosted deployment (risk 17).
 8. Owner: the decisions listed under "Security findings and release blockers of this batch"
    (same-origin rights for the preview frame, what an undecryptable stored key should do, the
-   object store image, the UI UX Pro Max licence). Before any shared or hosted machine: sandbox
+   object store image, the UI UX Pro Max licence and whether to put its version 2 in use). Before any shared or hosted machine: sandbox
    ports reachable by the gateway only.
 9. Owner: approve (or not) a small live check of effort, answer size and a skill in a real turn.
 10. Record the video; final check from a clean clone on 22 December.
