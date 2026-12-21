@@ -76,7 +76,7 @@ describe('turn lifecycle with a scripted agent', () => {
     // 1000 input and 500 output tokens of Claude Sonnet 5.5 at 2 and 10 USD per million.
     expect(await turns(chat.id)).toMatchObject([
       // 1000 input and 500 output tokens are priced at 0.007 USD; the turn is charged its 0.50 reservation.
-      { status: 'completed', error_code: null, usage_cost_microusd: '7000', charged_microusd: '500000', input_tokens: '1000', pricing_version: '2026-12-20' },
+      { status: 'completed', error_code: null, usage_cost_microusd: '7000', charged_microusd: '500000', input_tokens: '1000', pricing_version: '2026-12-21' },
     ]);
   });
 
@@ -378,6 +378,27 @@ describe('limits', () => {
       expect(runner.runs).toHaveLength(0);
       expect((await api.database.query('select 1 from turns')).rowCount).toBe(0);
     } finally {
+      await api.close();
+    }
+  });
+
+  it('never runs more turns at once than the limit when requests for two providers arrive together', async () => {
+    const config = testConfig({ OPENAI_API_KEY: 'canary-backend-test-openai', OPENAI_SPEND_LIMIT_USD: '500', MAX_ACTIVE_TURNS: '3' });
+    await resetTestData(config);
+    const runner = new ScriptedRunner();
+    const api = await startApi(config, runner);
+    try {
+      const user = await TestUser.signIn(api.url);
+      const chats = await Promise.all(
+        Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? user.createChat() : user.createChat('opencode', 'gpt-5.4-mini'))),
+      );
+      const responses = await Promise.all(chats.map((chat) => user.send(chat.id, 'hold')));
+      expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 200, ...Array<number>(9).fill(429)]);
+      const running = await api.database.query<{ count: string }>(`select count(*) from turns where status = 'running'`);
+      expect(running.rows[0]?.count).toBe('3');
+      for (const response of responses) await response.body?.cancel();
+    } finally {
+      runner.release();
       await api.close();
     }
   });

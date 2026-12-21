@@ -102,6 +102,8 @@ export interface LimitsView {
   /** The host's configuration: the loosest values that can be set here. */
   bounds: Limits;
   paused: boolean;
+  /** Stored settings that cannot be read. While any is listed, no turn can start. */
+  damaged: ReadonlyArray<string>;
   fixed: {
     questionWaitSeconds: number;
     sandboxCpu: string;

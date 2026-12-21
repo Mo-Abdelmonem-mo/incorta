@@ -180,12 +180,17 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     let started: { turn: TurnSummary; instructions: string | undefined; maxSeconds: number };
     try {
       started = await this.database.transaction(async (client) => {
-        // One budget decision at a time per provider, so two requests cannot both take the last of it.
-        await client.query('select pg_advisory_xact_lock(hashtext($1))', [`spend:${selection.provider.id}`]);
+        // One admission at a time, whatever the provider: the budget is per provider but the
+        // count of running turns is not, and two requests must not both take the last of either.
+        await client.query(`select pg_advisory_xact_lock(hashtext('turn-admission'))`);
         // Settings cannot change while this turn is being admitted: writers hold this lock
         // exclusively. A pause or a lowered limit therefore applies to every turn admitted after it.
         await client.query(`select pg_advisory_xact_lock_shared(hashtext('settings'))`);
         const settings = await this.settings.read(client);
+        if (settings.damaged.length > 0) {
+          // A stored limit that cannot be read is not replaced by a looser one.
+          throw new ApiError(503, 'settings_unreadable', 'A stored limit cannot be read, so no turn may start. An administrator must save it again.');
+        }
         if (settings.paused) {
           throw new ApiError(503, 'turns_paused', 'An administrator has paused new turns. Try again later.');
         }

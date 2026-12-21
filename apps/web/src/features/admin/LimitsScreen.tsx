@@ -55,6 +55,15 @@ interface ControlsProps {
   onChanged: (view: LimitsView) => void;
 }
 
+/** What an administrator calls each stored setting. */
+const DAMAGED_NAMES: Readonly<Record<string, string>> = {
+  limits: 'the limits',
+  paused: 'the pause switch',
+  disabled_pairs: 'the model switches',
+  profiles: 'the profiles',
+  active_prompt: 'the active instructions',
+};
+
 function StopControls({ view, onChanged }: ControlsProps) {
   const describe = useAdminFailure();
   const [pending, setPending] = useState(false);
@@ -92,8 +101,8 @@ function StopControls({ view, onChanged }: ControlsProps) {
           onChanged(await getLimits());
         },
         async (failure: unknown) => {
-          setMessage({ text: `The emergency stop failed. ${describe(failure)}`, error: true });
-          // New turns may already be paused: the pause comes first.
+          setMessage({ text: `The emergency stop did not complete. ${describe(failure)}`, error: true });
+          // Running turns are stopped even when the pause could not be saved.
           await getLimits().then(onChanged, () => undefined);
         },
       )
@@ -109,6 +118,12 @@ function StopControls({ view, onChanged }: ControlsProps) {
 
   return (
     <Section description="Pausing stops new turns from starting; running turns continue. The emergency stop also ends every running turn." title="New turns">
+      {view.damaged.length > 0 ? (
+        <p className="mb-3 font-semibold text-destructive text-sm" role="alert">
+          A stored setting cannot be read ({view.damaged.map((key) => DAMAGED_NAMES[key] ?? key).join(', ')}), so no turn can start. Save it again to repair
+          it.
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         {view.paused ? (
           <span className="inline-flex items-center gap-1.5 font-semibold text-sm text-warning" data-state="paused">

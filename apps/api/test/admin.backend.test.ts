@@ -1,5 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Sessions } from '../src/auth/principal.js';
+import { SettingsService } from '../src/settings/settings.service.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
 
@@ -10,6 +11,7 @@ interface LimitsView {
   limits: { spendLimitMicroUsd: { anthropic: number; openai: number }; reservationMicroUsd: number; maxTurnSeconds: number; maxActiveTurns: number };
   bounds: LimitsView['limits'];
   paused: boolean;
+  damaged: string[];
 }
 interface TurnUsage {
   status: string;
@@ -199,6 +201,64 @@ describe('control center', () => {
     expect(await auditActions()).toEqual(expect.arrayContaining(['emergency_stop', 'new_turns_paused', 'new_turns_resumed']));
   });
 
+  it('stops running turns in an emergency even when the pause cannot be saved and an agent ignores the stop', async () => {
+    const [stuck, held] = await Promise.all([user.createChat(), user.createChat()]);
+    const holding = runner.holding;
+    const streams = await Promise.all([user.send(stuck.id, 'stuck'), user.send(held.id, 'hold')]);
+    await until(() => runner.holding >= holding + 2);
+    const sandbox = await api.database.query<{ sandbox_id: string }>('select sandbox_id from chats where id = $1', [stuck.id]);
+    const pause = vi.spyOn(api.app.get(SettingsService), 'setPaused').mockRejectedValueOnce(new Error('the database is away'));
+    try {
+      const response = await admin.request('POST', '/admin/emergency-stop');
+      expect([response.status, ((await response.json()) as { code: string }).code]).toEqual([503, 'pause_not_saved']);
+    } finally {
+      pause.mockRestore();
+    }
+    for (const stream of streams) await stream.body?.cancel();
+    const stopped = await api.database.query<{ status: string; error_code: string }>(
+      'select status, error_code from turns where chat_id = any($1::uuid[])',
+      [[stuck.id, held.id]],
+    );
+    expect(stopped.rows).toEqual(Array(2).fill({ status: 'cancelled', error_code: 'stopped_by_admin' }));
+    // The agent that never answered the stop lost its sandbox, and with it any credential rule.
+    expect(runner.destroyed).toContain(sandbox.rows[0]?.sandbox_id);
+    expect((await admin.json<LimitsView>('GET', '/admin/limits')).paused).toBe(false);
+  }, 40_000);
+
+  it('starts no turn while a stored limit, pause or model switch cannot be read, and says which', async () => {
+    const chat = await user.createChat();
+    const bounds = (await admin.json<LimitsView>('GET', '/admin/limits')).bounds;
+    await admin.json('PUT', '/admin/limits', bounds);
+    await admin.json('PUT', '/admin/pause', { paused: false });
+    const store = (key: string, value: string) =>
+      api.database.query(
+        `insert into settings (key, value) values ($1, $2::jsonb) on conflict (key) do update set value = excluded.value`,
+        [key, value],
+      );
+    for (const [key, broken] of [['limits', '{"maxActiveTurns":"many"}'], ['paused', '"no"'], ['disabled_pairs', '{}']] as const) {
+      const before = await api.database.query<{ value: unknown }>('select value from settings where key = $1', [key]);
+      await store(key, broken);
+      expect((await admin.json<LimitsView>('GET', '/admin/limits')).damaged).toEqual([key]);
+      const refused = await user.send(chat.id, 'hello');
+      expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([503, 'settings_unreadable']);
+      if (before.rows[0] === undefined) await api.database.query('delete from settings where key = $1', [key]);
+      else await store(key, JSON.stringify(before.rows[0].value));
+    }
+    // An unreadable list of switched-off models counts as all of them: switching one back on
+    // repairs the list without bringing back the others.
+    const pairs = await api.database.query<{ value: unknown }>(`select value from settings where key = 'disabled_pairs'`);
+    await store('disabled_pairs', '{}');
+    await admin.json('PUT', '/admin/access', { agentId: 'opencode', modelId: 'gpt-5.4-mini', enabled: true });
+    const offered = await user.json<Array<{ id: string; models: Array<{ id: string }> }>>('GET', '/agents');
+    expect(offered.flatMap((agent) => agent.models.map((model) => `${agent.id}/${model.id}`))).toEqual(['opencode/gpt-5.4-mini']);
+    await store('disabled_pairs', JSON.stringify(pairs.rows[0]?.value ?? []));
+    // Saving the setting again is the repair.
+    await store('limits', '[]');
+    await admin.json('PUT', '/admin/limits', bounds);
+    expect((await admin.json<LimitsView>('GET', '/admin/limits')).damaged).toEqual([]);
+    expect(await status(user, chat.id, 'hello')).toBe(200);
+  });
+
   it('stops one turn of another account, and reports a turn that is not running', async () => {
     const chat = await user.createChat();
     const holding = runner.holding;
@@ -291,7 +351,8 @@ describe('control center', () => {
       recentTurns: unknown[];
     };
     expect(body.totals.turns).toBeGreaterThan(10);
-    expect(body.totals.cancelled).toBe(3);
+    // Two from each emergency stop above and one stopped singly.
+    expect(body.totals.cancelled).toBe(5);
     expect(body.totals.chargedMicroUsd).toBeGreaterThan(body.totals.usageCostMicroUsd);
     expect(body.latency.firstOutputP50).not.toBeNull();
     expect(body.latency.sandboxColdP50).not.toBeNull();
@@ -309,6 +370,32 @@ describe('control center', () => {
       ],
     });
     expect(catalogText + text).not.toContain(config.providers.anthropic.apiKey);
+  });
+});
+
+describe('the session cookie', () => {
+  const cookieOf = async (config: ReturnType<typeof testConfig>, origin: string): Promise<{ status: number; cookie: string }> => {
+    await resetTestData(config);
+    const api = await startApi(config, new ScriptedRunner());
+    try {
+      const response = await fetch(`${api.url}/api/session`, { method: 'POST', headers: { origin } });
+      return { status: response.status, cookie: response.headers.getSetCookie()[0] ?? '' };
+    } finally {
+      await api.close();
+    }
+  };
+
+  it('is HttpOnly and SameSite=Strict, and Secure whenever the app is served over HTTPS', async () => {
+    const local = await cookieOf(testConfig(), 'http://localhost:5173');
+    expect(local.cookie).toMatch(/^incorta_session=[\w-]{43}; Max-Age=\d+; Path=\/api; Expires=[^;]+; HttpOnly; SameSite=Strict$/);
+
+    const hosted = testConfig({ WEB_ORIGIN: 'https://workspace.example.test' });
+    const secure = await cookieOf(hosted, 'https://workspace.example.test');
+    expect(secure.cookie).toMatch(/; HttpOnly; Secure; SameSite=Strict$/);
+    // A hosted deployment accepts its HTTPS origin only: not the local one, and not plain HTTP.
+    for (const origin of ['http://localhost:5173', 'http://workspace.example.test']) {
+      expect(await cookieOf(hosted, origin)).toEqual({ status: 403, cookie: '' });
+    }
   });
 });
 

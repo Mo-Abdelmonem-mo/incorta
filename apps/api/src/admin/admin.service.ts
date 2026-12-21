@@ -86,6 +86,8 @@ export interface LimitsView {
   /** The host's configuration: the loosest values that can be set here. */
   bounds: Limits;
   paused: boolean;
+  /** Stored settings that cannot be read. While any is listed, no turn may start. */
+  damaged: ReadonlyArray<string>;
   /** Fixed by the host and the sandbox image; shown for reference. */
   fixed: {
     questionWaitSeconds: number;
@@ -240,6 +242,7 @@ export class AdminService {
       limits: settings.limits,
       bounds: this.settings.bounds(),
       paused: settings.paused,
+      damaged: settings.damaged,
       fixed: {
         questionWaitSeconds: this.config.turns.questionWaitSeconds,
         sandboxCpu: this.config.sandbox.resource.cpu,

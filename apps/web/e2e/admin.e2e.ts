@@ -376,7 +376,7 @@ test('stops running turns in an emergency, keeps new turns paused until resumed,
     await admin.getByRole('button', { name: 'Resume new turns' }).click();
     await expect(admin.getByText('New turns are allowed')).toBeVisible();
     const audit = admin.getByRole('group', { name: 'Audit log' });
-    await expect(audit.getByRole('row', { name: /emergency_stop/ }).first()).toContainText('{"stopped":1}');
+    await expect(audit.getByRole('row', { name: /emergency_stop/ }).first()).toContainText('"paused":true,"stopped":1');
 
     // After resuming, the user can run a turn again; the administrator stops just that one.
     await composer(page).fill(`${SLOW} Once more.`);

@@ -121,9 +121,14 @@ export class AdminController {
   @Post('emergency-stop')
   @HttpCode(200)
   async emergencyStop(@CurrentPrincipal() actor: Principal): Promise<{ stopped: number }> {
-    await this.settings.setPaused(actor, true);
+    // Running turns are stopped whether or not the pause could be saved: stopping must not
+    // depend on a write that can fail.
+    const paused = await this.settings.setPaused(actor, true).then(() => true, () => false);
     const stopped = await this.turns.stopAll();
-    await recordAudit(this.database, { actorId: actor.userId, action: 'emergency_stop', detail: { stopped } });
+    await recordAudit(this.database, { actorId: actor.userId, action: 'emergency_stop', detail: { stopped, paused } });
+    if (!paused) {
+      throw new ApiError(503, 'pause_not_saved', `${stopped} running turn(s) were stopped, but the pause could not be saved: new turns can still start.`);
+    }
     return { stopped };
   }
 

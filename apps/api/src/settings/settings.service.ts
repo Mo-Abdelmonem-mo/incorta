@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { type AuditEntry, type Queryable, recordAudit } from '../admin/audit.js';
-import { type AgentSelection, PROVIDERS, type ProviderId, resolveSelection } from '../agents/catalog.js';
+import { type AgentSelection, MODELS, PROVIDERS, type ProviderId, resolveSelection } from '../agents/catalog.js';
 import type { Principal } from '../auth/principal.js';
 import { ApiError } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
@@ -41,6 +41,11 @@ export interface Settings {
   disabledPairs: ReadonlyArray<string>;
   profiles: Profiles;
   activePromptVersion: number | null;
+  /**
+   * Stored settings that exist but can no longer be read. While any is listed no turn may
+   * start: an unreadable limit, pause or model switch must not turn into "no restriction".
+   */
+  damaged: ReadonlyArray<string>;
 }
 
 const amount = z.number().int().min(0);
@@ -61,6 +66,7 @@ const stored = {
 type StoredKey = keyof typeof stored;
 
 const pairKey = (agentId: string, modelId: string): string => `${agentId}/${modelId}`;
+const ALL_PAIRS: ReadonlyArray<string> = MODELS.flatMap((model) => model.agents.map((agentId) => pairKey(agentId, model.id)));
 
 /**
  * What an administrator has set, on top of the host's configuration.
@@ -93,16 +99,25 @@ export class SettingsService {
   /** Pass a transaction's client to read under that transaction's locks. */
   async read(queryable: Queryable = this.database): Promise<Settings> {
     const { rows } = await queryable.query<{ key: string; value: unknown }>('select key, value from settings');
+    const damaged: string[] = [];
+    // A setting that was never saved has its default. One that was saved and no longer parses
+    // is reported instead, and its default below is only what the control center shows.
     const value = <Key extends StoredKey>(key: Key): z.infer<(typeof stored)[Key]> | undefined => {
-      const parsed = stored[key].safeParse(rows.find((row) => row.key === key)?.value);
+      const row = rows.find((candidate) => candidate.key === key);
+      if (row === undefined) return undefined;
+      const parsed = stored[key].safeParse(row.value);
+      if (!parsed.success) damaged.push(key);
       return parsed.success ? (parsed.data as z.infer<(typeof stored)[Key]>) : undefined;
     };
     return {
       limits: this.withinBounds(value('limits') ?? this.bounds()),
       paused: value('paused') ?? false,
-      disabledPairs: value('disabled_pairs') ?? [],
+      // An unreadable list counts as every pair switched off, so that the next switch an
+      // administrator makes cannot quietly bring back pairs that were out of use.
+      disabledPairs: value('disabled_pairs') ?? (damaged.includes('disabled_pairs') ? ALL_PAIRS : []),
       profiles: value('profiles') ?? DEFAULT_PROFILES,
       activePromptVersion: value('active_prompt') ?? null,
+      damaged,
     };
   }
 
