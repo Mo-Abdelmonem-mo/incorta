@@ -31,7 +31,8 @@ builds are served on `127.0.0.1`, and keeping the app on a different host name i
 its session cookie away from those pages. To send a message you need a provider key and a
 spending limit in `.env` (next section); without them the app runs and says what is missing.
 
-The first run builds the sandbox image and pulls the runtime images, which takes a few minutes.
+The first run builds the sandbox image and pulls the runtime images: the builds took about six
+and a half minutes here from nothing, plus the downloads.
 Later runs reuse them.
 
 | Command | What it does |
@@ -57,7 +58,7 @@ Nothing is sent to a model provider until a key **and** a spending limit are set
 `.env` file. Never paste a key into a chat, an issue or a commit.
 
 **1. Create one dedicated key per provider, with a blocking limit at the provider.** The
-limits in this application are accounting (choice 11 in [DECISIONS.md](DECISIONS.md)); only the
+limits in this application are accounting (choice 12 in [DECISIONS.md](DECISIONS.md)); only the
 provider can stop a key from spending. In short: a new Anthropic **workspace** with a monthly
 spend limit and a key created in it; a new OpenAI **project** with a budget and **"Enforce a
 hard limit"** switched on; prepaid balance with automatic top-up off at both. Budget alerts
@@ -90,7 +91,7 @@ An administrator can lower these limits in the control center but never raise th
 
 Hosting it somewhere other than this machine (not done, not tested): set `WEB_ORIGIN` to the
 HTTPS origin of the web app. The API then accepts only that origin and marks its session
-cookie `Secure`. Previews would need their own domain; see choice 13 in DECISIONS.md.
+cookie `Secure`. Previews would need their own domain; see choice 10 in DECISIONS.md.
 
 ## Control center
 
@@ -189,7 +190,7 @@ Hand-in:
 
 | Item | Where |
 |---|---|
-| Setup under 10 minutes, one command | "Run it" above; timing in CURRENT_STATE.md |
+| Setup under 10 minutes, one command | "Run it" above. Measured parts are in CURRENT_STATE.md; a whole first run on a second machine was not timed |
 | Architecture sketch | "Architecture" above |
 | Trade-offs, what was cut, another week | [DECISIONS.md](DECISIONS.md) |
 | Numbers and method | [CURRENT_STATE.md](CURRENT_STATE.md), "Measurements" |

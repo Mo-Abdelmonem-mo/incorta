@@ -72,7 +72,15 @@ itself from resolving a provider; the control is that no test sandbox is allowed
 **From this milestone's review** (a separate read-only review agent): a download slot in the
 mirror was never freed when a sandbox dropped the connection; the stand-in address check missed
 a trailing dot; an unreadable list of switched-off models could be replaced by a looser one.
-All three are fixed with tests. Open from the same review: risk 12 below.
+All three are fixed with tests. Open from the same review: risk 12 below. A second review, of
+what was changed afterwards and of the live checklist script, found no way to make a paid
+request without the approval phrase, and three weaknesses in that script's safety net, now
+fixed: its emergency-stop step could have ended another account's turn (it now refuses to
+start, or skips the step, when any other turn is running); a timeout could have skipped
+putting the application back and writing the record (both now run in a hook that is always
+awaited); a failed restore was silent (it is now reported as a failure). It also noted that a
+sandbox holding a mirror download open without reading kept its own slot; such a download is
+now closed after 60 s.
 
 **Cold start.** A new sandbox took about 22 s. Timing each phase showed 7 s creating the two
 containers and 15 s in the sandbox's own start script, which waits that long before trusting a
@@ -89,10 +97,15 @@ This machine (Docker Desktop for Windows, 24 cores), real sandboxes and real age
 | | Runs | Before | Now |
 |---|---|---|---|
 | New sandbox ready (create call alone) | 1 before, 3 now | 21.9 s | 6.0 – 6.3 s |
-| New sandbox ready, inside a turn (Milestone 03) | 4 | 20.1 – 21.2 s | 6.1 s (1 run read; others similar) |
+| New sandbox ready, inside a turn | 4 each | 20.1 – 21.2 s | 6.1 – 6.4 s |
 | First output, first turn of a chat | 4 | 29.6 – 33.7 s | 15.3 – 16.8 s (3 runs) |
-| Existing sandbox ready | 6 | about 0.05 s | not re-measured |
-| First output, later turns | 6 | 1.2 – 2.0 s | not re-measured |
+| Existing sandbox ready | 6 each | about 0.05 s | 0.06 – 0.08 s |
+| First output, later turns | 6 each | 1.2 – 2.0 s | 1.2 – 2.6 s |
+
+Setup, as far as it was timed on this machine: installing dependencies from a warm package
+cache 11 s; building the sidecar image from nothing 95 s and the mirror image 2 s; the 1.5 GB
+sandbox image 279 s. Together about six and a half minutes, to which the first download of the
+base images (not timed) is added. A whole first run on a second machine was not timed.
 
 Not measured, because they need a live model: time to first token, model latency, real token
 counts, cost per turn, and any comparison with provider billing. The application records per
@@ -171,8 +184,10 @@ Open risks, each for an explicit decision:
 13. Attachments removed from a draft stay in the database for 24 hours. A playground run keeps
     its sandbox until it expires. An administrator's stop of one turn has no confirmation step.
     An agent in a sandbox created before the mirror was configured is still told it can install.
-14. The sidecar's package upgrade follows Debian's archive of the day, so that one image layer
-    is not reproducible byte for byte; its base image stays pinned by digest.
+14. **The sidecar's package upgrade is not pinned.** It follows Debian's archive of the day, so
+    a later build can contain package versions that were never tested here; its base image
+    stays pinned by digest. This departs from the pin-everything rule to pick up security
+    fixes, and is the owner's to keep or revert (one `RUN` step in `egress/Dockerfile`).
 15. Image layers: secret-scanner pattern matches in published third-party package files were
     classified by location, not inspected one by one.
 
@@ -185,9 +200,10 @@ Open risks, each for an explicit decision:
 - Native Linux Docker. More than one API process.
 - A full application build (for example a Vite project) inside a sandbox; a two-package
   install through the mirror was tested.
-- `pnpm admin:create` typed at a real terminal: NOT RUN. The tests create the administrator
-  through the same function; the script itself needs a terminal for its hidden prompt, which
-  the automated session does not have. It is the owner's first step in docs/LIVE_VALIDATION.md.
+- `pnpm admin:create` typed by a person. The script was run once through a pseudo-terminal
+  against the test database: it showed both hidden prompts, echoed nothing, and created an
+  administrator, which was then deleted. A person at a real terminal has not done it; it is
+  the owner's first step in docs/LIVE_VALIDATION.md.
 - A full start from a fresh clone. Partly checked: a fresh clone on this machine installs,
   lints, typechecks, passes the unit tests and builds in under a minute with a warm package
   cache. Its containers were not started, because they would collide with the running

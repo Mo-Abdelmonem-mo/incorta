@@ -101,6 +101,10 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   and a way for an unreadable list of switched-off models to be replaced by a looser one.
   All three were fixed with a test that fails without the fix. Its fourth point, a very short
   gap in the emergency stop, is listed as open in CURRENT_STATE.md.
+- A second review agent then read what had been changed after the first review and the live
+  checklist script, which a subagent had written and the main session had only skimmed. Its
+  three findings about that script's safety net were fixed and the script was run again
+  against the stand-in.
 - Skills: no packaged skill was run in this milestone. The reviews were done by review agents
   with written briefs, not by the packaged security-review or code-review skills. The
   registered browser QA service now lists this project (read-only); what was done with it is
