@@ -399,8 +399,18 @@ Milestone 06:
   own database `incorta_secqa`. Its administrator's generated password is in an ignored
   local file and was not printed. The registration now points at this target; it is still
   disabled, **no scan was started**, and the other registered project is unchanged
-  (compared before and after). Not checked: a scan actually reaching the target through
-  the service's gateway, which needs the owner to enable the project.
+  (compared before and after). The registration file is outside this repository
+  (`E:\NewMirac\SecurityQA\config\projects.json`); only the INCORTA entry's target and
+  scope note were edited, for the owner to review.
+- **Security QA environment, item by item.** Synthetic data: PASS (new empty database). No
+  real provider credential: PASS (the script refuses to start if one is configured). Spending
+  limits at zero: configured, **not exercised**, because the turn was already refused for the
+  missing key. No access to unrelated projects or production: by registration scope only.
+  Explicitly scoped API access: PASS (one target, port 3101). **Network isolation: NOT RUN**;
+  nothing went through the service's gateway, and the target uses the same PostgreSQL and
+  Redis servers as development (its own database and key prefix, not its own servers).
+- The development database holds the 13 turn records of the live run and no chats: the live
+  checklist deletes its chats when it ends, and turn records are kept by design.
 
 ## Not verified
 
