@@ -156,6 +156,22 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     await sandbox.addRequestTransformations([RULE]);
   });
 
+  it('stops using a stored credential over HTTPS once its time is up, without anyone removing it', async () => {
+    const leased = await sandboxes.create({ allowedHosts: [HOST], credentialPolicy: POLICY, credentialLifetimeSeconds: 6 });
+    try {
+      const post = `node -e "fetch('https://${HOST}/v1/messages',{method:'POST',headers:{'x-api-key':'${PLACEHOLDER}'}}).then(r=>console.log('status',r.status),e=>console.log('failed',e.cause?.code??e.message))"`;
+      await leased.addRequestTransformations([RULE]);
+      expect(await sh(leased, post)).toContain('status 200');
+      expect(seen.at(-1)?.credential).toBe(CANARY);
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+      const before = seen.length;
+      expect(await sh(leased, post)).toContain('failed');
+      expect(seen).toHaveLength(before);
+    } finally {
+      await leased.destroy();
+    }
+  }, 120_000);
+
   it('sends nothing to a server whose certificate the sidecar does not trust', async () => {
     server.setSecureContext({ key: await material('untrusted-key.pem'), cert: await material('untrusted-cert.pem') });
     const before = seen.length;

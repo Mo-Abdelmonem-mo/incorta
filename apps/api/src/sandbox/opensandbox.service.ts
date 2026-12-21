@@ -10,11 +10,15 @@ export const BRIDGE_PORT = 4319;
 /** Port of the dev server the user sees as the live preview. */
 export const PREVIEW_PORT = 8080;
 
+const CREDENTIAL_GRACE_SECONDS = 30;
+
 export interface SandboxAccess {
   /** Hosts the sandbox may reach. Everything else is denied. */
   allowedHosts: ReadonlyArray<string>;
   /** Set when the sandbox may use a provider credential, and only for these requests. */
   credentialPolicy?: CredentialPolicy;
+  /** How long one stored credential may be used. Defaults to a turn's working time. */
+  credentialLifetimeSeconds?: number;
 }
 
 /**
@@ -154,6 +158,8 @@ export class OpenSandboxService {
     return new OpenSandboxSession({
       sandbox,
       ports: [BRIDGE_PORT, PREVIEW_PORT],
+      // A turn's working time, and a little more for the last request to leave.
+      credentialLifetimeSeconds: access.credentialLifetimeSeconds ?? this.config.turns.maxSeconds + CREDENTIAL_GRACE_SECONDS,
       ...(access.credentialPolicy === undefined ? {} : { credentialPolicy: access.credentialPolicy }),
     });
   }

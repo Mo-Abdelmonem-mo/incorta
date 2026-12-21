@@ -28,6 +28,8 @@ export interface OpenSandboxSessionOptions {
   ports: ReadonlyArray<number>;
   /** The only requests a provider credential may be attached to. Without it, brokering is refused. */
   credentialPolicy?: CredentialPolicy;
+  /** How long the sidecar may use one stored credential before it refuses on its own. */
+  credentialLifetimeSeconds: number;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -49,12 +51,14 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
   private readonly sandbox: Sandbox;
   private readonly files: SandboxFiles;
   private readonly credentialPolicy: CredentialPolicy | undefined;
+  private readonly credentialLifetimeSeconds: number;
   private destroying: Promise<void> | undefined;
 
   constructor(options: OpenSandboxSessionOptions) {
     this.sandbox = options.sandbox;
     this.ports = options.ports;
     this.credentialPolicy = options.credentialPolicy;
+    this.credentialLifetimeSeconds = options.credentialLifetimeSeconds;
     if (options.sandbox.files.withIdentity === undefined) {
       // Without it file operations would run as root. Refuse rather than widen privileges.
       throw new Error('This OpenSandbox runtime cannot perform file operations as the sandbox user.');
@@ -218,13 +222,14 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
   addRequestTransformations = async (
     transformations: ReadonlyArray<HarnessV1RequestTransformation>,
   ): Promise<void> => {
-    const request = toCredentialVaultRequest(transformations, this.credentialPolicy);
-    await this.revokeCredentials();
-    await this.sandbox.credentialVault.create(request);
-    this.restoreCredentials = async () => {
+    // Built anew each time it is stored, so each stay in the sidecar is its own lease.
+    const store = async (): Promise<void> => {
+      const request = toCredentialVaultRequest(transformations, this.credentialPolicy, this.credentialLifetimeSeconds);
       await this.revokeCredentials();
       await this.sandbox.credentialVault.create(request);
     };
+    await store();
+    this.restoreCredentials = store;
   };
 
   /**

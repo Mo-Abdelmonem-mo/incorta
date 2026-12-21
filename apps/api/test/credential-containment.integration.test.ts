@@ -1,6 +1,6 @@
 import type { HarnessV1RequestTransformation } from '@ai-sdk/harness';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CredentialPolicy } from '../src/sandbox/credential-vault-mapping.js';
+import { type CredentialPolicy, LEASE_NAME } from '../src/sandbox/credential-vault-mapping.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import { countInSandbox, credentialRules, sandboxes, sh } from './support/sandbox.js';
 import { ScriptedProvider, STAND_IN_HOST } from './support/scripted-provider.js';
@@ -115,7 +115,7 @@ describe('credential containment with synthetic credentials', () => {
   it('replaces the credential on a repeat instead of accumulating entries', async () => {
     const rotated = `${ANTHROPIC_CANARY}-rotated`;
     await anthropic.addRequestTransformations([rule('x-api-key', anthropicPlaceholder, rotated)]);
-    expect(await credentialRules(anthropic.id)).toEqual({ credentials: ['provider'], bindings: ['provider'] });
+    expect(await credentialRules(anthropic.id)).toEqual({ credentials: ['provider'], bindings: [expect.stringMatching(LEASE_NAME)] });
     expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(rotated);
   });
 
@@ -128,6 +128,30 @@ describe('credential containment with synthetic credentials', () => {
     // The other sandbox is unaffected.
     expect((await send(openai, 'POST', '/v1/responses', 'authorization', `Bearer ${openaiPlaceholder}`)).seen).toBe(`Bearer ${OPENAI_CANARY}`);
   });
+
+  it('stops using a stored credential by itself once its time is up, without the API removing it', async () => {
+    const leased = await sandboxes.create({ allowedHosts: [STAND_IN_HOST], credentialPolicy: policies.anthropic, credentialLifetimeSeconds: 6 });
+    try {
+      const own = placeholder();
+      const request = `node -e "fetch('http://${STAND_IN_HOST}/v1/messages',{method:'POST',headers:{'x-api-key':'${own}'}}).then(r=>console.log('status',r.status),e=>console.log('failed',e.cause?.code??e.message))"`;
+      await leased.addRequestTransformations([rule('x-api-key', own, ANTHROPIC_CANARY)]);
+      // The stand-in has no scripted answer for an empty request; any status means it arrived.
+      expect(await sh(leased, request)).toContain('status ');
+      expect(provider.requests.at(-1)?.credential).toBe(ANTHROPIC_CANARY);
+      // Nothing touches the vault from here on: this is the API that died mid-turn.
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+      const before = provider.requests.length;
+      expect(await sh(leased, request)).toContain('failed');
+      expect(provider.requests.length).toBe(before);
+      expect((await credentialRules(leased.id)).bindings).toHaveLength(1);
+      // Storing it again is a new lease.
+      await leased.addRequestTransformations([rule('x-api-key', own, ANTHROPIC_CANARY)]);
+      expect(await sh(leased, request)).toContain('status ');
+      expect(provider.requests.at(-1)?.credential).toBe(ANTHROPIC_CANARY);
+    } finally {
+      await leased.destroy();
+    }
+  }, 120_000);
 
   it('blanks the credential out of response bodies and refuses a compressed answer', async () => {
     await anthropic.addRequestTransformations([rule('x-api-key', anthropicPlaceholder, ANTHROPIC_CANARY)]);

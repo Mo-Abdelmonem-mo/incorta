@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { HarnessV1RequestTransformation } from '@ai-sdk/harness';
 import type { CredentialVaultCreateRequest } from '@alibaba-group/opensandbox';
 
@@ -20,6 +21,16 @@ export const VAULT_ENTRY = 'provider';
 
 const PLACEHOLDER = /aisdkhc_[A-Za-z0-9_-]{43}/;
 
+/**
+ * The binding's name carries how long it may be used: "provider-<random>-<seconds>s". The
+ * vault itself has no expiry, so the sidecar addon (`egress/incorta_guard.py`) reads this name,
+ * notes when it first injects under it, and refuses once the time is up. That holds without
+ * the API: a rule left behind by an API that died stops working on its own. The random part
+ * makes every stored credential a new lease.
+ */
+export const LEASE_NAME = /^provider-[0-9a-f]{16}-([1-9]\d{0,5})s$/;
+const leaseName = (lifetimeSeconds: number): string => `${VAULT_ENTRY}-${randomBytes(8).toString('hex')}-${String(lifetimeSeconds)}s`;
+
 function refuse(reason: string): never {
   throw new Error(`Credential brokering refused: ${reason}.`);
 }
@@ -37,8 +48,10 @@ function refuse(reason: string): never {
 export function toCredentialVaultRequest(
   transformations: ReadonlyArray<HarnessV1RequestTransformation>,
   policy: CredentialPolicy | undefined,
+  lifetimeSeconds: number,
 ): CredentialVaultCreateRequest {
   if (policy === undefined) refuse('this sandbox has no credential policy');
+  if (!Number.isInteger(lifetimeSeconds) || lifetimeSeconds < 1 || lifetimeSeconds > 86_400) refuse('the credential needs a lifetime between a second and a day');
   const [rule, ...others] = transformations;
   if (rule === undefined || others.length > 0) refuse('exactly one rule is expected');
 
@@ -76,7 +89,7 @@ export function toCredentialVaultRequest(
     credentials: [{ name: VAULT_ENTRY, source: { value: secret } }],
     bindings: [
       {
-        name: VAULT_ENTRY,
+        name: leaseName(lifetimeSeconds),
         match: {
           schemes: [policy.scheme],
           hosts: [policy.host],
