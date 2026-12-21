@@ -141,11 +141,14 @@ export function createRegistryProxy({ upstream, publicUrl, tokenSecret, requests
     const limit = tarball ? MAX_TARBALL_BYTES : MAX_METADATA_BYTES;
     response.writeHead(200, { 'content-type': tarball ? 'application/octet-stream' : 'application/json' });
     // A sandbox that stops reading must not hold its slot for ever: a closed connection ends
-    // the wait as well, and the loop below then stops reading from the registry.
+    // the wait, and one that stays open without reading is closed after the same time the
+    // registry is given. The loop below then stops reading from the registry.
     const send = async (data) => {
       if (data.length === 0 || response.write(data)) return;
       await new Promise((resolve) => {
+        const stalled = setTimeout(() => response.destroy(), UPSTREAM_TIMEOUT_MS);
         const done = () => {
+          clearTimeout(stalled);
           response.off('drain', done);
           response.off('close', done);
           resolve();
