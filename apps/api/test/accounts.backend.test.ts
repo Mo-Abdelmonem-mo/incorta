@@ -225,7 +225,25 @@ describe('accounts', () => {
     const finnPhone = await signIn('finn@example.test', first.password);
     const gail = await signIn('gail@example.test', second.password);
 
-    expect(await admin.json('POST', `/admin/users/${first.id}/sessions/revoke`)).toEqual({ revoked: 2 });
+    // Finn has a turn running; Gail has one too, which must be left alone.
+    const [finnChat, gailChat] = [await finnLaptop.createChat(), await gail.createChat()];
+    const finnStream = await finnLaptop.send(finnChat.id, 'hold');
+    const gailStream = await gail.send(gailChat.id, 'hold');
+    await until(() => runner.holding === 2);
+
+    expect(await admin.json('POST', `/admin/users/${first.id}/sessions/revoke`)).toEqual({ revoked: 2, stoppedTurns: 1 });
+    // The turn was stopped as any stop does it: what it had produced is kept, and it is not run again.
+    expect(textOf(await readStream(finnStream))).toBe('before ');
+    const turns = await api.database.query<{ chat_id: string; status: string; error_code: string | null }>(
+      'select chat_id, status, error_code from turns where chat_id = any($1::uuid[])', [[finnChat.id, gailChat.id]]);
+    expect(turns.rows.find((row) => row.chat_id === finnChat.id)).toMatchObject({ status: 'cancelled', error_code: 'stopped_by_admin' });
+    expect(turns.rows.find((row) => row.chat_id === gailChat.id)).toMatchObject({ status: 'running' });
+    const kept = await api.database.query<{ parts: unknown }>(`select parts from messages where chat_id = $1 and role = 'assistant'`, [finnChat.id]);
+    expect(JSON.stringify(kept.rows)).toContain('before ');
+    const gailTurn = (await gail.json<{ activeTurn: { id: string } }>('GET', `/chats/${gailChat.id}`)).activeTurn.id;
+    expect(await statusOf(gail, 'POST', `/chats/${gailChat.id}/turns/${gailTurn}/stop`)).toBe(204);
+    await readStream(gailStream);
+    runner.holding = 0;
     expect(await statusOf(finnLaptop, 'GET', '/chats')).toBe(401);
     expect(await statusOf(finnPhone, 'GET', '/chats')).toBe(401);
     expect(await statusOf(gail, 'GET', '/chats')).toBe(200);

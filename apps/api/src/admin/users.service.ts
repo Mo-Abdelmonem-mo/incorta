@@ -123,7 +123,7 @@ export class UsersService {
     if (!enabled) await this.stopTurns(userId);
   }
 
-  /** Gives a regular user a new password, returned once, and ends their sessions. */
+  /** Gives a regular user a new password, returned once, ends their sessions and stops what they are running. */
   async resetPassword(actor: Principal, userId: string): Promise<{ password: string }> {
     const account = await this.regularUser(userId);
     const password = newPassword();
@@ -133,18 +133,25 @@ export class UsersService {
       await client.query('delete from auth_sessions where user_id = $1', [userId]);
       await recordAudit(client, { actorId: actor.userId, action: 'user_password_reset', target: account.email });
     });
+    await this.stopTurns(userId);
     return { password };
   }
 
-  /** Signs a regular user out everywhere. A turn they already started runs to its end. */
-  async revokeSessions(actor: Principal, userId: string): Promise<{ revoked: number }> {
+  /**
+   * Signs a regular user out everywhere and stops what they are running: whoever held the
+   * session can no longer watch or stop that work, so it does not go on without them. What the
+   * turn produced so far is kept, as with any stop.
+   */
+  async revokeSessions(actor: Principal, userId: string): Promise<{ revoked: number; stoppedTurns: number }> {
     const account = await this.regularUser(userId);
-    return this.database.transaction(async (client) => {
+    const revoked = await this.database.transaction(async (client) => {
       const removed = await client.query('delete from auth_sessions where user_id = $1', [userId]);
-      const revoked = removed.rowCount ?? 0;
-      await recordAudit(client, { actorId: actor.userId, action: 'user_sessions_revoked', target: account.email, detail: { revoked } });
-      return { revoked };
+      return removed.rowCount ?? 0;
     });
+    // After the sessions are gone, so nothing new can start in between.
+    const stoppedTurns = await this.stopTurns(userId);
+    await recordAudit(this.database, { actorId: actor.userId, action: 'user_sessions_revoked', target: account.email, detail: { revoked, stoppedTurns } });
+    return { revoked, stoppedTurns };
   }
 
   /** The account, if it is one these routes may change: it exists, can sign in, and is not an administrator. */
@@ -160,11 +167,13 @@ export class UsersService {
     return account;
   }
 
-  private async stopTurns(userId: string): Promise<void> {
+  /** Stops every turn the account is running. Returns how many were stopped. */
+  private async stopTurns(userId: string): Promise<number> {
     const running = await this.database.query<{ id: string }>(
       `select id from turns where owner_id = $1 and status in ('running', 'awaiting_answer')`,
       [userId],
     );
-    await Promise.all(running.rows.map(({ id }) => this.turns.stopAny(id)));
+    const stopped = await Promise.all(running.rows.map(({ id }) => this.turns.stopAny(id)));
+    return stopped.filter(Boolean).length;
   }
 }
