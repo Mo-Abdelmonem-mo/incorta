@@ -136,6 +136,32 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   was never printed, and added two options to the checklist script (rerun selected
   scenarios; a restart step).
 
+## Milestone 06 (performance and hardening)
+
+- Claude Code wrote the phase timings, the warm pool, the image preparation, the benchmark and
+  trace tools, the security-testing target, their tests and these documents, and made the
+  commits. No paid model request was made; every figure of this milestone is from the scripted
+  provider and is labelled so.
+- The two largest gains were found by measuring, not by guessing: a trace of every call the
+  harness makes to a sandbox showed a dependency install repeated on every first turn and a
+  fixed 200 ms after every command. The causes were then read in the pinned harness package
+  and in OpenSandbox's source, and each was removed through a mechanism the upstream project
+  provides (the harness's template API; the daemon's own setting), not by patching either.
+- An advisor model was consulted before the design was fixed. It steered the pool's records
+  into PostgreSQL with an atomic claim, and insisted on profiling before optimising.
+- Three subagents were used. One built and scanned the Debian 13 sidecar candidate in a
+  scratch directory; its claims (binary identity, package versions, scan counts) were checked
+  again by Claude Code, which also ran the two sandbox suites on the candidate, something the
+  subagent had not done. One reviewed the pool read-only and found three defects, all fixed
+  with tests (CURRENT_STATE.md). No subagent wrote code that is in this repository unreviewed.
+- Mistakes made and corrected on the way: the first pool tests failed because they used a
+  provider address with a synthetic key, which the product refuses by design; three failures
+  of the first real-sandbox run were errors in the test itself (a process check that matched
+  its own command line, a wrong column name, a port that changed across a restart).
+- Skills: no packaged skill was run in this milestone. The NewMirac Browser QA service was
+  used for one harmless check of its write restriction; the Security QA service was inspected
+  and left disabled.
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of

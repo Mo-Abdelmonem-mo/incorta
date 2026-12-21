@@ -1,18 +1,19 @@
 # Current state
 
-Updated 21 December 2026, Milestone 05. **One live validation run was made with a real
-Anthropic key**: 13 turns with Claude Code and OpenCode on Claude Haiku 5.5, estimated at
-USD 0.053 from reported tokens. The provider's own charge is not known here. OpenAI has not
-been run live. Every automated suite still uses a scripted local stand-in, and figures from
-it are labelled as such.
+Updated 21 December 2026, Milestone 06 (performance and hardening). **One live validation
+run was made with a real Anthropic key** in Milestone 05: 13 turns with Claude Code and
+OpenCode on Claude Haiku 5.5, estimated at USD 0.053 from reported tokens. The provider's own
+charge is not known here. OpenAI has not been run live. **No paid request was made in
+Milestone 06**: everything it measured used the scripted local stand-in, and is labelled so.
+Its speed-ups are therefore proven for the product's own share of a turn, not for a model.
 
 ## How to read the test names
 
 | Suite | What is real | What is scripted |
 |---|---|---|
 | `pnpm test` (66 API, 79 web) | Pure logic and component logic | n/a |
-| `pnpm test:backend` (55) | API, PostgreSQL, Redis | The agent |
-| `pnpm test:integration` (51) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
+| `pnpm test:backend` (73) | API, PostgreSQL, Redis | The agent |
+| `pnpm test:integration` (58) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
 | `pnpm test:tls` (9) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
 | `pnpm test:browser` (19) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
 
@@ -123,6 +124,62 @@ because of how the API uses the sidecar today: the time check runs for requests 
 was put into a header of (the only kind the API stores), and the sidecar remembers one
 credential name at a time (the API removes the old one before storing a new one).
 
+## Changed and verified in Milestone 06
+
+**Where the time went.** Each turn now records, on a monotonic clock, when its sandbox was
+ready, when the agent session existed, when the prompt was handed over and when the first
+output arrived (`turns.phase_ms`; times only, no content). A second tool lists every call the
+harness makes to the sandbox while an agent starts. With the scripted provider, a chat's first
+turn took 16.2 s, of which:
+
+| Step | Time | Cause | What was done |
+|---|---|---|---|
+| Create the sandbox | 6.3 s | Two containers and the sidecar's start | Warm pool: 0.08 s when one is waiting |
+| Reinstall the agent's dependencies | 7.2 s Claude Code, 3.7 s OpenCode | The image had the files but not the harness's "already prepared" marker, so every first turn ran `pnpm install` again | The image is now prepared by the harness's own template API, markers included |
+| Ten short commands | 2.0 s first turn, 0.8 s every later turn | OpenSandbox's command daemon holds each finished command's stream open for 200 ms | Its documented setting, 20 ms. A test runs 260 commands with up to 1 MB of output, 20 at once, and checks nothing is lost |
+| The agent's own start | 0.5 s Claude Code, 3 s OpenCode | Bridge and CLI start; OpenCode starts a local server | Not changed (below) |
+
+**Warm sandbox pool** (`apps/api/src/sandbox/sandbox-pool.ts`, `WARM_SANDBOXES`, 0 to 4,
+default 2 for each provider that has a key; 0 switches it off and removes what waits).
+
+| Requirement | How it is met | Test |
+|---|---|---|
+| Nothing sensitive in an idle sandbox | Created like any sandbox, for one destination, with no credential rule; nothing is written or started in it | Real sandboxes: no credential or binding in the sidecar, key not found in environment, processes or files, empty workspace, no agent process, other sites refused |
+| One sandbox to exactly one chat | The claim deletes the row in the statement that selects it (`for update skip locked`) | 12 simultaneous claims on 2 sandboxes get 2; three chats at once with real sandboxes get three different ones |
+| Never back into the pool | No code path inserts a sandbox that was handed out | Refill after claims contains none of them |
+| Bounded, in the background | One creation at a time, stops at the first failure, never above the configured number | Ten fills at once create exactly the number; a failed creation leaves no row and is retried on the next pass |
+| Health check before use | A claimed sandbox must answer within 5 s, else it is removed and the next is tried, at most twice | Dead sandbox removed and the next handed out; all dead: nothing, the turn creates its own |
+| Expiry | Replaced after half its lifetime (30 minutes), so none is handed out about to expire | Rows made old are replaced |
+| Restart and orphans | Rows are in PostgreSQL. Every pass compares them with the server: rows without a sandbox are dropped; labelled sandboxes that neither wait nor belong to a chat are removed once 90 s old. Nothing is handed out before the first comparison | Fake and real: restart keeps what waits, a chat's sandbox survives, an unrecorded one is removed, a recent one is left alone |
+| Limits and isolation unchanged | Same image, user, CPU, memory, process limit and default-deny egress | Container settings read from Docker; a file written in one chat's sandbox is absent from another's |
+| Emergency stop | Removes every idle sandbox, including one being created at that moment; none is made until an administrator allows turns again; a pause alone stops refilling | Fake and real sandboxes, and through the control center's endpoints |
+| Fallback | Any failure or doubt in the pool returns nothing and the turn creates its own sandbox | Empty pool, other destination, dead sandboxes |
+| Visible to administrators | Limits & Security shows size, ready count per destination, whether it refills and the last problem; the overview separates pooled from created sandboxes | Endpoint test |
+
+Measured cost of an idle sandbox: about 6 MB for the container and 67 MB for its sidecar,
+0.1 % of one core together. Two per provider is 146 MB. Filling two from empty takes 12 s;
+replacing one that was taken, 6 s, one at a time.
+
+**Not done, and why.** The agent is not started ahead of time. Starting it stores the
+provider credential in the sidecar and binds a session to one chat's working directory; doing
+that in an idle sandbox would put a credential where the brief forbids one. The harness's only
+supported preparation ahead of time is the template step now built into the image. OpenCode's
+3 s start is its own. Streaming was reviewed and left alone: each event goes to Redis as it
+arrives and is read with a blocking read, not polled; the partial answer is saved at most
+every 2 s, after the event that triggers it has been sent, which holds the next event back by
+one database write. Removing that would save milliseconds and risk the ordering that refresh
+and recovery depend on. The browser client received the first text within a few tens of
+milliseconds of the server producing it. Time for the browser to draw it was not measured.
+
+**From this milestone's review** (a separate read-only review agent), all three fixed with
+tests: the orphan check at start-up could remove a sandbox a turn had just taken (now: age
+limit, and nothing handed out before the first check); a dead pooled sandbox could hold a turn
+for two minutes (now 5 s, twice at most); the image-preparation script could have skipped a
+future recipe step that happened to look like one of the harness's probes (now any step in a
+working directory is recorded, and an unknown command stops the build). Left open: with two
+API processes on one database the pool could be filled to twice its size; one process is the
+supported arrangement (risk 10).
+
 ## Measurements
 
 **Live model** (Anthropic, Claude Haiku 5.5, 13 turns on 21 Dec 2026, API clock from the start
@@ -137,19 +194,36 @@ of the turn):
 | Estimated cost of a turn | 10 | USD 0.001 – 0.012, average 0.005 |
 | Tokens reported, all turns | | 30 in, 2,099 out, 220,995 cache read, 58,883 cache write |
 
-The stretch goal of a first token in under 2 s is not met. Cost is the price table times the
-tokens the agent reported; it was not compared with a provider bill.
+These live figures predate Milestone 06 and were **not repeated** after its changes: no paid
+request was authorised. The stretch goal of a first token in under 2 s is therefore **not
+shown to be met** with a real model. Cost is the price table times the tokens the agent
+reported; it was not compared with a provider bill.
 
-**Scripted provider** on the same host (no model latency), this machine (Docker Desktop for
-Windows, 24 cores), real sandboxes and real agent CLIs. API clock.
+**Scripted provider, Milestone 06** (`pnpm bench`): real sandboxes, real harness, real agent
+CLIs, on this machine (Docker Desktop for Windows, 24 cores). The provider is a local script
+that answers at once, so "first text" is everything except the model. Client clock, from
+sending the request to receiving the first text; median / 95th percentile (nearest rank), 5
+runs each, 6 for the concurrent row. Records: [before](docs/evidence/benchmark-scripted-before-2026-12-21T11-38-32-170Z.json),
+[after](docs/evidence/benchmark-scripted-2026-12-21T11-55-32-613Z.json).
 
-| | Runs | Before | Now |
+| | Before | After, no pool | After, with the pool |
 |---|---|---|---|
-| New sandbox ready (create call alone) | 1 before, 3 now | 21.9 s | 6.0 – 6.3 s |
-| New sandbox ready, inside a turn | 4 each | 20.1 – 21.2 s | 6.1 – 6.4 s |
-| First output, first turn of a chat | 4 | 29.6 – 33.7 s | 15.3 – 16.8 s (3 runs) |
-| Existing sandbox ready | 6 each | about 0.05 s | 0.06 – 0.08 s |
-| First output, later turns | 6 each | 1.2 – 2.0 s | 1.2 – 2.6 s |
+| Sandbox ready, first turn | 6.3 / 6.6 s | 6.3 / 6.4 s | **0.08 / 0.08 s** |
+| First text, first turn, Claude Code | 16.2 / 16.5 s | 7.1 / 7.2 s | **0.98 / 1.03 s** |
+| First text, first turn, OpenCode | 16.4 / 16.8 s | 9.6 / 10.8 s | 3.4 / 3.5 s |
+| First text, later turn, Claude Code | 1.29 / 1.31 s | 0.49 / 0.53 s | same |
+| First text, later turn, OpenCode | 1.04 / 1.08 s | 0.28 / 0.38 s | same |
+| Two first turns at once, Claude Code | n/a | n/a | 1.05 / 1.18 s |
+
+Against the brief's targets: sandbox ready under 1 s is **met** when a pooled sandbox is
+waiting (it does not depend on the provider), and not met when the pool is empty or off
+(6 s). First model token under 2 s: the product's own share of a Claude Code first turn is
+now about 1 s, which leaves about 1 s for a real model's first token; whether a real model
+answers within that was not measured. In the live run before these changes, later turns
+(which had no sandbox or install cost) took 3.5 to 5.7 s to first output, of which about
+1.3 s was the overhead now reduced to 0.5 s: the rest was the model and the agent's own
+requests. So the target is **probably not met with a live model even now**, and is reported
+as not met until measured.
 
 Setup, as far as it was timed on this machine: installing dependencies from a warm package
 cache 11 s; building the sidecar image from nothing 27 s (95 s before its packages came from
@@ -180,7 +254,8 @@ is claimed to be free of vulnerabilities.
 |---|---|---|---|
 | Egress sidecar (holds the credential) | 5 | 118, was 151 | Debian's pending package upgrades applied (expat, glibc, zlib, util-linux, PAM) |
 | Package mirror | 2 | 60, was 82 | The base image's unused package managers removed |
-| Sandbox (`node:24-trixie-slim` + agents) | 18 | 172 | Unchanged; it holds no secret |
+| Egress sidecar, Debian 13 candidate (`egress/trixie`, **not the default**) | 2 | 102 | New in Milestone 06, see below |
+| Sandbox (`node:24-trixie-slim` + agents) | 18 | 172 | Same counts after the Milestone 06 rebuild; it holds no secret |
 | OpenSandbox execd (upstream) | 0 | 25 | Unchanged |
 
 The five Critical matches left in the sidecar, re-checked against Debian's tracker on 21 Dec:
@@ -198,8 +273,35 @@ unused `_sqlite3` module; no file contains a `scanf` format of the affected kind
 width over 1024), although 145 binaries use the `scanf` family, so glibc is the one match
 that cannot be excluded by search alone. Remediation available: none from Debian 12 for any
 of the five. The glibc and SQLite matches end only with a sidecar built on Debian 13, which
-upstream does not publish (it would mean building OpenSandbox's egress from source); the Perl
+upstream does not publish; one was built and tested in Milestone 06 (next paragraph). The Perl
 matches have no fix in any release and would be recorded as not affected.
+
+**Debian 13 sidecar, tested in Milestone 06 and not adopted.** `egress/trixie/Dockerfile`
+rebuilds the sidecar from OpenSandbox's source at the commit the release binaries name
+(`32f4a2d`; there is no 1.3.x tag) on `python:3.11-slim-trixie`, pinned by digest, with the
+same hardening and every Python package pinned by hash. Checked here: its three Go binaries
+are byte-identical to those in the pinned upstream image; glibc is 2.41-12+deb13u6 and SQLite
+3.46.1-7+deb13u2 (read from the image, not assumed); the full real-sandbox suite (58) and
+the HTTPS credential suite (9) pass with it in place of the default, scripted provider only.
+
+| | Critical | High | Medium | Low |
+|---|---|---|---|---|
+| Default sidecar (Debian 12) | 5 | 118 | 233 | 47 |
+| Candidate (Debian 13) | 2 | 102 | 114 | 22 |
+
+Gone: the glibc match (two packages) and the SQLite match. Left: the two `perl-base` matches,
+unfixed in every Debian release. New: 39 High matches Debian marks as not to be fixed in 13
+(36 in util-linux, 2 in gcc's base package, 1 in SQLite); 55 other High matches are gone.
+The comparison is not like for like: Python is no longer a Debian package, and the scanner
+sees less of an interpreter built from source.
+
+It is **not the default**, for reasons that are not about the scan: its package lock has
+hashes for x86-64 only, so it does not build on an Apple Silicon machine as it stands (the
+default does); it downloads upstream source and a Go toolchain during setup, which the
+default does not; its Python is patched by moving an image digest, not by Debian; and it has
+never carried a real provider request, which could not be tried without a paid call. To use
+it: `pnpm egress:build:trixie`, then `OPENSANDBOX_EGRESS_IMAGE=incorta-egress:trixie` in
+`.env`. Making it the default, and what to do about the two Perl matches, are owner decisions.
 
 Tried on throwaway copies and **not applied**, because they force-remove packages Debian marks
 essential or break its package tooling: purging `perl-base` and `libsqlite3-0` from the sidecar
@@ -261,18 +363,44 @@ Open risks, each for an explicit decision:
     administrator's password have been used throughout development and are kept as they
     are at the owner's request. None is in Git or in an image. All of them must be newly
     generated, and the test key revoked, before anything is hosted.
+18. **The warm pool holds resources nobody is using.** Two idle sandboxes per provider with a
+    key (146 MB here), replaced every 30 minutes. If the API is stopped they stay until the
+    server's 60-minute limit removes them; if it is killed between creating one and recording
+    it, the next start removes it after 90 s. With two API processes on one database the pool
+    could reach twice its size. A pooled sandbox keeps the pool's label after a chat takes it.
+19. **Two upstream waits are shortened by their own settings**: the certificate wait in a new
+    sandbox (Milestone 04) and the command daemon's 200 ms wait after each command (20 ms
+    now). Upstream keeps the second so that a network-policy change made by a command reaches
+    the sidecar first; here the policy never changes after creation. If that stops being
+    true, the setting must go back.
 
 ## Independent QA access (this machine)
 
 | Service | Project id | What it may do |
 |---|---|---|
 | NewMirac Browser QA | `incorta-local` (development) | Origins `http://localhost:5173` and `http://127.0.0.1:3001`. Contexts `default` (anonymous visitor) and `admin`. Stored credential `admin` (encrypted for this Windows user; used with the service's sign-in tool, never shown). Read only: every POST, PUT, PATCH and DELETE is refused except `POST /api/session`, `/api/session/sign-in` and `/api/session/sign-out`. It can therefore open the workspace and all four control-center screens, and cannot create a chat, send a message, start a paid model request or change a limit |
-| NewMirac Security QA | `incorta-local` (development), registered **disabled** | Target: the local API only, through the service's scope gateway. Quick mode, at most USD 2, 40 turns, 30 minutes; authorization recorded until 28 Dec 2026. The owner enables it and starts any scan; the service has no model configured yet. Before a scan the provider key must be out of `.env` or the limits at 0, or a scan that starts a turn would spend |
+| NewMirac Security QA | `incorta-local` (development), registered **disabled** | Target since Milestone 06: the isolated security-testing API on port 3101 only (`pnpm --filter @incorta/api security-qa-server`), through the service's scope gateway; the development API on port 3001 is out of scope. Quick mode, at most USD 2, 40 turns, 30 minutes; authorization recorded until 28 Dec 2026. The owner enables it and starts any scan; the service has no model configured yet |
 
 Checked through Browser QA after the change: the workspace loads, the administrator signs in
 with the stored credential, the overview shows the live run's figures, no request was blocked.
 The web app listens on IPv6 loopback only, so the security service cannot reach it; the API is
 the registered target. No other project in either service was changed (compared before and after).
+
+Milestone 06:
+
+- **Browser QA write restriction: checked with a request that costs nothing.** Signed in as
+  the administrator through the service, opened Limits & Security and pressed "Save limits"
+  with the values unchanged. The service refused the request (`PUT /api/admin/limits`,
+  "mutations disabled for incorta-local") before it reached the API, and no turn was
+  started (13 turns before and after). No message was sent. Its configuration was not changed.
+- **Security QA target: started once and checked, then stopped.** It answered the health
+  check on port 3101, offered every model as unavailable (no provider key), refused a turn with
+  `provider_not_configured`, created no sandbox and no warm sandbox, and wrote only to its
+  own database `incorta_secqa`. Its administrator's generated password is in an ignored
+  local file and was not printed. The registration now points at this target; it is still
+  disabled, **no scan was started**, and the other registered project is unchanged
+  (compared before and after). Not checked: a scan actually reaching the target through
+  the service's gateway, which needs the owner to enable the project.
 
 ## Not verified
 
@@ -291,14 +419,19 @@ the registered target. No other project in either service was changed (compared 
   lints, typechecks, passes the unit tests and builds in under a minute with a warm package
   cache. Its containers were not started, because they would collide with the running
   project's ports, and no second machine was used. The first image build was not timed again.
-- The registered browser QA service lists this project as read-only since this milestone. It
-  was not used: the application was not left running for it, and it may not send the requests
-  the workspace needs.
+- The registered browser QA service can only read: it cannot send a message, so it cannot
+  drive a turn. The Playwright suite does that against the scripted stand-in.
+- **Speed with a real model after Milestone 06.** Every Milestone 06 figure is from the
+  scripted stand-in. Time to a real model's first token on a warm sandbox has not been measured.
+- The Debian 13 sidecar candidate with a live provider request, and on arm64 (its lock file
+  is x86-64 only). It passed the real-sandbox and HTTPS suites with the stand-in on this machine.
+- A security scan through Security QA (registered, disabled, never run).
+- Two API processes sharing one pool (they could fill it to twice the target).
 
 ## Not built
 
 - Self-service accounts, password reset, more than the two roles.
-- A warm sandbox pool; stopping idle sandboxes and restoring them from storage.
+- Stopping idle sandboxes and restoring them from storage. Starting an agent before the first message.
 - A list of sandboxes with delete in the control center (stop and emergency stop are built).
 - Cache tokens and a running total per chat in the user's view (they are in the control center).
 - Charts; the overview is tables and figures.
@@ -309,4 +442,10 @@ the registered target. No other project in either service was changed (compared 
 1. Owner: keys, blocking provider limits and the risk decisions in docs/LIVE_VALIDATION.md.
 2. Owner: read the workspace's usage page and record the charge; revoke the test key when done.
 3. Owner: exclude Docker from the antivirus's encrypted-connection scanning (risk 16).
-4. Record the video; final check from a clean clone on 22 December.
+4. Owner: decide on the sidecar's remaining Critical matches: keep the pinned upstream image,
+   or adopt the Debian 13 candidate (`pnpm egress:build:trixie`) after a live request through it.
+5. Owner: approve (or not) a small live re-measurement of first-token time on a warm sandbox.
+6. Owner: enable Security QA and start a scan against the isolated target, if wanted.
+7. Rotate the local infrastructure secrets before any hosted deployment (risk 17).
+8. User accounts and administrator-managed skills (later milestones, not started).
+9. Record the video; final check from a clean clone on 22 December.

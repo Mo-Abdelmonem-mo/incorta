@@ -1,0 +1,567 @@
+{
+  "kind": "SCRIPTED PROVIDER - not a measurement of any real model",
+  "note": "Real sandboxes, real harness, real agent CLIs. The provider is a local script that answers immediately.",
+  "recordedAt": "2026-12-21T11:38:32.170Z",
+  "samplesPerScenario": 5,
+  "poolSize": 2,
+  "percentiles": "nearest rank",
+  "results": {
+    "Claude Code: first turn, sandbox created during the turn": {
+      "requestToHeadersMs": {
+        "n": 5,
+        "min": 22,
+        "p50": 24,
+        "p95": 26,
+        "max": 26
+      },
+      "requestToFirstTextMs": {
+        "n": 5,
+        "min": 15937,
+        "p50": 16221,
+        "p95": 16458,
+        "max": 16458
+      },
+      "requestToEndMs": {
+        "n": 5,
+        "min": 16058,
+        "p50": 16350,
+        "p95": 16594,
+        "max": 16594
+      },
+      "sandboxReadyMs": {
+        "n": 5,
+        "min": 5907,
+        "p50": 6345,
+        "p95": 6602,
+        "max": 6602
+      },
+      "serverStepsMs": {
+        "start -> sandbox_ready": {
+          "n": 5,
+          "min": 5908,
+          "p50": 6345,
+          "p95": 6602,
+          "max": 6602
+        },
+        "sandbox_ready -> agent_session": {
+          "n": 5,
+          "min": 8418,
+          "p50": 8893,
+          "p95": 8990,
+          "max": 8990
+        },
+        "agent_session -> prompt_ready": {
+          "n": 5,
+          "min": 0,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "prompt_ready -> stream_open": {
+          "n": 5,
+          "min": 665,
+          "p50": 668,
+          "p95": 703,
+          "max": 703
+        },
+        "stream_open -> first_event": {
+          "n": 5,
+          "min": -16036,
+          "p50": -15808,
+          "p95": -15513,
+          "max": -15513
+        },
+        "first_event -> first_output": {
+          "n": 5,
+          "min": 15913,
+          "p50": 16199,
+          "p95": 16432,
+          "max": 16432
+        }
+      }
+    },
+    "Claude Code: later turn, existing sandbox and agent session": {
+      "requestToHeadersMs": {
+        "n": 5,
+        "min": 18,
+        "p50": 19,
+        "p95": 24,
+        "max": 24
+      },
+      "requestToFirstTextMs": {
+        "n": 5,
+        "min": 1249,
+        "p50": 1287,
+        "p95": 1311,
+        "max": 1311
+      },
+      "requestToEndMs": {
+        "n": 5,
+        "min": 1347,
+        "p50": 1387,
+        "p95": 1400,
+        "max": 1400
+      },
+      "sandboxReadyMs": {
+        "n": 5,
+        "min": 59,
+        "p50": 69,
+        "p95": 71,
+        "max": 71
+      },
+      "serverStepsMs": {
+        "start -> sandbox_ready": {
+          "n": 5,
+          "min": 59,
+          "p50": 69,
+          "p95": 71,
+          "max": 71
+        },
+        "sandbox_ready -> agent_session": {
+          "n": 5,
+          "min": 836,
+          "p50": 839,
+          "p95": 840,
+          "max": 840
+        },
+        "agent_session -> prompt_ready": {
+          "n": 5,
+          "min": 0,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "prompt_ready -> stream_open": {
+          "n": 5,
+          "min": 7,
+          "p50": 7,
+          "p95": 8,
+          "max": 8
+        },
+        "stream_open -> first_event": {
+          "n": 5,
+          "min": -916,
+          "p50": -912,
+          "p95": -903,
+          "max": -903
+        },
+        "first_event -> first_output": {
+          "n": 5,
+          "min": 1231,
+          "p50": 1268,
+          "p95": 1292,
+          "max": 1292
+        }
+      }
+    },
+    "OpenCode: first turn, sandbox created during the turn": {
+      "requestToHeadersMs": {
+        "n": 5,
+        "min": 20,
+        "p50": 22,
+        "p95": 29,
+        "max": 29
+      },
+      "requestToFirstTextMs": {
+        "n": 5,
+        "min": 15823,
+        "p50": 16413,
+        "p95": 16849,
+        "max": 16849
+      },
+      "requestToEndMs": {
+        "n": 5,
+        "min": 15935,
+        "p50": 16493,
+        "p95": 16898,
+        "max": 16898
+      },
+      "sandboxReadyMs": {
+        "n": 5,
+        "min": 6218,
+        "p50": 6375,
+        "p95": 6532,
+        "max": 6532
+      },
+      "serverStepsMs": {
+        "start -> sandbox_ready": {
+          "n": 5,
+          "min": 6218,
+          "p50": 6374,
+          "p95": 6532,
+          "max": 6532
+        },
+        "sandbox_ready -> agent_session": {
+          "n": 5,
+          "min": 5722,
+          "p50": 6213,
+          "p95": 6457,
+          "max": 6457
+        },
+        "agent_session -> prompt_ready": {
+          "n": 5,
+          "min": 0,
+          "p50": 0,
+          "p95": 1,
+          "max": 1
+        },
+        "prompt_ready -> stream_open": {
+          "n": 5,
+          "min": 662,
+          "p50": 671,
+          "p95": 682,
+          "max": 682
+        },
+        "stream_open -> first_event": {
+          "n": 5,
+          "min": -13653,
+          "p50": -13099,
+          "p95": -12777,
+          "max": -12777
+        },
+        "first_event -> first_output": {
+          "n": 5,
+          "min": 15804,
+          "p50": 16393,
+          "p95": 16828,
+          "max": 16828
+        }
+      }
+    },
+    "OpenCode: later turn, existing sandbox and agent session": {
+      "requestToHeadersMs": {
+        "n": 5,
+        "min": 17,
+        "p50": 24,
+        "p95": 33,
+        "max": 33
+      },
+      "requestToFirstTextMs": {
+        "n": 5,
+        "min": 1031,
+        "p50": 1044,
+        "p95": 1077,
+        "max": 1077
+      },
+      "requestToEndMs": {
+        "n": 5,
+        "min": 1056,
+        "p50": 1074,
+        "p95": 1102,
+        "max": 1102
+      },
+      "sandboxReadyMs": {
+        "n": 5,
+        "min": 69,
+        "p50": 72,
+        "p95": 100,
+        "max": 100
+      },
+      "serverStepsMs": {
+        "start -> sandbox_ready": {
+          "n": 5,
+          "min": 69,
+          "p50": 72,
+          "p95": 100,
+          "max": 100
+        },
+        "sandbox_ready -> agent_session": {
+          "n": 5,
+          "min": 836,
+          "p50": 839,
+          "p95": 845,
+          "max": 845
+        },
+        "agent_session -> prompt_ready": {
+          "n": 5,
+          "min": 0,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "prompt_ready -> stream_open": {
+          "n": 5,
+          "min": 7,
+          "p50": 7,
+          "p95": 9,
+          "max": 9
+        },
+        "stream_open -> first_event": {
+          "n": 5,
+          "min": -941,
+          "p50": -917,
+          "p95": -912,
+          "max": -912
+        },
+        "first_event -> first_output": {
+          "n": 5,
+          "min": 1009,
+          "p50": 1021,
+          "p95": 1045,
+          "max": 1045
+        }
+      }
+    },
+    "pool: time to fill from empty (two sandboxes, one after the other)": {
+      "ms": 13079
+    },
+    "pool: idle cost per container": [
+      {
+        "name": "sandbox-15026250-bff8-401f-b232-23dd2695b8f0",
+        "cpuPercent": 0.09,
+        "memoryMiB": 5.9
+      },
+      {
+        "name": "sandbox-egress-15026250-bff8-401f-b232-23dd2695b8f0",
+        "cpuPercent": 0.05,
+        "memoryMiB": 67.6
+      },
+      {
+        "name": "sandbox-e9b487d1-ec7f-444a-a1f3-97dbe4520d42",
+        "cpuPercent": 0.1,
+        "memoryMiB": 5.8
+      },
+      {
+        "name": "sandbox-egress-e9b487d1-ec7f-444a-a1f3-97dbe4520d42",
+        "cpuPercent": 0.03,
+        "memoryMiB": 67.2
+      }
+    ],
+    "Claude Code: first turn, sandbox from the pool": {
+      "requestToHeadersMs": {
+        "n": 5,
+        "min": 22,
+        "p50": 26,
+        "p95": 26,
+        "max": 26
+      },
+      "requestToFirstTextMs": {
+        "n": 5,
+        "min": 10172,
+        "p50": 10344,
+        "p95": 10983,
+        "max": 10983
+      },
+      "requestToEndMs": {
+        "n": 5,
+        "min": 10286,
+        "p50": 10474,
+        "p95": 11079,
+        "max": 11079
+      },
+      "sandboxReadyMs": {
+        "n": 5,
+        "min": 95,
+        "p50": 104,
+        "p95": 106,
+        "max": 106
+      },
+      "serverStepsMs": {
+        "start -> sandbox_ready": {
+          "n": 5,
+          "min": 95,
+          "p50": 105,
+          "p95": 107,
+          "max": 107
+        },
+        "sandbox_ready -> agent_session": {
+          "n": 5,
+          "min": 9004,
+          "p50": 9188,
+          "p95": 9789,
+          "max": 9789
+        },
+        "agent_session -> prompt_ready": {
+          "n": 5,
+          "min": 0,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "prompt_ready -> stream_open": {
+          "n": 5,
+          "min": 660,
+          "p50": 662,
+          "p95": 690,
+          "max": 690
+        },
+        "stream_open -> first_event": {
+          "n": 5,
+          "min": -10541,
+          "p50": -9947,
+          "p95": -9769,
+          "max": -9769
+        },
+        "first_event -> first_output": {
+          "n": 5,
+          "min": 10147,
+          "p50": 10320,
+          "p95": 10962,
+          "max": 10962
+        }
+      }
+    },
+    "Claude Code: time until the pool is full again after one is taken": {
+      "n": 5,
+      "min": 10289,
+      "p50": 10477,
+      "p95": 11081,
+      "max": 11081
+    },
+    "OpenCode: first turn, sandbox from the pool": {
+      "requestToHeadersMs": {
+        "n": 5,
+        "min": 20,
+        "p50": 22,
+        "p95": 29,
+        "max": 29
+      },
+      "requestToFirstTextMs": {
+        "n": 5,
+        "min": 9927,
+        "p50": 10156,
+        "p95": 10305,
+        "max": 10305
+      },
+      "requestToEndMs": {
+        "n": 5,
+        "min": 9955,
+        "p50": 10197,
+        "p95": 10330,
+        "max": 10330
+      },
+      "sandboxReadyMs": {
+        "n": 5,
+        "min": 93,
+        "p50": 104,
+        "p95": 109,
+        "max": 109
+      },
+      "serverStepsMs": {
+        "start -> sandbox_ready": {
+          "n": 5,
+          "min": 93,
+          "p50": 104,
+          "p95": 109,
+          "max": 109
+        },
+        "sandbox_ready -> agent_session": {
+          "n": 5,
+          "min": 5884,
+          "p50": 5985,
+          "p95": 6103,
+          "max": 6103
+        },
+        "agent_session -> prompt_ready": {
+          "n": 5,
+          "min": 0,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "prompt_ready -> stream_open": {
+          "n": 5,
+          "min": 662,
+          "p50": 674,
+          "p95": 824,
+          "max": 824
+        },
+        "stream_open -> first_event": {
+          "n": 5,
+          "min": -6869,
+          "p50": -6814,
+          "p95": -6751,
+          "max": -6751
+        },
+        "first_event -> first_output": {
+          "n": 5,
+          "min": 9907,
+          "p50": 10136,
+          "p95": 10283,
+          "max": 10283
+        }
+      }
+    },
+    "OpenCode: time until the pool is full again after one is taken": {
+      "n": 5,
+      "min": 9957,
+      "p50": 10200,
+      "p95": 10332,
+      "max": 10332
+    },
+    "Claude Code: two first turns at once, both from the pool": {
+      "requestToHeadersMs": {
+        "n": 6,
+        "min": 23,
+        "p50": 27,
+        "p95": 48,
+        "max": 48
+      },
+      "requestToFirstTextMs": {
+        "n": 6,
+        "min": 11297,
+        "p50": 12813,
+        "p95": 15279,
+        "max": 15279
+      },
+      "requestToEndMs": {
+        "n": 6,
+        "min": 11429,
+        "p50": 12935,
+        "p95": 15396,
+        "max": 15396
+      },
+      "sandboxReadyMs": {
+        "n": 6,
+        "min": 95,
+        "p50": 101,
+        "p95": 108,
+        "max": 108
+      },
+      "serverStepsMs": {
+        "start -> sandbox_ready": {
+          "n": 6,
+          "min": 95,
+          "p50": 101,
+          "p95": 108,
+          "max": 108
+        },
+        "sandbox_ready -> agent_session": {
+          "n": 6,
+          "min": 9950,
+          "p50": 11566,
+          "p95": 14080,
+          "max": 14080
+        },
+        "agent_session -> prompt_ready": {
+          "n": 6,
+          "min": 0,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "prompt_ready -> stream_open": {
+          "n": 6,
+          "min": 661,
+          "p50": 673,
+          "p95": 678,
+          "max": 678
+        },
+        "stream_open -> first_event": {
+          "n": 6,
+          "min": -14844,
+          "p50": -12348,
+          "p95": -10713,
+          "max": -10713
+        },
+        "first_event -> first_output": {
+          "n": 6,
+          "min": 11270,
+          "p50": 12791,
+          "p95": 15258,
+          "max": 15258
+        }
+      }
+    }
+  }
+}

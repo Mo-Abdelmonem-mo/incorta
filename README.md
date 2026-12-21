@@ -47,6 +47,8 @@ Later runs reuse them.
 | `pnpm test:tls` | Credential injection over HTTPS; restarts the local OpenSandbox server (free host port 443) |
 | `pnpm test:browser` | The web app in Chromium against the real API, real sandboxes and a scripted provider, with accessibility checks (needs `pnpm infra:up`, free host ports 80, 3901, 5273; first run: `pnpm --filter @incorta/web exec playwright install chromium`) |
 | `pnpm test:live` | The live-provider checklist, driven through the web app. Spends nothing unless explicitly switched to live mode; see [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md) |
+| `pnpm bench` | Where a turn's time goes: real sandboxes and agent CLIs, scripted provider, with and without the warm pool. Writes a record to [docs/evidence](docs/evidence). Never a measurement of a model (needs `pnpm infra:up`, free host port 80) |
+| `pnpm --filter @incorta/api security-qa-server` | The API as a target for security testing: its own database, no provider key, spending limits 0, port 3101 |
 | `pnpm scan:secrets` | Redacted secret scan of staged changes (`--history` for all commits) |
 
 Native Linux Docker: set `OPENSANDBOX_ENDPOINT_HOST` and `OPENSANDBOX_PUBLISH_HOST` in `.env` to
@@ -145,8 +147,11 @@ OpenSandbox container, one per chat
 - `apps/api/src/turns/provider-destination.ts` decides where model requests may go; it refuses
   instead of defaulting, so a test can never reach a real provider and a real key never
   reaches a stand-in.
-- `sandbox/` is the runtime image. Both agent bridges are installed at build time, so a chat
-  starts without fetching anything.
+- `sandbox/` is the runtime image. Both agent bridges are installed at build time through the
+  harness's own template API, so a chat starts without fetching or installing anything.
+- `apps/api/src/sandbox/sandbox-pool.ts` keeps a few sandboxes ready (`WARM_SANDBOXES`, default
+  2 per provider with a key, 0 to switch off). An idle one holds no credential, file or agent;
+  it is given to exactly one chat and never taken back.
 - `docker-compose.yml` pins every image by tag and digest and binds every port to `127.0.0.1`.
 
 Decisions, trade-offs and the security model are in [DECISIONS.md](DECISIONS.md).
@@ -178,7 +183,7 @@ Stretch goals:
 
 | Stretch goal | State |
 |---|---|
-| Fast first reply (first token under 2 s, sandbox ready under 1 s) | Not met for the first token. Live model: existing sandbox ready in under 0.1 s, first output after 3.5 to 5.7 s; new sandbox ready in 6 to 8.5 s, first output after 19 to 36 s. No warm pool |
+| Fast first reply (first token under 2 s, sandbox ready under 1 s) | Sandbox ready: met with the warm pool (0.08 s when one is waiting; 6 s when the pool is empty or off). First token: not shown to be met. With a scripted provider the product's own share of a Claude Code first turn fell from 16.2 s to 1.0 s (OpenCode: 3.4 s); with a live model, before these changes, first output took 19 to 36 s on a first turn and 3.5 to 5.7 s later, and that was not measured again |
 | Keys never enter the sandbox | Done with synthetic keys over HTTP and HTTPS, including the real agent CLIs over HTTPS; not yet with a real key |
 | Idle stop and seamless resume | Not built. A sandbox is replaced 60 minutes after its last turn began; the conversation is kept, files are not |
 | Tokens and cost | Partly. Under each answer: input and output tokens and an estimated cost. Cache-read and cache-write tokens, the price table and totals per model and per day are in the control center, not in the chat; there is no running total per chat. Prices were checked against the public price pages on 21 Dec 2026, not against a bill |
@@ -204,3 +209,9 @@ in under 0.1 s; first output arrives 19 to 36 s into a chat's first turn and 3.5
 (median 4.6 s) into later turns; a turn cost USD 0.001 to 0.012, USD 0.005 on average,
 estimated from the tokens the agent reported and the public price table. That estimate is not
 a bill: the provider's own figure is not available from this application.
+
+Since then (Milestone 06) the product's own share of a turn was cut, measured with `pnpm bench`
+against a **scripted provider** that answers at once, so these are not model timings: with a
+pooled sandbox waiting, a sandbox is ready in 0.08 s and the first text of a chat's first turn
+arrives after 1.0 s with Claude Code (16.2 s before) and 3.4 s with OpenCode (16.4 s); later
+turns after 0.5 s and 0.3 s (1.3 s and 1.0 s). The live figures above were not repeated.

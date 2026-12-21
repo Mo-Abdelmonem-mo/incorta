@@ -12,8 +12,9 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
    WebSocket. Cost: one major behind; the adapter is about 300 lines.
 2. **Claude Code on Anthropic; OpenCode on OpenAI or Anthropic.** One typed catalog says which
    agent runs which model and what it costs. No automatic provider switch or retry. No Codex.
-3. **Agent bridges baked into the sandbox image.** No download at chat start, versions locked.
-   Cost: a 1.5 GB image and a rebuild to upgrade.
+3. **Agent bridges baked into the sandbox image, by the harness's own template API.** Its
+   files, commands and "already prepared" markers go into the image, so a first turn installs
+   nothing (it reinstalled for 4 to 7 s before). Cost: a 1.5 GB image, a rebuild to upgrade.
 4. **Default-deny egress, fixed when the sandbox is created.** Packages come through a
    read-only mirror we run: GET and HEAD, metadata and tarballs, one upstream, no redirects,
    one port on one address, and a path token the API signs per sandbox, by which request and
@@ -57,17 +58,22 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
     The conversation is kept, files are not.
 18. **Time is measured on the API's clock; waiting for the user is kept apart** and is not
     working time. No key is held while a turn waits.
-19. **Cold start: one upstream wait removed, no warm pool.** A new sandbox waited 15 s for a
-    certificate that cannot be stale on a new volume (22 s became 6 s). A pool would do
-    better, but a sandbox's network rules are fixed when it is created.
+19. **A small warm pool, one per destination.** Two sandboxes (0 to 4) per provider with a
+    key are made ahead of time, with that provider's egress rule and nothing else: no key, no
+    file, no agent. A claim deletes its row in the statement that selects it (`for update skip
+    locked`), so one sandbox goes to one chat and none comes back. Rows are in PostgreSQL, so
+    a restart finds them; labelled sandboxes nothing records are removed after 90 s. Paused
+    or emergency-stopped, it is emptied and not refilled. Any doubt falls back to creating one
+    (6 s). Cost: 75 MB per idle sandbox. Not started ahead: the agent, which needs the
+    chat's session and a stored key. Two upstream waits are shortened by their own settings.
 20. **Plain SQL migrations and `pg`, no ORM.** OpenCode's title request is off; its five
     automatic retries cannot be switched off and are bounded by the deadline and reservation.
 
-**Cut.** Codex; a warm pool; stopping idle sandboxes and restoring them from object storage;
+**Cut.** Codex; stopping idle sandboxes and restoring them from object storage;
 more than one API process; self-service accounts; charts; a per-chat cost total and cache
 tokens in the chat view; deleting a sandbox from the control center; a cloud deployment document.
 
-**With another week.** A warm pool per provider; snapshot and restore of `/workspace`; running
+**With another week.** Starting the agent before the first message; snapshot and restore of `/workspace`; running
 turns and rate limits in Redis so the API can scale out; previews on their own domain; real
 sandboxes in CI on native Linux; Codex.
 
