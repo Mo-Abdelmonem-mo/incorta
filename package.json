@@ -22,7 +22,8 @@
     "scan:secrets": "node scripts/secret-scan.mjs",
     "egress:build": "docker build --tag incorta-egress:local egress",
     "sandbox:build": "pnpm --filter @incorta/api exec tsx scripts/export-harness-bootstrap.ts && docker build --tag incorta-sandbox:local sandbox",
-    "test:browser": "pnpm --filter @incorta/web test:browser"
+    "test:browser": "pnpm --filter @incorta/web test:browser",
+    "test:live": "pnpm --filter @incorta/web test:live"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
