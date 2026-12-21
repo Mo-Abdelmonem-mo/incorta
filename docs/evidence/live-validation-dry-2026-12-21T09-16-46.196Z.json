@@ -1,0 +1,717 @@
+{
+  "mode": "dry",
+  "provider": "scripted local stand-in: not evidence of a live provider integration",
+  "startedAt": "2026-12-21T09:13:40.564Z",
+  "finishedAt": "2026-12-21T09:16:46.195Z",
+  "precheck": {
+    "providers": {
+      "anthropic": {
+        "credential": "present",
+        "spendingLimit": "$500.00",
+        "chargedSoFar": "$0.00",
+        "roomForTurns": 1000,
+        "plannedTurns": 10
+      },
+      "openai": {
+        "credential": "missing",
+        "spendingLimit": "$0.00",
+        "chargedSoFar": "$0.00",
+        "roomForTurns": 0,
+        "plannedTurns": 1
+      }
+    },
+    "reservationPerTurn": "$0.5000",
+    "longestTurnSeconds": 600,
+    "turnsRunningAtOnce": 4,
+    "pricingVersion": "2026-12-21",
+    "problems": [
+      "OpenAI: the credential is missing."
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "0",
+      "name": "Precheck: credentials present, limits set, room for the planned turns",
+      "status": "PASS",
+      "note": "OpenAI: the credential is missing.",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "1",
+      "name": "New chat, agent and model picked, streamed answer",
+      "status": "PASS",
+      "note": "Claude Code with Claude Haiku 5.5",
+      "ms": 16016,
+      "measurements": {
+        "msToSandboxReadyPill": 6507,
+        "msToFirstText": 15431,
+        "sawSandboxStarting": true,
+        "reasoningPartShown": false,
+        "method": "Browser clock, from the click on Send (includes creating the chat). The pill follows a status request every 1.5 s."
+      }
+    },
+    {
+      "id": "2",
+      "name": "Tool calls, the file in the tree and the viewer, the page in the preview",
+      "status": "PASS",
+      "note": "",
+      "ms": 18404,
+      "measurements": {
+        "toolCallsShown": 2,
+        "toolCallsDone": 2,
+        "reasoningPartShown": true
+      }
+    },
+    {
+      "id": "3",
+      "name": "Package install through the mirror",
+      "status": "NOT RUN",
+      "note": "the scripted provider has no script that runs npm; installs through the mirror are covered by pnpm test:integration",
+      "ms": 1,
+      "measurements": {}
+    },
+    {
+      "id": "4",
+      "name": "Follow-up that needs the earlier turns, on the same sandbox",
+      "status": "PASS",
+      "note": "dry mode shows a second answer on the same sandbox; the recall itself needs a model",
+      "ms": 1861,
+      "measurements": {
+        "sawSandboxStarting": false,
+        "sandboxCreatedForThisTurn": false
+      }
+    },
+    {
+      "id": "5",
+      "name": "Refresh while the answer streams",
+      "status": "PASS",
+      "note": "",
+      "ms": 84953,
+      "measurements": {
+        "charactersSeenWhileResumed": 1359,
+        "charactersInTheEnd": 1359
+      }
+    },
+    {
+      "id": "6",
+      "name": "Stop keeps the partial answer",
+      "status": "PASS",
+      "note": "",
+      "ms": 3190,
+      "measurements": {
+        "charactersKept": 5
+      }
+    },
+    {
+      "id": "7",
+      "name": "The agent asks a question, the answer is given inline, the turn continues",
+      "status": "PASS",
+      "note": "",
+      "ms": 3157,
+      "measurements": {
+        "waitedForAnswerMs": 1185
+      }
+    },
+    {
+      "id": "8",
+      "name": "A text file and an image attached to a message",
+      "status": "PASS",
+      "note": "",
+      "ms": 3220,
+      "measurements": {}
+    },
+    {
+      "id": "9",
+      "name": "A turn the provider refuses is shown as failed",
+      "status": "PASS",
+      "note": "",
+      "ms": 16920,
+      "measurements": {}
+    },
+    {
+      "id": "1b",
+      "name": "OpenCode with an OpenAI model",
+      "status": "NOT RUN",
+      "note": "openai is not configured on this server",
+      "ms": 1,
+      "measurements": {}
+    },
+    {
+      "id": "1c",
+      "name": "OpenCode with an Anthropic model",
+      "status": "PASS",
+      "note": "OpenCode with Claude Haiku 5.5",
+      "ms": 15781,
+      "measurements": {
+        "msToSandboxReadyPill": 8089,
+        "msToFirstText": 15338,
+        "sawSandboxStarting": true,
+        "reasoningPartShown": false,
+        "method": "Browser clock, from the click on Send (includes creating the chat). The pill follows a status request every 1.5 s."
+      }
+    },
+    {
+      "id": "10a",
+      "name": "Administrator switches a model off for new chats and on again",
+      "status": "PASS",
+      "note": "OpenCode with Claude Sonnet 5.5",
+      "ms": 1756,
+      "measurements": {}
+    },
+    {
+      "id": "10b",
+      "name": "Emergency stop ends a running turn, the user sees new turns paused, then resume",
+      "status": "PASS",
+      "note": "",
+      "ms": 3260,
+      "measurements": {
+        "adminMessage": "Emergency stop done: 1 running turn was stopped. New turns stay paused until you resume them.",
+        "turnsInChatAfterRefusal": 6
+      }
+    },
+    {
+      "id": "10c",
+      "name": "Overview shows the usage figures",
+      "status": "PASS",
+      "note": "",
+      "ms": 185,
+      "measurements": {
+        "turnsShown": "10"
+      }
+    },
+    {
+      "id": "11",
+      "name": "Every turn of this run has its usage line",
+      "status": "PASS",
+      "note": "",
+      "ms": 2843,
+      "measurements": {
+        "turnsEnded": 10,
+        "turnsWithALine": 10,
+        "notOnTheLine": "Cache tokens, the cost the agent reported and the amount charged are not shown under an answer; they are in the turn record and summed on the overview."
+      }
+    },
+    {
+      "id": "12",
+      "name": "backend restart",
+      "status": "NOT RUN",
+      "note": "manual step, see docs",
+      "ms": null,
+      "measurements": {}
+    }
+  ],
+  "turnsStarted": {
+    "total": 10,
+    "anthropic": 10
+  },
+  "turns": [
+    {
+      "scenario": "1",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": 6507,
+        "firstText": 15431,
+        "finished": 15440
+      },
+      "displayed": {
+        "text": "This turn: Active 15.3 s First output 15.2 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "15.3 s",
+        "firstOutput": "15.2 s",
+        "tokensIn": "12",
+        "tokensOut": "7",
+        "estimatedCost": "< $0.0001"
+      },
+      "record": {
+        "inputTokens": 12,
+        "outputTokens": 7,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 24,
+        "chargedMicroUsd": 500000,
+        "activeMs": 15320.015,
+        "waitingMs": 0,
+        "firstOutputMs": 15244,
+        "sandboxReadyMs": 5950,
+        "sandboxCreated": true
+      }
+    },
+    {
+      "scenario": "2",
+      "chat": "B",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": null,
+        "finished": 17192
+      },
+      "displayed": {
+        "text": "This turn: Active 17.0 s First output 16.7 s Tokens 36 in, 21 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "17.0 s",
+        "firstOutput": "16.7 s",
+        "tokensIn": "36",
+        "tokensOut": "21",
+        "estimatedCost": "< $0.0001"
+      },
+      "record": {
+        "inputTokens": 36,
+        "outputTokens": 21,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 71,
+        "chargedMicroUsd": 500000,
+        "activeMs": 16988.812,
+        "waitingMs": 0,
+        "firstOutputMs": 16736,
+        "sandboxReadyMs": 6286,
+        "sandboxCreated": true
+      }
+    },
+    {
+      "scenario": "4",
+      "chat": "B",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": null,
+        "finished": 1671
+      },
+      "displayed": {
+        "text": "This turn: Active 1.4 s First output 1.3 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "1.4 s",
+        "firstOutput": "1.3 s",
+        "tokensIn": "12",
+        "tokensOut": "7",
+        "estimatedCost": "< $0.0001"
+      },
+      "record": {
+        "inputTokens": 12,
+        "outputTokens": 7,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 24,
+        "chargedMicroUsd": 500000,
+        "activeMs": 1396.726,
+        "waitingMs": 0,
+        "firstOutputMs": 1291,
+        "sandboxReadyMs": 77,
+        "sandboxCreated": false
+      }
+    },
+    {
+      "scenario": "5",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": 2303,
+        "finished": 84483
+      },
+      "displayed": {
+        "text": "This turn: Active 1 m 24 s First output 2.1 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "1 m 24 s",
+        "firstOutput": "2.1 s",
+        "tokensIn": "12",
+        "tokensOut": "7",
+        "estimatedCost": "< $0.0001"
+      },
+      "record": {
+        "inputTokens": 12,
+        "outputTokens": 7,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 24,
+        "chargedMicroUsd": 500000,
+        "activeMs": 84317.722,
+        "waitingMs": 0,
+        "firstOutputMs": 2100,
+        "sandboxReadyMs": 87,
+        "sandboxCreated": false
+      }
+    },
+    {
+      "scenario": "6",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "cancelled",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": 2351,
+        "finished": 2914
+      },
+      "displayed": {
+        "text": "This turn: Stopped Active 2.3 s First output 2.2 s",
+        "ending": "Stopped",
+        "active": "2.3 s",
+        "firstOutput": "2.2 s",
+        "tokensIn": null,
+        "tokensOut": null,
+        "estimatedCost": null
+      },
+      "record": {
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "usageCostMicroUsd": null,
+        "chargedMicroUsd": 500000,
+        "activeMs": 2326.942,
+        "waitingMs": 0,
+        "firstOutputMs": 2189,
+        "sandboxReadyMs": 101,
+        "sandboxCreated": false
+      }
+    },
+    {
+      "scenario": "7",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": null,
+        "finished": 3130
+      },
+      "displayed": {
+        "text": "This turn: Active 1.5 s First output 2.6 s Tokens 32 in, 37 out (as reported) est. $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "1.5 s",
+        "firstOutput": "2.6 s",
+        "tokensIn": "32",
+        "tokensOut": "37",
+        "estimatedCost": "$0.0001"
+      },
+      "record": {
+        "inputTokens": 32,
+        "outputTokens": 37,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 109,
+        "chargedMicroUsd": 500000,
+        "activeMs": 1507.048,
+        "waitingMs": 1185,
+        "firstOutputMs": 2608,
+        "sandboxReadyMs": 81,
+        "sandboxCreated": false
+      }
+    },
+    {
+      "scenario": "8",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": null,
+        "finished": 2104
+      },
+      "displayed": {
+        "text": "This turn: Active 1.5 s First output 1.5 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "1.5 s",
+        "firstOutput": "1.5 s",
+        "tokensIn": "12",
+        "tokensOut": "7",
+        "estimatedCost": "< $0.0001"
+      },
+      "record": {
+        "inputTokens": 12,
+        "outputTokens": 7,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 24,
+        "chargedMicroUsd": 500000,
+        "activeMs": 1537.531,
+        "waitingMs": 0,
+        "firstOutputMs": 1472,
+        "sandboxReadyMs": 57,
+        "sandboxCreated": false
+      }
+    },
+    {
+      "scenario": "9",
+      "chat": "F",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "failed",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": null,
+        "finished": 16546
+      },
+      "displayed": {
+        "text": "This turn: Failed Active 16.1 s",
+        "ending": "Failed",
+        "active": "16.1 s",
+        "firstOutput": null,
+        "tokensIn": null,
+        "tokensOut": null,
+        "estimatedCost": null
+      },
+      "record": {
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "usageCostMicroUsd": null,
+        "chargedMicroUsd": 500000,
+        "activeMs": 16078.482,
+        "waitingMs": 0,
+        "firstOutputMs": null,
+        "sandboxReadyMs": 6511,
+        "sandboxCreated": true
+      }
+    },
+    {
+      "scenario": "1c",
+      "chat": "D",
+      "agent": "OpenCode",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": 8089,
+        "firstText": 15338,
+        "finished": 15347
+      },
+      "displayed": {
+        "text": "This turn: Active 15.1 s First output 15.1 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "15.1 s",
+        "firstOutput": "15.1 s",
+        "tokensIn": "12",
+        "tokensOut": "7",
+        "estimatedCost": "< $0.0001"
+      },
+      "record": {
+        "inputTokens": 12,
+        "outputTokens": 7,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 24,
+        "chargedMicroUsd": 500000,
+        "activeMs": 15149.39,
+        "waitingMs": 0,
+        "firstOutputMs": 15121,
+        "sandboxReadyMs": 6160,
+        "sandboxCreated": true
+      }
+    },
+    {
+      "scenario": "10b",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "cancelled",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": 2353,
+        "finished": 2698
+      },
+      "displayed": {
+        "text": "This turn: Stopped Active 2.6 s First output 2.2 s",
+        "ending": "Stopped",
+        "active": "2.6 s",
+        "firstOutput": "2.2 s",
+        "tokensIn": null,
+        "tokensOut": null,
+        "estimatedCost": null
+      },
+      "record": {
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "usageCostMicroUsd": null,
+        "chargedMicroUsd": 500000,
+        "activeMs": 2555.2,
+        "waitingMs": 0,
+        "firstOutputMs": 2168,
+        "sandboxReadyMs": 82,
+        "sandboxCreated": false
+      }
+    }
+  ],
+  "usageLinesAtEnd": {
+    "A": [
+      "This turn: Active 15.3 s First output 15.2 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Active 1 m 24 s First output 2.1 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Stopped Active 2.3 s First output 2.2 s",
+      "This turn: Active 1.5 s First output 2.6 s Tokens 32 in, 37 out (as reported) est. $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Active 1.5 s First output 1.5 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Stopped Active 2.6 s First output 2.2 s"
+    ],
+    "B": [
+      "This turn: Active 17.0 s First output 16.7 s Tokens 36 in, 21 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+      "This turn: Active 1.4 s First output 1.3 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill."
+    ],
+    "F": [
+      "This turn: Failed Active 16.1 s"
+    ],
+    "D": [
+      "This turn: Active 15.1 s First output 15.1 s Tokens 12 in, 7 out (as reported) est. < $0.0001 An estimate from the tokens the agent reported, at list prices. It is not a bill."
+    ]
+  },
+  "appTotals": {
+    "before": {
+      "totals": {
+        "turns": 0,
+        "completed": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 0,
+        "reportedCostMicroUsd": 0,
+        "chargedMicroUsd": 0
+      },
+      "providers": [
+        {
+          "id": "anthropic",
+          "label": "Anthropic",
+          "limitMicroUsd": 500000000,
+          "chargedMicroUsd": 0
+        },
+        {
+          "id": "openai",
+          "label": "OpenAI",
+          "limitMicroUsd": 0,
+          "chargedMicroUsd": 0
+        }
+      ]
+    },
+    "shownOnOverview": {
+      "Turns": "10",
+      "Completed": "7",
+      "Failed or interrupted": "1",
+      "Stopped": "2",
+      "Estimated from reported tokens": "$0.0003",
+      "Reported by the agent": "$0.0001",
+      "Charged against limits (reservation accounting)": "$5.00",
+      "Input": "128",
+      "Output": "93",
+      "Cache read": "0",
+      "Cache write": "0",
+      "Budget row: Anthropic": "Anthropic $5.00 $500.00 $495.00",
+      "Budget row: OpenAI": "OpenAI $0.00 $0.00 $0.00",
+      "Latency p50: First output": "2.2 s",
+      "Latency p50: Sandbox cold start": "6.2 s",
+      "Latency p50: Sandbox warm reattach": "82 ms",
+      "Latency p50: Active time": "8.9 s"
+    },
+    "period": "Last 7 days on this server, every account; budgets are all time.",
+    "after": {
+      "totals": {
+        "turns": 10,
+        "completed": 7,
+        "failed": 1,
+        "cancelled": 2,
+        "inputTokens": 128,
+        "outputTokens": 93,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "usageCostMicroUsd": 300,
+        "reportedCostMicroUsd": 147,
+        "chargedMicroUsd": 5000000
+      },
+      "latency": {
+        "firstOutputP50": 2189,
+        "firstOutputP95": 16139.199999999999,
+        "sandboxColdP50": 6223,
+        "sandboxColdP95": 6477.25,
+        "sandboxWarmP50": 81.5,
+        "activeP50": 8852.294999999998,
+        "activeP95": 54019.71249999992
+      },
+      "providers": [
+        {
+          "id": "anthropic",
+          "label": "Anthropic",
+          "limitMicroUsd": 500000000,
+          "chargedMicroUsd": 5000000
+        },
+        {
+          "id": "openai",
+          "label": "OpenAI",
+          "limitMicroUsd": 0,
+          "chargedMicroUsd": 0
+        }
+      ],
+      "byModel": [
+        {
+          "agentId": "claude-code",
+          "modelId": "claude-haiku-5-5",
+          "providerId": "anthropic",
+          "turns": 9,
+          "completed": 6,
+          "failed": 1,
+          "cancelled": 2,
+          "inputTokens": 116,
+          "outputTokens": 86,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "usageCostMicroUsd": 276,
+          "reportedCostMicroUsd": 147,
+          "chargedMicroUsd": 4500000,
+          "firstOutputP50": 2178.5,
+          "firstOutputP95": 16213.8,
+          "sandboxColdP50": 6286,
+          "sandboxColdP95": 6488.5,
+          "sandboxWarmP50": 81.5,
+          "activeP50": 2555.2,
+          "activeP95": 57386.15799999997
+        },
+        {
+          "agentId": "opencode",
+          "modelId": "claude-haiku-5-5",
+          "providerId": "anthropic",
+          "turns": 1,
+          "completed": 1,
+          "failed": 0,
+          "cancelled": 0,
+          "inputTokens": 12,
+          "outputTokens": 7,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "usageCostMicroUsd": 24,
+          "reportedCostMicroUsd": 0,
+          "chargedMicroUsd": 500000,
+          "firstOutputP50": 15121,
+          "firstOutputP95": 15121,
+          "sandboxColdP50": 6160,
+          "sandboxColdP95": 6160,
+          "sandboxWarmP50": null,
+          "activeP50": 15149.39,
+          "activeP95": 15149.39
+        }
+      ]
+    }
+  }
+}

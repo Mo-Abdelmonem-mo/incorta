@@ -31,7 +31,7 @@ builds are served on `127.0.0.1`, and keeping the app on a different host name i
 its session cookie away from those pages. To send a message you need a provider key and a
 spending limit in `.env` (next section); without them the app runs and says what is missing.
 
-The first run builds the sandbox image and pulls the runtime images: the builds took about six
+The first run builds the sandbox image and pulls the runtime images: the builds took about five
 and a half minutes here from nothing, plus the downloads.
 Later runs reuse them.
 

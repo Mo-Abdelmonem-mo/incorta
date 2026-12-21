@@ -114,6 +114,23 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   timing each phase, not guessed; the figures before and after are in CURRENT_STATE.md.
 - Still true: no request has been made to a model provider with a real key.
 
+## Milestone 05 (security work before a real key)
+
+- Claude Code wrote the credential lifetime (API and sidecar), the emergency-stop check, the
+  dated package snapshot in the sidecar image, their tests and these documents, and made the
+  commits.
+- One review subagent read those three changes without being told what to conclude. It found
+  that a restart of the sidecar's proxy process would have given a stored credential its time
+  again, that a stop arriving while a turn was being prepared was not checked before the agent
+  call, and that the snapshot was fetched over plain HTTP. All three were changed; what it
+  found and was left open is in CURRENT_STATE.md, risks 2 and 12.
+- One new test failed on its first run because its own expectation was wrong (the stand-in
+  answers an empty request with 404); the expectation was corrected, not the product.
+- Skills: no packaged skill was run. The registered browser QA and security-scan services were
+  not used by Claude Code in this milestone.
+- Still true when this section was written: no request has been made to a model provider with
+  a real key, and nothing has been spent.
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of

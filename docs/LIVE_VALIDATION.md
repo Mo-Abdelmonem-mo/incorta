@@ -6,7 +6,10 @@ results go. Everything else in the repository was tested against a scripted stan
 
 ## What a run costs and what bounds it
 
-Proposed ceiling: USD 3 at Anthropic and USD 2 at OpenAI. A full run is planned at 11
+Approved by the owner on 21 December 2026 for one run: at most USD 3 at Anthropic and USD 2 at
+OpenAI, USD 5 in all. A provider is run only if its own limit blocks at or below that amount;
+a prepaid balance of USD 5 is not a USD 3 limit. Otherwise its scenarios are recorded as
+BLOCKED. A full run is planned at 11
 model turns (10 at Anthropic, 1 at OpenAI), all on the cheapest model of each provider. A turn is
 several provider requests, and OpenCode retries a failed one up to five times, so that is a
 plan, not a bound:
@@ -25,7 +28,7 @@ never a provider cap. Remaining exposure is therefore the provider-side limit pl
 
 ## Gates (all four, in this order)
 
-1. The owner approves spending and its ceiling, in writing.
+1. The owner approves spending and its ceiling, in writing. Done on 21 December 2026.
 2. The owner creates **dedicated test keys** and places them in the local `.env` themselves.
    A key is never pasted into a chat, an issue, a commit or a command line.
 3. The owner confirms that each provider-side limit is of the blocking kind (table above).

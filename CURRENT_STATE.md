@@ -1,7 +1,7 @@
 # Current state
 
-Updated 21 December 2026, Milestone 04 (fail-closed provider tests, remaining security
-findings, cold start, release preparation). **No turn has been run against a real model
+Updated 21 December 2026, Milestone 05 (security work required before a real key, live
+validation still waiting for the owner's keys). **No turn has been run against a real model
 provider and nothing has been charged.** Every agent turn so far ran against a scripted local
 stand-in. Nothing below is a claim about live model behaviour.
 
@@ -9,10 +9,10 @@ stand-in. Nothing below is a claim about live model behaviour.
 
 | Suite | What is real | What is scripted |
 |---|---|---|
-| `pnpm test` (65 API, 79 web) | Pure logic and component logic | n/a |
-| `pnpm test:backend` (54) | API, PostgreSQL, Redis | The agent |
-| `pnpm test:integration` (50) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
-| `pnpm test:tls` (8) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
+| `pnpm test` (66 API, 79 web) | Pure logic and component logic | n/a |
+| `pnpm test:backend` (55) | API, PostgreSQL, Redis | The agent |
+| `pnpm test:integration` (51) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
+| `pnpm test:tls` (9) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
 | `pnpm test:browser` (19) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
 
 All five pass locally on the final tree. CI runs lint, typecheck, build, the first two suites,
@@ -22,10 +22,12 @@ a dependency audit and the secret scan; it does not run sandboxes or a browser.
 
 Blocked on the owner, by design. The gates, the provider-side setup, the commands and the
 checklist with a status per scenario are in [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md).
-In short, four things are needed: written approval to spend (proposed ceiling USD 3 at
-Anthropic, USD 2 at OpenAI), dedicated test keys placed in `.env` by the owner, the owner's
-confirmation that each provider-side limit blocks requests and is not an alert, and a decision
-on each open risk below.
+The owner approved one run on 21 Dec 2026 with a ceiling of USD 3 at Anthropic and USD 2 at
+OpenAI (USD 5 in all). Still needed: dedicated test keys placed in `.env` by the owner, the
+owner's confirmation that each provider-side limit blocks requests at or below its ceiling
+and is not an alert, and a decision on the open risks below. A provider whose limit cannot be
+set to block at its ceiling is not run; its scenarios are then recorded as BLOCKED. Actual
+spending so far: USD 0.
 
 Prepared without a provider call, from the providers' public pages on 21 Dec 2026:
 
@@ -89,6 +91,20 @@ new sandbox has a new volume, so that wait is now switched off (one environment 
 script documents). A wrong certificate could only make TLS fail; the HTTPS tests with both
 agent CLIs pass with the change.
 
+## Changed and verified in Milestone 05
+
+| Risk named for this milestone | What changed | Evidence |
+|---|---|---|
+| A stored credential outlived an API that died | Each stored credential carries a lifetime in its name (a turn's maximum working time plus 30 s). The sidecar itself refuses to use it after that, counted from the first request it was used for, and refuses a credential without a lifetime. The time is kept in a file in the sidecar, so a restart of its proxy process does not start it again | Unit test of the names; a sandbox over plain HTTP and one over HTTPS where nothing removes the credential and requests stop reaching the stand-in after the time; a self-check of the restart case in the image |
+| Emergency stop could miss a turn being admitted | A turn admitted while an emergency stop ran is ended before an agent is started, and a stop is checked once more immediately before the agent call | Backend test that runs the stop in the middle of an admission |
+| The sidecar's package upgrade followed the archive of the day | It now installs from Debian's snapshot archive of a fixed date, over HTTPS with signatures checked | Image rebuilt from nothing (27 s) and rescanned: 5 Critical, 118 High, the same packages as before |
+| Critical matches in the sidecar | No newer upstream sidecar base exists (the release candidate of 20 Dec is the same Debian 12). No essential package was removed. Unchanged: see the table below | Rescan |
+| Preview isolation when hosted | Not built. Stated as a deployment requirement: previews on a separate registrable domain (risk 11) | n/a |
+
+An independent read-only review of these three changes found the restart case and the missing
+last check before the agent call (both fixed above) and asked for HTTPS on the snapshot
+(done). What it found and is left open is in risks 2 and 12.
+
 ## Measurements
 
 This machine (Docker Desktop for Windows, 24 cores), real sandboxes and real agent CLIs,
@@ -103,8 +119,9 @@ This machine (Docker Desktop for Windows, 24 cores), real sandboxes and real age
 | First output, later turns | 6 each | 1.2 – 2.0 s | 1.2 – 2.6 s |
 
 Setup, as far as it was timed on this machine: installing dependencies from a warm package
-cache 11 s; building the sidecar image from nothing 95 s and the mirror image 2 s; the 1.5 GB
-sandbox image 279 s. Together about six and a half minutes, to which the first download of the
+cache 11 s; building the sidecar image from nothing 27 s (95 s before its packages came from
+the snapshot archive) and the mirror image 2 s; the 1.5 GB sandbox image 279 s. Together
+about five and a half minutes, to which the first download of the
 base images (not timed) is added. A whole first run on a second machine was not timed.
 
 Not measured, because they need a live model: time to first token, model latency, real token
@@ -152,10 +169,13 @@ Open risks, each for an explicit decision:
 1. **Code in a sandbox can spend the key during a turn.** It cannot read it, but it can send
    model requests through the broker: at most 60 a minute, only while a turn is working (10
    minutes by default), not while waiting for an answer. Only the provider-side limit bounds cost.
-2. **The broker rule has no expiry of its own.** The API withdraws it when a turn ends, waits,
-   is stopped, or at the next start. If the API process is killed mid-turn, the rule stays
-   until the API starts again or the sandbox expires (60 minutes at most), at the same 60
-   requests a minute. The OpenSandbox SDK offers no time limit on a credential.
+2. **The stored credential expires by itself, with limits.** If the API process is killed
+   mid-turn, the sidecar stops using the credential a turn's maximum working time plus 30 s
+   after its first use (about 10.5 minutes by default), at 60 requests a minute until then.
+   The time starts at first use, not at storing: a credential stored and never used stays
+   usable for that long once code in the sandbox first uses it, until the sandbox expires
+   (60 minutes). A request admitted just before the end may finish. The time is kept in the
+   sidecar's own file system; it is not protected against the sidecar container itself.
 3. **A partial, masked or differently encoded echo of a key is not blanked.** The exact key
    and its hex and Base64 forms are. OpenAI's documented 401 text shows a masked key.
 4. **OpenCode retries a failed model request up to five times**; this cannot be switched off
@@ -177,17 +197,16 @@ Open risks, each for an explicit decision:
     cannot receive anything from such a page except through the sandbox, which reaches only its
     provider and the mirror. A hosted deployment needs previews on a separate domain. Previews
     are open to anything on this machine and can show anything, including a fake sign-in page.
-12. **Emergency stop has a very short gap**: a turn admitted in the instant between its
-    database commit and its registration in memory is not in the list that is stopped. When
-    the pause is saved, such a turn cannot be admitted any more; the gap matters only if the
-    pause could not be saved, which the stop then reports.
+12. **Emergency stop and a turn admitted at the same instant.** Such a turn is now ended
+    before an agent starts (tested). Left: the stop can return and report its count before
+    that turn's record is closed, so the count can be one short; and the turn is charged its
+    reservation in the application's accounting although nothing ran.
 13. Attachments removed from a draft stay in the database for 24 hours. A playground run keeps
     its sandbox until it expires. An administrator's stop of one turn has no confirmation step.
     An agent in a sandbox created before the mirror was configured is still told it can install.
-14. **The sidecar's package upgrade is not pinned.** It follows Debian's archive of the day, so
-    a later build can contain package versions that were never tested here; its base image
-    stays pinned by digest. This departs from the pin-everything rule to pick up security
-    fixes, and is the owner's to keep or revert (one `RUN` step in `egress/Dockerfile`).
+14. **The sidecar's package upgrade is pinned to a date** (Debian's snapshot archive, 21 Dec
+    2026). Later Debian fixes arrive only when the date is moved and the image is rebuilt and
+    tested. The build depends on that archive being reachable.
 15. Image layers: secret-scanner pattern matches in published third-party package files were
     classified by location, not inspected one by one.
 
@@ -223,7 +242,7 @@ Open risks, each for an explicit decision:
 
 ## Next
 
-1. Owner: the four gates in docs/LIVE_VALIDATION.md, and a decision on each open risk.
+1. Owner: keys, blocking provider limits and the risk decisions in docs/LIVE_VALIDATION.md.
 2. `pnpm test:live` in live mode once, then the manual restart step; record the results there.
 3. Replace the scripted measurements above with live ones; compare with the providers' usage pages.
 4. Record the video; final check from a clean clone on 22 December.

@@ -20,9 +20,10 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
    concurrency limits are counted. Cost: package names reach the registry's logs.
 5. **Keys never enter the sandbox.** It holds a placeholder; the sidecar swaps in the key only
    on `POST` to one path of one host over HTTPS, only while a turn is working. Our addon blanks
-   the key (plain, hex, Base64) in responses and stops after 60 requests a minute. Limits: code
-   in the sandbox can spend the key at that rate during a turn; the rule has no expiry, so a
-   killed API leaves it until the next start or the sandbox's end.
+   the key (plain, hex, Base64) in responses, stops after 60 requests a minute, and stops by
+   itself a turn's working time after a stored key is first used, so a rule left by an API
+   that died expires without it. Limit: code in the sandbox can spend the key at that rate
+   during a turn.
 6. **Where model requests go is stated, never defaulted.** The application is wired to the
    providers, tests to a local stand-in; a synthetic key is refused for a provider and a real
    key for a stand-in. Tests never see provider keys and their sandboxes reach only this host.
@@ -34,17 +35,21 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
    the API, passed as data, resolved again inside; content is returned as JSON, never as a page.
 10. **Previews load straight from the sandbox on another host name** (`127.0.0.1`, the app on
     `localhost`), in a frame without same-origin rights, never through the API. Every port
-    binds to loopback. Limit: cookies ignore ports, so a hosted deployment needs a preview domain.
+    binds to loopback. Cookies ignore ports, so this holds only on one machine: hosted, previews
+    must be served from a separate registrable domain, which is not built.
 11. **Images pinned by tag and digest, dependencies exact.** Exceptions, each stated: `ws`
     forced to a fixed release; the sidecar is derived from the pinned image with two Python
-    packages replaced, unused tools removed and Debian's pending upgrades applied. That last
-    step follows Debian's archive of the day, so the layer is not reproducible.
-12. **Spending is limited by reservation, not by estimate.** A fixed amount is reserved under a
-    lock before a turn starts; the default limit is 0; a turn is charged at least its
-    reservation. This is accounting in the application, not actual cost and not a provider cap.
+    packages replaced, unused tools removed and Debian's pending upgrades applied from a dated
+    archive snapshot, so every build gets the same packages. Moving the date is a tested change.
+12. **The application's spending limit is bookkeeping, not a cap.** A fixed amount is reserved
+    under a lock before a turn starts and the default limit is 0, so the application stops
+    *starting* turns once its own count reaches the limit. It does not bound what a provider
+    charges: a turn can cost more than its reservation, and usage is what the agent reports.
+    Only a blocking limit at the provider caps actual charges.
 13. **Fail closed on doubt.** Turns are admitted one at a time under one lock. A stored limit
     that cannot be read blocks new turns. An emergency stop stops turns even if the pause
-    cannot be saved. The host configuration is the outer bound: an administrator can only tighten.
+    cannot be saved, and a turn admitted while one runs. The host configuration is the outer
+    bound: an administrator can only tighten.
 14. **Anonymous users, signed-in administrators.** A visitor gets an HttpOnly, SameSite=Strict
     cookie (also `Secure` when `WEB_ORIGIN` is HTTPS); every query is scoped to its owner. An
     administrator exists only once created on the host. Cost: no self-service accounts.
