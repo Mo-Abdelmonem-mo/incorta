@@ -22,6 +22,8 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
     viewport: { width: 1440, height: 900 },
+    // A click that cannot find its target fails with its reason, not with the test's whole timeout.
+    actionTimeout: 30_000,
     trace: 'retain-on-failure',
     // BROWSER_CHANNEL=msedge or chrome runs the tests in an installed browser instead.
     ...(process.env['BROWSER_CHANNEL'] === undefined ? {} : { channel: process.env['BROWSER_CHANNEL'] }),

@@ -8,6 +8,7 @@ export const BUILD = 'SCRIPT-BUILD';
 export const SLOW = 'SCRIPT-SLOW';
 export const ASK = 'SCRIPT-ASK';
 export const FAIL = 'SCRIPT-FAIL';
+export const DOWN = 'SCRIPT-DOWN';
 export const REPLY = 'Hello from the scripted provider.';
 
 /**
@@ -20,8 +21,9 @@ export const ADMIN_PASSWORD = 'a synthetic test password';
 const SHOTS = fileURLToPath(new URL('../../../docs/screenshots/', import.meta.url));
 mkdirSync(SHOTS, { recursive: true });
 /** Screenshots are rewritten only when asked for (`SCREENSHOTS=1`), so a test run leaves the tree clean. */
-export const shot = async (page: Page, name: string): Promise<void> => {
-  if (process.env['SCREENSHOTS'] === '1') await page.screenshot({ path: `${SHOTS}${name}.png` });
+export const shot = async (page: Page, name: string, mask: Locator[] = []): Promise<void> => {
+  // `mask` covers what must not end up in a committed picture, a password shown once for example.
+  if (process.env['SCREENSHOTS'] === '1') await page.screenshot({ path: `${SHOTS}${name}.png`, mask, maskColor: '#241C55' });
 };
 
 /** WCAG 2.x A and AA rules that axe can check automatically, on the app's own markup. */
@@ -108,7 +110,7 @@ export async function signInAsAdmin(page: Page): Promise<void> {
 }
 
 /** Moves to one of the control-center screens through its navigation. */
-export async function openAdminScreen(page: Page, name: 'Overview' | 'Agents & Models' | 'Playground' | 'Users' | 'Limits & Security'): Promise<void> {
+export async function openAdminScreen(page: Page, name: 'Overview' | 'Agents & Models' | 'Model Routing' | 'Skills' | 'Playground' | 'Users' | 'Limits & Security'): Promise<void> {
   await page.getByRole('navigation', { name: 'Control Center' }).getByRole('link', { name }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }

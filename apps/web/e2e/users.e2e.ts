@@ -42,7 +42,8 @@ test('an administrator creates a user, who signs in, changes the password, and i
   expect(firstPassword).toMatch(/^[\w-]{20}$/);
   await expect(row).toContainText('Active');
   await expect(row).toContainText('User');
-  await shot(admin, '27-admin-users');
+  // The password is a disposable one of the test database, and is still kept out of the picture.
+  await shot(admin, '27-admin-users', [admin.locator('[data-slot=issued-password]')]);
   await expectNoAccessibilityViolations(admin);
 
   // The same address again is refused, and nothing is created.
