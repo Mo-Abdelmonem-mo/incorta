@@ -20,7 +20,8 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   tests), or the real agent CLIs with a scripted provider (integration tests). A live model call
   has not been made and is stated as such.
 - Model identifiers and prices were taken from the catalog bundled in the pinned OpenCode
-  release, not from the assistant's memory.
+  release, then checked against the providers' public pages on 21 December 2026 (one price
+  was wrong and was corrected), not from the assistant's memory.
 - No paid model request is allowed before credential containment is verified and a spending
   limit is approved.
 
@@ -84,6 +85,30 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   statements are marked as unverified in CURRENT_STATE.md.
 - One mistake made by the AI during testing caused a request to a real provider endpoint with
   a synthetic key; it is described in CURRENT_STATE.md under "Incident".
+
+## Milestone 04 (fail-closed tests, remaining findings, release preparation)
+
+- Claude Code wrote the changes, their tests and these documents, and made every commit.
+- Four subagents of Claude Code were used, each with a written brief: read-only research of the
+  providers' public pages (model identifiers, prices, spending controls; no provider API was
+  called), a rescan of the container images with experiments on throwaway copies, a read-only
+  review of the milestone's changes, and the browser script for the live checklist
+  (`apps/web/e2e/live`). The main session checked what came back before using it: the price
+  correction for one model, the package upgrade in the sidecar image and three of the
+  review's four findings each went in with a test or a rebuild and rescan.
+- The review agent found a download slot in the package mirror that was never freed when a
+  sandbox dropped the connection, a stand-in address check that a trailing dot got around,
+  and a way for an unreadable list of switched-off models to be replaced by a looser one.
+  All three were fixed with a test that fails without the fix. Its fourth point, a very short
+  gap in the emergency stop, is listed as open in CURRENT_STATE.md.
+- Skills: no packaged skill was run in this milestone. The reviews were done by review agents
+  with written briefs, not by the packaged security-review or code-review skills. The
+  registered browser QA service now lists this project (read-only); what was done with it is
+  stated in CURRENT_STATE.md. The registered security-scan service does not list it and was
+  not used.
+- The cause of the slow sandbox start was found by reading the sandbox's own start script and
+  timing each phase, not guessed; the figures before and after are in CURRENT_STATE.md.
+- Still true: no request has been made to a model provider with a real key.
 
 ## Where the human decided
 

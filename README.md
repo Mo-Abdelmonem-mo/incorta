@@ -44,6 +44,7 @@ Later runs reuse them.
 | `pnpm test:integration` | Real sandboxes and real agent CLIs against a scripted provider; one file installs a small package from the public npm registry through the mirror (needs `pnpm infra:up`, free host port 80) |
 | `pnpm test:tls` | Credential injection over HTTPS; restarts the local OpenSandbox server (free host port 443) |
 | `pnpm test:browser` | The web app in Chromium against the real API, real sandboxes and a scripted provider, with accessibility checks (needs `pnpm infra:up`, free host ports 80, 3901, 5273; first run: `pnpm --filter @incorta/web exec playwright install chromium`) |
+| `pnpm test:live` | The live-provider checklist, driven through the web app. Spends nothing unless explicitly switched to live mode; see [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md) |
 | `pnpm scan:secrets` | Redacted secret scan of staged changes (`--history` for all commits) |
 
 Native Linux Docker: set `OPENSANDBOX_ENDPOINT_HOST` and `OPENSANDBOX_PUBLISH_HOST` in `.env` to
@@ -55,21 +56,14 @@ verified platform is Docker Desktop on Windows.
 Nothing is sent to a model provider until a key **and** a spending limit are set in the local
 `.env` file. Never paste a key into a chat, an issue or a commit.
 
-**1. Create one dedicated key per provider, with a cap at the provider.** The limits in this
-application are accounting (choice 11 in [DECISIONS.md](DECISIONS.md)); only the provider can
-stop a key from spending.
-
-- *Anthropic:* in the Console, create a **new workspace** for this project (limits on the
-  default workspace are documented as not always applied), set its monthly **spend limit**
-  to the test budget, and create the API key **in that workspace**. Prefer a prepaid balance
-  with auto-reload off.
-- *OpenAI:* create a **new project**, set its monthly budget and turn on **"Enforce a hard
-  limit"** if the project offers it (without it the budget only alerts), and create a
-  **restricted** key in that project with only the permission model requests need (the app
-  uses `POST /v1/responses`; the exact permission name was not confirmed here). Prefer a
-  prepaid balance with auto-recharge off.
-- Both providers say enforcement is monthly and not instantaneous. Check that the limit shows
-  as blocking, not as an alert, before putting the key in `.env`.
+**1. Create one dedicated key per provider, with a blocking limit at the provider.** The
+limits in this application are accounting (choice 11 in [DECISIONS.md](DECISIONS.md)); only the
+provider can stop a key from spending. In short: a new Anthropic **workspace** with a monthly
+spend limit and a key created in it; a new OpenAI **project** with a budget and **"Enforce a
+hard limit"** switched on; prepaid balance with automatic top-up off at both. Budget alerts
+stop nothing, and both providers say a limit takes effect with a delay. The exact steps, the
+gates before a first paid request and the checklist are in
+[docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md).
 
 **2. Put the keys and limits in `.env`** (the file is ignored by Git and by every Docker build):
 
@@ -93,6 +87,10 @@ sandbox's broker, but the key itself stays valid until the provider revokes it.
 
 An administrator can lower these limits in the control center but never raise them above what
 `.env` says.
+
+Hosting it somewhere other than this machine (not done, not tested): set `WEB_ORIGIN` to the
+HTTPS origin of the web app. The API then accepts only that origin and marks its session
+cookie `Secure`. Previews would need their own domain; see choice 13 in DECISIONS.md.
 
 ## Control center
 
@@ -141,7 +139,10 @@ OpenSandbox container, one per chat
 - `egress/` derives the credential-holding sidecar: two vulnerable packages replaced, unused
   tools removed, and a small addon that blanks keys in response bodies and caps injected requests.
 - `registry/` is the read-only package mirror, the only thing a sandbox can reach besides its
-  model provider.
+  model provider. Each sandbox gets its own signed address there, with its own limits.
+- `apps/api/src/turns/provider-destination.ts` decides where model requests may go; it refuses
+  instead of defaulting, so a test can never reach a real provider and a real key never
+  reaches a stand-in.
 - `sandbox/` is the runtime image. Both agent bridges are installed at build time, so a chat
   starts without fetching anything.
 - `docker-compose.yml` pins every image by tag and digest and binds every port to `127.0.0.1`.
@@ -171,10 +172,31 @@ Must-haves from the brief:
 
 Not yet shown with a live model: everything above ran with the scripted provider.
 
-Stretch goal with groundwork in place: **keys never enter the sandbox** (verified with
-synthetic credentials over HTTP and HTTPS, not yet with a real key).
+Stretch goals:
 
-Numbers so far (this machine, scripted provider, method in CURRENT_STATE.md): a new sandbox
-is ready in about 20 s; first output arrives about 30 s into a chat's first turn and 1 to 2 s
-into later turns, before any model latency. Time to first token and cost per turn with a live
-model are not measured.
+| Stretch goal | State |
+|---|---|
+| Fast first reply (first token under 2 s, sandbox ready under 1 s) | Partly. Existing sandbox: ready in about 0.05 s, first output in 1 to 2 s (scripted provider). New sandbox: about 6 s, down from 22 s. No warm pool |
+| Keys never enter the sandbox | Done with synthetic keys over HTTP and HTTPS, including the real agent CLIs over HTTPS; not yet with a real key |
+| Idle stop and seamless resume | Not built. A sandbox is replaced 60 minutes after its last turn began; the conversation is kept, files are not |
+| Tokens and cost | Partly. Under each answer: input and output tokens and an estimated cost. Cache-read and cache-write tokens, the price table and totals per model and per day are in the control center, not in the chat; there is no running total per chat. Prices were checked against the public price pages on 21 Dec 2026, not against a bill |
+| "Worked for 1m 12s" | Done, worded "Active 1m 12s"; waiting for the user is not counted |
+| More agents and models | Two agents, four models, two providers |
+| Ops view | Partly: running turns with stop, emergency stop, usage and audit. No list of sandboxes with delete |
+| Cloud-ready document | Not written |
+
+Hand-in:
+
+| Item | Where |
+|---|---|
+| Setup under 10 minutes, one command | "Run it" above; timing in CURRENT_STATE.md |
+| Architecture sketch | "Architecture" above |
+| Trade-offs, what was cut, another week | [DECISIONS.md](DECISIONS.md) |
+| Numbers and method | [CURRENT_STATE.md](CURRENT_STATE.md), "Measurements" |
+| How AI was used | [AI_USAGE.md](AI_USAGE.md) |
+| Five-minute video | Not recorded yet |
+
+Numbers so far (this machine, **scripted provider**, method in CURRENT_STATE.md): a new sandbox
+is ready in about 6 s and an existing one in about 0.05 s; first output arrives about 15 s into a
+chat's first turn (it was about 30 s) and 1 to 2 s into later turns, before any model latency. Time to first token and cost per turn
+with a live model are not measured.

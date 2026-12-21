@@ -29,13 +29,17 @@ untrusted input to the API and the browser.
 4. **Default-deny egress, allowlist per sandbox, set once at creation;** nothing in a turn can
    widen it. Packages come through a read-only mirror we run (`registry/proxy.mjs`): GET and
    HEAD only, package metadata and tarballs only, one upstream, no redirects followed. A sandbox
-   is allowed that one port on one address. Cost: package names reach the registry's logs (a
-   slow leak, rate-limited), and installed packages are untrusted code like everything else there.
+   is allowed that one port on one address, and is served only under a path token the API signed
+   for it, which is also what its request and concurrency limits are counted by (every sandbox
+   arrives from the same address). Cost: package names reach the registry's logs (a slow leak,
+   rate-limited), and installed packages are untrusted code like everything else there.
 5. **Credentials stay outside the sandbox.** The sandbox sees a placeholder; the egress sidecar
    swaps it for the key only on `POST` to one path of one host over HTTPS, only while a turn
    runs and not while it waits for an answer. Our addon (`egress/incorta_guard.py`) blanks the
-   key in response bodies and stops injecting after 60 requests a minute. Limit: code in the
-   sandbox can still spend the key at that rate during a turn, though it cannot read it.
+   key, and its hex and Base64 forms, in response bodies and stops injecting after 60 requests
+   a minute. Limit: code in the sandbox can still spend the key at that rate during a turn,
+   though it cannot read it; the broker rule has no expiry of its own, so an API that is killed
+   leaves it in place until the API starts again or the sandbox expires.
 6. **The container is the isolation boundary; uid 1000 is defence in depth.** Code in a sandbox
    can ask the in-sandbox control daemon to run commands. Verified that this yields no root, no
    capabilities and no way to change the egress policy or read the credential.
@@ -85,10 +89,34 @@ untrusted input to the API and the browser.
     code, not a setting. Prompt versions are never edited: restoring is choosing an older one.
 20. **Time is measured on the API's clock and waiting is kept apart.** A turn's deadline counts
     working time only; a turn may wait 15 minutes in all for answers, with the credential withdrawn meanwhile.
+21. **Where model requests go is stated, never defaulted.** The application is wired to the
+    real providers; tests are wired to a local stand-in. A synthetic test key is refused for a
+    provider, a real key is refused for a stand-in, a stand-in may not be a provider address,
+    and test sandboxes may reach only the local host. Tests never see the provider keys.
+22. **Fail closed on doubt.** A stored limit that can no longer be read blocks new turns until
+    an administrator saves it again; turns are admitted one at a time under one lock; an
+    emergency stop stops turns even when the pause cannot be saved, and says so.
+23. **Cold start: one upstream wait removed, no warm pool.** A new sandbox waited 15 s for a
+    certificate that, on a new volume, cannot be stale (22 s became 6 s). A pool of ready
+    sandboxes would do better but each sandbox's network rules are fixed when it is created.
+
+## What was cut
+
+Codex; a warm sandbox pool; stopping idle sandboxes and restoring them from object storage
+(a sandbox is simply replaced after 60 minutes); more than one API process; self-service
+accounts; charts; sending images to the model as image input; deleting a sandbox from the
+control center; a cloud deployment document.
+
+## With another week
+
+A warm pool keyed by provider; snapshot and restore of `/workspace`; running turns and rate
+limits moved to Redis so the API can scale out; previews on their own registrable domain;
+native Linux verified in CI with real sandboxes; Codex as a third agent.
 
 ## Known limits
 
 Open findings and what is not verified are kept in one place: [CURRENT_STATE.md](CURRENT_STATE.md).
-Platform limits: verified only on Docker Desktop for Windows; sandbox cold start is measured per turn and shown in the control center;
+Platform limits: verified only on Docker Desktop for Windows;
 OpenSandbox's Docker runtime has no `secureAccess` tokens, so previews are protected only by
-binding to loopback; the session cookie is not marked `Secure` because local development is HTTP.
+binding to loopback; the session cookie is `Secure` only when `WEB_ORIGIN` names an HTTPS origin
+(a hosted deployment), since local development is HTTP.
