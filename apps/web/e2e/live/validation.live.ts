@@ -71,6 +71,18 @@ const ENDED: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 
 class Inconclusive extends Error {}
 /** The scenario was not attempted, for the reason given. */
 class NotRun extends Error {}
+class Blocked extends Error {}
+
+/**
+ * A provider the owner leaves out of this run, for example because its spending limit cannot
+ * be made to block. Only ever named explicitly: a missing key still stops the whole run.
+ */
+const SKIPPED = ((): ProviderId | undefined => {
+  const named = process.env['LIVE_SKIP_PROVIDER'] ?? '';
+  if (named === '') return undefined;
+  if (named !== 'anthropic' && named !== 'openai') throw new Error('LIVE_SKIP_PROVIDER must be anthropic or openai.');
+  return named;
+})();
 
 const sendButton = (page: Page): Locator => page.getByRole('button', { name: 'Send message' });
 const stopButton = (page: Page): Locator => page.getByRole('button', { name: 'Stop the turn' });
@@ -176,7 +188,7 @@ test('walks through the workspace and the control center, and records what each 
       try {
         record(id, name, 'PASS', await body(measurements), Date.now() - started, measurements);
       } catch (error) {
-        const status: Status = error instanceof NotRun ? 'NOT RUN' : error instanceof Inconclusive ? 'FAIL-SOFT' : 'FAIL';
+        const status: Status = error instanceof Blocked ? 'BLOCKED' : error instanceof NotRun ? 'NOT RUN' : error instanceof Inconclusive ? 'FAIL-SOFT' : 'FAIL';
         record(id, name, status, describeFailure(error), Date.now() - started, measurements);
       }
       // A turn left running would count against the limit on turns running at once.
@@ -230,6 +242,7 @@ test('walks through the workspace and the control center, and records what each 
     prompt: string,
     files: Array<{ name: string; mimeType: string; buffer: Buffer }> = [],
   ): Promise<Sent> => {
+    if (pair.provider === SKIPPED) throw new Blocked(`${pair.provider} was left out of this run by LIVE_SKIP_PROVIDER`);
     if (!usable.has(pair.provider)) throw new NotRun(`${pair.provider} is not configured on this server`);
     const existing = chats.get(label);
     let answered = 0;
@@ -714,6 +727,11 @@ test('walks through the workspace and the control center, and records what each 
       const charged = overview.providers.find((candidate) => candidate.id === provider.id)?.chargedMicroUsd ?? 0;
       const room = reservation > 0 ? Math.max(0, Math.floor((limit - charged) / reservation)) : null;
       const planned = PLANNED_TURNS[provider.id];
+      if (provider.id === SKIPPED) {
+        providers[provider.id] = { leftOut: 'LIVE_SKIP_PROVIDER' };
+        console.log(`${provider.label}: left out of this run by LIVE_SKIP_PROVIDER; its scenarios are recorded as BLOCKED.`);
+        continue;
+      }
       providers[provider.id] = { credential: provider.credentialPresent ? 'present' : 'missing', spendingLimit: formatUsd(limit), chargedSoFar: formatUsd(charged), roomForTurns: room, plannedTurns: planned };
       console.log(
         `${provider.label}: credential ${provider.credentialPresent ? 'present' : 'MISSING'}, spending limit ${formatUsd(limit)}, charged so far ${formatUsd(charged)}, ` +
@@ -733,7 +751,7 @@ test('walks through the workspace and the control center, and records what each 
     if (LIVE && overview.paused) problems.push('New turns are paused on this application.');
     for (const pair of [CLAUDE_CODE_HAIKU, OPENCODE_MINI, OPENCODE_HAIKU, SWITCHED]) {
       const enabled = catalog.models.find((model) => model.id === pair.modelId)?.agents.find((agent) => agent.agentId === pair.agentId)?.enabled;
-      if (enabled !== true) problems.push(`${pair.agent} with ${pair.model} is switched off or not in the catalog.`);
+      if (enabled !== true && pair.provider !== SKIPPED) problems.push(`${pair.agent} with ${pair.model} is switched off or not in the catalog.`);
     }
     Object.assign(preflight, {
       providers,

@@ -95,6 +95,10 @@ Without the first variable set to exactly that text, `pnpm test:live` runs the s
 against the scripted stand-in and spends nothing (it then needs `pnpm infra:up` and free host
 ports 80, 3901 and 5273, like `pnpm test:browser`).
 
+To leave one provider out (its limit cannot be made to block at its ceiling), also set
+`$env:LIVE_SKIP_PROVIDER = "openai"` (or `"anthropic"`). No turn is then sent to it and its
+scenarios are recorded as BLOCKED. A missing key without this setting still stops the run.
+
 In live mode the run first reads the control center: it stops before any turn if a credential
 is missing or a limit is 0. It then drives the web application itself, in Chromium.
 

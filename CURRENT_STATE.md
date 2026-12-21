@@ -44,8 +44,9 @@ Prepared without a provider call, from the providers' public pages on 21 Dec 202
   only with "Enforce a hard limit"; both say enforcement is delayed. Not tried.
 - `pnpm test:live` drives the checklist through the web app. Run without the approval switch it uses the
   scripted stand-in: 14 steps passed and 3 were not run by design (package install, OpenAI,
-  API restart); the record is in [docs/evidence](docs/evidence). Its live prompts and its
-  live-only branches have never been executed.
+  API restart); the record is in [docs/evidence](docs/evidence). Its live prompts have never
+  been sent. Of its live-only branches one was run, with the approval phrase and no key in
+  place: it signed in, reported both credentials missing and stopped before any turn.
 
 ## Changed and verified in Milestone 04
 
@@ -95,7 +96,7 @@ agent CLIs pass with the change.
 
 | Risk named for this milestone | What changed | Evidence |
 |---|---|---|
-| A stored credential outlived an API that died | Each stored credential carries a lifetime in its name (a turn's maximum working time plus 30 s). The sidecar itself refuses to use it after that, counted from the first request it was used for, and refuses a credential without a lifetime. The time is kept in a file in the sidecar, so a restart of its proxy process does not start it again | Unit test of the names; a sandbox over plain HTTP and one over HTTPS where nothing removes the credential and requests stop reaching the stand-in after the time; a self-check of the restart case in the image |
+| A stored credential outlived an API that died | Each stored credential carries a lifetime in its name (a turn's maximum working time plus 30 s). The sidecar itself refuses to use it after that, counted from the first request it was used for, and refuses a credential without a lifetime. The time is kept in a file in the sidecar, so a restart of its proxy process does not start it again | Unit test of the names; a sandbox over plain HTTP and one over HTTPS where nothing removes the credential and requests stop reaching the stand-in after the time; a self-check in the image that reloads the sidecar's module to stand for a restart (the proxy process itself was not killed) |
 | Emergency stop could miss a turn being admitted | A turn admitted while an emergency stop ran is ended before an agent is started, and a stop is checked once more immediately before the agent call | Backend test that runs the stop in the middle of an admission |
 | The sidecar's package upgrade followed the archive of the day | It now installs from Debian's snapshot archive of a fixed date, over HTTPS with signatures checked | Image rebuilt from nothing (27 s) and rescanned: 5 Critical, 118 High, the same packages as before |
 | Critical matches in the sidecar | No newer upstream sidecar base exists (the release candidate of 20 Dec is the same Debian 12). No essential package was removed. Unchanged: see the table below | Rescan |
@@ -103,7 +104,10 @@ agent CLIs pass with the change.
 
 An independent read-only review of these three changes found the restart case and the missing
 last check before the agent call (both fixed above) and asked for HTTPS on the snapshot
-(done). What it found and is left open is in risks 2 and 12.
+(done). What it found and is left open is in risks 2 and 12, and two more that hold only
+because of how the API uses the sidecar today: the time check runs for requests the credential
+was put into a header of (the only kind the API stores), and the sidecar remembers one
+credential name at a time (the API removes the old one before storing a new one).
 
 ## Measurements
 

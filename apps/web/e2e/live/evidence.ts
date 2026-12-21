@@ -7,7 +7,7 @@ import { MODE } from '../../playwright.live.config';
  * FAIL is the application not doing what it should. FAIL-SOFT is a run that could not show it
  * either way because of how the model behaved (it did not ask, it finished too soon).
  */
-export type Status = 'PASS' | 'FAIL' | 'FAIL-SOFT' | 'NOT RUN';
+export type Status = 'PASS' | 'FAIL' | 'FAIL-SOFT' | 'NOT RUN' | 'BLOCKED';
 
 export interface ScenarioResult {
   id: string;
