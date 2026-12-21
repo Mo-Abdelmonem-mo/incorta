@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ProviderId } from '../agents/catalog.js';
+import { previewDomainProblem } from '../preview/preview-host.js';
 
 const port = z.coerce.number().int().positive();
 const usd = z.coerce.number().min(0);
@@ -59,10 +60,19 @@ const envSchema = z.object({
   TURN_RESERVATION_USD: usd.default(0.5),
   MAX_TURN_SECONDS: z.coerce.number().int().positive().default(600),
   MAX_ACTIVE_TURNS: z.coerce.number().int().positive().default(2),
+  MAX_ACTIVE_TURNS_PER_USER: z.coerce.number().int().positive().default(2),
   QUESTION_WAIT_SECONDS: z.coerce.number().int().positive().default(900),
   RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: z.coerce.number().int().positive().default(5),
   RATE_LIMIT_TURNS_PER_MINUTE: z.coerce.number().int().positive().default(20),
   RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(240),
+  RATE_LIMIT_CHATS_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  // Reverse proxies in front of the API whose `X-Forwarded-For` entry is believed. 0: none, the
+  // header is ignored and the client address is the connection's own.
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).default(0),
+  // Ceilings on what one account may hold or keep open.
+  MAX_CHATS_PER_USER: z.coerce.number().int().positive().default(500),
+  MAX_ATTACHMENT_STORAGE_MB_PER_USER: z.coerce.number().int().positive().default(200),
+  MAX_STREAM_READERS_PER_USER: z.coerce.number().int().positive().default(8),
   // The preview gateway listens on its own port and is reached under its own host names
   // (`<capability>.<PREVIEW_BASE_DOMAIN>`), never under the app's origin. 0 takes any free port.
   PREVIEW_GATEWAY_PORT: z.coerce.number().int().min(0).max(65535).default(3002),
@@ -71,6 +81,10 @@ const envSchema = z.object({
     .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/)
     .max(180)
     .default('preview.localhost'),
+  // Previews must be on another registrable domain than the app, judged by the last two labels
+  // of the two names. Set to `true` only when those two labels are a public suffix (`co.uk`),
+  // under which the app and the previews each have a name of their own.
+  PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX: z.enum(['true', 'false']).default('false'),
   // The address sandbox ports are published on (the same variable the sandbox server reads).
   // The gateway connects to nothing else, and only a loopback or private address is accepted.
   OPENSANDBOX_ENDPOINT_HOST: z
@@ -122,6 +136,8 @@ export interface AppConfig {
     maxSeconds: number;
     /** Turns allowed to run at once across the whole deployment. */
     maxActive: number;
+    /** Turns one user may have running at once, so that one account cannot hold every place. */
+    maxActivePerUser: number;
     /** How long a turn may wait for the user to answer a question. Not counted in `maxSeconds`. */
     questionWaitSeconds: number;
   };
@@ -133,6 +149,18 @@ export interface AppConfig {
     turnsPerMinute: number;
     /** Control-center requests, per administrator. */
     adminRequestsPerMinute: number;
+    /** Chats created, per account. */
+    chatsPerMinute: number;
+  };
+  /** Reverse proxies whose forwarded client address is believed. 0: the connection's own address is used. */
+  trustedProxyHops: number;
+  /** Ceilings on what one account may hold or keep open. */
+  userLimits: {
+    chats: number;
+    /** Bytes of attachments, sent and not yet sent together. */
+    attachmentBytes: number;
+    /** Connections following a running turn through `GET /chats/:id/stream`. */
+    streamReaders: number;
   };
   /** The authenticated gateway in front of sandbox previews. */
   preview: {
@@ -162,11 +190,15 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (registry !== undefined && (registrySecret === undefined || registrySecret.length < 32)) {
     throw new Error('Invalid or missing configuration: PACKAGE_REGISTRY_SECRET. Run `pnpm setup:env`.');
   }
+  const webOrigins = [values.WEB_ORIGIN ?? `http://localhost:${values.WEB_PORT}`];
+  // Pages an agent wrote must not be on the app's site: see `previewDomainProblem`.
+  const previewProblem = previewDomainProblem(values.PREVIEW_BASE_DOMAIN, webOrigins, values.PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX === 'true');
+  if (previewProblem !== undefined) throw new Error(`Invalid configuration: PREVIEW_BASE_DOMAIN: ${previewProblem}.`);
   return {
     apiPort: values.API_PORT,
     // Only `localhost`: sandbox previews are published on 127.0.0.1, and cookies ignore the
     // port, so a session started on 127.0.0.1 would be sent to pages an agent wrote.
-    webOrigins: [values.WEB_ORIGIN ?? `http://localhost:${values.WEB_PORT}`],
+    webOrigins,
     secureCookies: values.WEB_ORIGIN !== undefined,
     databaseUrl: `postgresql://incorta:${encodeURIComponent(values.POSTGRES_PASSWORD)}@127.0.0.1:${values.POSTGRES_PORT}/${values.POSTGRES_DB}`,
     redisUrl: `redis://:${encodeURIComponent(values.REDIS_PASSWORD)}@127.0.0.1:${values.REDIS_PORT}`,
@@ -210,12 +242,20 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       reservationMicroUsd: toMicroUsd(values.TURN_RESERVATION_USD),
       maxSeconds: values.MAX_TURN_SECONDS,
       maxActive: values.MAX_ACTIVE_TURNS,
+      maxActivePerUser: values.MAX_ACTIVE_TURNS_PER_USER,
       questionWaitSeconds: values.QUESTION_WAIT_SECONDS,
     },
     rateLimits: {
       signInsPerQuarterHour: values.RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR,
       turnsPerMinute: values.RATE_LIMIT_TURNS_PER_MINUTE,
       adminRequestsPerMinute: values.RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE,
+      chatsPerMinute: values.RATE_LIMIT_CHATS_PER_MINUTE,
+    },
+    trustedProxyHops: values.TRUSTED_PROXY_HOPS,
+    userLimits: {
+      chats: values.MAX_CHATS_PER_USER,
+      attachmentBytes: values.MAX_ATTACHMENT_STORAGE_MB_PER_USER * 1024 * 1024,
+      streamReaders: values.MAX_STREAM_READERS_PER_USER,
     },
     preview: {
       port: values.PREVIEW_GATEWAY_PORT,

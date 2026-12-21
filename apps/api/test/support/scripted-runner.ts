@@ -115,13 +115,20 @@ export class ScriptedRunner implements AgentRunner {
       await say('t1', ['stuck ']);
       this.holding += 1;
       await new Promise<never>(() => undefined);
-    } else if ((script === 'down' || script === 'dirty' || script === 'unsure') && (argument ?? '').split(',').some((name) => name === request.selection.model.id || name === `${request.selection.agent.id}/${request.selection.model.id}`)) {
-      throw new AgentRunFailed('provider_unavailable', 503, turnNumber, script === 'unsure' ? undefined : script === 'down' && request.verifyUnchanged);
+    } else if ((script === 'down' || script === 'dirty' || script === 'unsure' || script === 'spoke') && (argument ?? '').split(',').some((name) => name === request.selection.model.id || name === `${request.selection.agent.id}/${request.selection.model.id}`)) {
+      // down: proven idle. dirty: the workspace differs. unsure: nothing was compared or watched. spoke: files the same, but a model answered.
+      throw new AgentRunFailed(
+        'provider_unavailable',
+        503,
+        turnNumber,
+        script === 'unsure' ? undefined : script !== 'dirty' && request.verifyUnchanged,
+        script === 'unsure' ? undefined : script !== 'spoke',
+      );
     } else if (script === 'flaky' && this.runs.filter((run) => run.prompt === request.prompt).length <= Number(argument)) {
-      throw new AgentRunFailed('provider_unavailable', 503, turnNumber, request.verifyUnchanged);
+      throw new AgentRunFailed('provider_unavailable', 503, turnNumber, request.verifyUnchanged, true);
     } else if (script === 'downafter') {
       await say('t1', ['partial ']);
-      throw new AgentRunFailed('provider_unavailable', 529, request.agentSession);
+      throw new AgentRunFailed('provider_unavailable', 529, request.agentSession, undefined, false);
     } else if (script === 'rejected') {
       throw new AgentRunFailed('provider_rejected', 400, request.agentSession);
     } else if (script === 'crash') {

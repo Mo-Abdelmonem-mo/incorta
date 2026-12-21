@@ -33,6 +33,7 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     TURN_RESERVATION_USD: '0.5',
     MAX_TURN_SECONDS: '600',
     MAX_ACTIVE_TURNS: '4',
+    MAX_ACTIVE_TURNS_PER_USER: '4',
     // Sandboxes made ahead of time would outlive the test that caused them; the pool has its own tests.
     WARM_SANDBOXES: '0',
     // Every test is a new visitor from the same address; the limits have their own tests.

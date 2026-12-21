@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleD
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
 import { SandboxLifecycle } from '../sandbox/sandbox-lifecycle.js';
-import { capabilityFromHost, downstreamResponseHeaders, isOriginFormTarget, newCapability, upstreamRequestHeaders } from './preview-host.js';
+import { capabilityFromHost, downstreamResponseHeaders, frameAncestorsPolicy, isOriginFormTarget, newCapability, upstreamRequestHeaders } from './preview-host.js';
 import { checkedEndpoint, PreviewTargets } from './preview-targets.js';
 
 export interface PreviewSession {
@@ -23,6 +23,8 @@ interface Grant {
   sessionHash: Buffer;
   createdAt: number;
   expiresAt: number;
+  /** When the database last said that the session, the account and the chat are still good. */
+  confirmedAt: number;
   /** Every request and socket open under this capability, so all of it can be cut at once. */
   open: Set<{ destroy(): void }>;
   checked: { at: number; result: Promise<Authorization> } | undefined;
@@ -36,7 +38,6 @@ type Authorization = { sandboxId: string | null } | 'refused' | 'unknown';
 const LIFETIME_MS = 10 * 60 * 1000;
 /** Asking again extends the same capability, so an open preview is not reloaded; after this long a new one is made. */
 const MAX_AGE_MS = 60 * 60 * 1000;
-const MAX_GRANTS = 2000;
 const MAX_OPEN_PER_GRANT = 64;
 /** How long the sandbox has to accept a connection and start answering. */
 const UPSTREAM_TIMEOUT_MS = 30_000;
@@ -78,6 +79,15 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
   authorizationCacheMs = 2000;
   /** How long a sandbox's published address is reused before the sandbox server is asked again. */
   targetCacheMs = 5000;
+  /**
+   * How long what is open under a capability may stay open without the database confirming it.
+   * A database that cannot be asked must not keep a signed-out session's sockets alive.
+   */
+  unconfirmedGraceMs = 10_000;
+  /** Capabilities one account may hold at once: one per chat it has a preview open for. */
+  maxGrantsPerUser = 20;
+  /** Capabilities held at once by everyone together. */
+  maxGrants = 2000;
 
   private readonly logger = new Logger(PreviewGateway.name);
   private readonly grants = new Map<string, Grant>();
@@ -169,8 +179,9 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       grant = undefined;
     }
     if (grant === undefined) {
-      this.makeRoom(now);
-      grant = { ...owner, capability: newCapability(), createdAt: now, expiresAt: 0, open: new Set(), checked: undefined, target: undefined };
+      this.makeRoom(now, owner.userId);
+      // The caller has just checked the session and the chat.
+      grant = { ...owner, capability: newCapability(), createdAt: now, expiresAt: 0, confirmedAt: now, open: new Set(), checked: undefined, target: undefined };
       this.grants.set(grant.capability, grant);
     }
     grant.expiresAt = now + LIFETIME_MS;
@@ -188,11 +199,25 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
     grant.open.clear();
   }
 
-  /** Keeps the table bounded: expired entries go first, then the one closest to expiring. */
-  private makeRoom(now: number): void {
-    if (this.grants.size < MAX_GRANTS) return;
+  /** Closes what is open under a capability and keeps the capability. */
+  private closeOpen(grant: Grant): void {
+    for (const item of [...grant.open]) item.destroy();
+    grant.open.clear();
+  }
+
+  /**
+   * Keeps the table bounded, at the expense of whoever is asking: expired entries go first,
+   * then the asking account's own, the one closest to expiring first. Another account's
+   * capability is only taken when the table is full and the asking account holds none.
+   */
+  private makeRoom(now: number, userId: string): void {
     for (const grant of [...this.grants.values()]) if (grant.expiresAt <= now) this.revoke(grant);
-    while (this.grants.size >= MAX_GRANTS) {
+    const own = [...this.grants.values()].filter((grant) => grant.userId === userId).sort((one, other) => one.expiresAt - other.expiresAt);
+    while (own.length > 0 && (own.length >= this.maxGrantsPerUser || this.grants.size >= this.maxGrants)) {
+      const soonest = own.shift();
+      if (soonest !== undefined) this.revoke(soonest);
+    }
+    while (this.grants.size >= this.maxGrants) {
       let oldest: Grant | undefined;
       for (const grant of this.grants.values()) if (oldest === undefined || grant.expiresAt < oldest.expiresAt) oldest = grant;
       if (oldest === undefined) return;
@@ -202,7 +227,9 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
 
   /**
    * A WebSocket is authorized when it is opened and then stays open, so capabilities with
-   * anything open are checked again here; expired ones are closed.
+   * anything open are checked again here; expired ones are closed. What the database has not
+   * confirmed for `unconfirmedGraceMs` is closed as well, whether it answered with an error
+   * or not at all: the capability stays, and serves again once the database can be asked.
    */
   private recheck(): void {
     const now = Date.now();
@@ -210,6 +237,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       if (grant.expiresAt <= now) {
         this.revoke(grant);
       } else if (grant.open.size > 0) {
+        if (now - grant.confirmedAt > this.unconfirmedGraceMs) this.closeOpen(grant);
         void this.authorize(grant).then((answer) => {
           if (answer === 'refused') this.revoke(grant);
         }, ignore);
@@ -252,6 +280,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       );
     grant.checked = { at: now, result };
     void result.then((answer) => {
+      if (typeof answer === 'object') grant.confirmedAt = Date.now();
       // A failed lookup is not remembered: the next request asks again.
       if (answer === 'unknown' && grant.checked?.result === result) grant.checked = undefined;
     });
@@ -302,6 +331,12 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       else this.refuse(response, admitted);
       return;
     }
+    // A service worker would go on answering for this host name from the browser, after the
+    // capability, the session or the chat has ended. A preview does not get one.
+    if (request.headers['service-worker'] !== undefined) {
+      this.refuse(response, 403);
+      return;
+    }
     const { grant, target } = admitted;
     const capabilityHost = (request.headers.host ?? '').toLowerCase();
     const upstreamHost = `${target.host}:${String(target.port)}`;
@@ -349,7 +384,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
         response.destroy();
       });
       try {
-        response.writeHead(answer.statusCode ?? 502, downstreamResponseHeaders(answer.headers, upstreamHost, origin));
+        response.writeHead(answer.statusCode ?? 502, downstreamResponseHeaders(answer.headers, upstreamHost, origin, this.config.webOrigins));
       } catch {
         // A header the sandbox sent cannot be passed on.
         response.destroy();
@@ -426,7 +461,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       upgraded.on('close', () => {
         socket.destroy();
       });
-      const headers: OutgoingHttpHeaders = { ...downstreamResponseHeaders(answer.headers, upstreamHost, origin), connection: 'Upgrade', upgrade: 'websocket' };
+      const headers: OutgoingHttpHeaders = { ...downstreamResponseHeaders(answer.headers, upstreamHost, origin, this.config.webOrigins), connection: 'Upgrade', upgrade: 'websocket' };
       const lines = ['HTTP/1.1 101 Switching Protocols'];
       for (const [name, value] of Object.entries(headers)) {
         for (const one of Array.isArray(value) ? value : [value]) if (one !== undefined) lines.push(`${name}: ${String(one)}`);
@@ -446,7 +481,14 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       response.destroy();
       return;
     }
-    response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', connection: 'close' });
+    response.writeHead(status, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'content-security-policy': `default-src 'none'; ${frameAncestorsPolicy(this.config.webOrigins)}`,
+      connection: 'close',
+    });
     response.end(STATUS_CODES[status] ?? '');
   }
 
@@ -461,7 +503,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+      'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; ${frameAncestorsPolicy(this.config.webOrigins)}`,
     });
     response.end(NOT_SERVING_PAGE);
   }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Controller, HttpCode, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Header, HttpCode, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentPrincipal, type Principal, PrincipalGuard, SESSION_COOKIE } from '../auth/principal.js';
 import { ChatsService } from '../chats/chats.service.js';
@@ -34,6 +34,8 @@ export class PreviewController {
    */
   @Post('preview-session')
   @HttpCode(200)
+  // The answer is the capability: no cache, of the browser or in between, keeps a copy.
+  @Header('Cache-Control', 'no-store')
   async open(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string, @Req() request: Request): Promise<PreviewSession> {
     this.limiter.take(`preview-session:${principal.userId}`, 120, 60);
     const chat = await this.chats.get(principal, chatId);

@@ -107,6 +107,19 @@ describe('the preview gateway', () => {
         response.writeHead(302, { location: 'https://example.com/elsewhere' }).end();
       } else if (request.url === '/cookie') {
         response.writeHead(200, { 'set-cookie': [`a=b; Domain=${BASE_DOMAIN}; Path=/`], 'strict-transport-security': 'max-age=1000' }).end('cookie');
+      } else if (request.url === '/framing') {
+        response
+          .writeHead(200, {
+            'content-type': 'text/html',
+            'x-frame-options': 'DENY',
+            'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+            'cross-origin-resource-policy': 'cross-origin',
+            'access-control-allow-origin': request.headers.origin ?? '*',
+          })
+          .end('<h1>framed</h1>');
+      } else if (request.url === '/untyped') {
+        // A development server that types a script badly: the browser is left to make of it what it would without the gateway.
+        response.writeHead(200, { 'content-type': 'text/plain' }).end('console.log("untyped")');
       } else if (request.url === '/echo') {
         response.writeHead(200, { 'content-type': 'application/octet-stream' });
         request.pipe(response);
@@ -242,6 +255,108 @@ describe('the preview gateway', () => {
     const cookie = await ask(host, '/cookie');
     expect(cookie.headers['set-cookie']).toEqual(['a=b; Path=/']);
     expect(cookie.headers['strict-transport-security']).toBeUndefined();
+  });
+
+  it('lets the application, and only it, frame a preview, and says so on its own pages too', async () => {
+    const { host } = await served();
+    const framedByApp = `frame-ancestors ${config.webOrigins.join(' ')}`;
+    expect(config.webOrigins).toEqual([expect.stringMatching(/^http:\/\/localhost:\d+$/)]);
+
+    // A page that forbids framing, as a framework's defaults may: the gateway's word replaces the sandbox's.
+    const framed = await ask(host, '/framing', { headers: { origin: `http://${host}` } });
+    expect(framed.status).toBe(200);
+    expect(framed.headers['x-frame-options']).toBeUndefined();
+    // Two policies: the page's own, less its word on framing, and the gateway's, which the browser intersects with it.
+    expect(framed.headers['content-security-policy']).toBe(`default-src 'self', ${framedByApp}`);
+    expect(framed.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(framed.headers['referrer-policy']).toBe('no-referrer');
+    // The sandbox repeated the origin it was shown, which is its own address: the browser gets the preview's origin back.
+    expect(framed.headers['access-control-allow-origin']).toBe(`http://${host}`);
+    expect(JSON.stringify(framed.headers)).not.toContain(sandboxHost);
+
+    // A page that says nothing about framing gets the same.
+    const plain = await ask(host);
+    expect(plain.headers['content-security-policy']).toBe(framedByApp);
+    expect(plain.headers['cross-origin-resource-policy']).toBe('same-origin');
+    // `nosniff` is not forced on what the sandbox serves: a badly typed script of a development server still runs.
+    const untyped = await ask(host, '/untyped');
+    expect([untyped.status, untyped.headers['content-type'], untyped.headers['x-content-type-options']]).toEqual([200, 'text/plain', undefined]);
+
+    // The gateway's own pages are typed strictly, cached nowhere, run nothing and are framed by the application only.
+    const refused = await ask(`${'0'.repeat(40)}.${BASE_DOMAIN}`);
+    expect(refused.status).toBe(404);
+    expect(refused.headers['x-content-type-options']).toBe('nosniff');
+    expect(refused.headers['cache-control']).toBe('no-store');
+    expect(refused.headers['content-security-policy']).toBe(`default-src 'none'; ${framedByApp}`);
+    const user = await TestUser.signIn(api.url);
+    const idle = await ask(hostOf(await openPreview(user, (await user.createChat()).id)));
+    expect(idle.status).toBe(503);
+    expect(idle.headers['x-content-type-options']).toBe('nosniff');
+    expect(idle.headers['content-security-policy']).toBe(`default-src 'none'; style-src 'unsafe-inline'; ${framedByApp}`);
+  });
+
+  it('gives a preview no service worker, which would outlive the capability in the browser', async () => {
+    const { host } = await served();
+    const script = await ask(host, '/assets/app.js?v=1', { headers: { 'service-worker': 'script' } });
+    expect([script.status, script.body]).toEqual([403, 'Forbidden']);
+    expect(seen).toEqual([]);
+    expect((await ask(host, '/assets/app.js?v=1')).status).toBe(200);
+  });
+
+  it('answers with the capability in a response that no cache may keep', async () => {
+    const user = await TestUser.signIn(api.url);
+    const response = await user.request('POST', `/chats/${(await user.createChat()).id}/preview-session`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(((await response.json()) as PreviewSession).url).toMatch(/^http:\/\/[0-9a-f]{40}\./);
+  });
+
+  it('refuses to start with previews on the site of the application', () => {
+    expect(() => testConfig({ PREVIEW_BASE_DOMAIN: 'localhost' })).toThrow(/PREVIEW_BASE_DOMAIN/);
+    expect(() => testConfig({ WEB_ORIGIN: 'https://app.example.com', PREVIEW_BASE_DOMAIN: 'preview.example.com' })).toThrow(/PREVIEW_BASE_DOMAIN.*separate registrable domain/);
+    expect(() => testConfig({ WEB_ORIGIN: 'https://app.example.com', PREVIEW_BASE_DOMAIN: 'app.example.com' })).toThrow(/PREVIEW_BASE_DOMAIN/);
+    expect(() => testConfig({ WEB_ORIGIN: 'https://app.acme.co.uk', PREVIEW_BASE_DOMAIN: 'acme-previews.co.uk' })).toThrow(/public suffix/);
+    expect(testConfig({ WEB_ORIGIN: 'https://app.acme.co.uk', PREVIEW_BASE_DOMAIN: 'acme-previews.co.uk', PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX: 'true' }).preview.baseDomain).toBe('acme-previews.co.uk');
+    expect(testConfig({ WEB_ORIGIN: 'https://app.example.com', PREVIEW_BASE_DOMAIN: 'previews.example.net' }).preview.baseDomain).toBe('previews.example.net');
+    // The local default: `localhost` and `preview.localhost` are different sites.
+    expect(testConfig().preview.baseDomain).toBe(BASE_DOMAIN);
+  });
+
+  it("makes room among the asking account's own previews, never at another account's expense while it has any", async () => {
+    const table = (gateway as unknown as { grants: Map<string, unknown> }).grants;
+    const bob = await served();
+    const alice = await TestUser.signIn(api.url);
+    const openAnother = async (): Promise<string> => {
+      const chatId = (await alice.createChat()).id;
+      published.set(`stand-in-${chatId}`, sandboxHost);
+      await api.database.query('update chats set sandbox_id = $2 where id = $1', [chatId, `stand-in-${chatId}`]);
+      return hostOf(await openPreview(alice, chatId));
+    };
+    const statuses = (hosts: string[]): Promise<number[]> => Promise.all(hosts.map(async (host) => (await ask(host)).status));
+    gateway.maxGrantsPerUser = 3;
+    try {
+      const hosts = [await openAnother(), await openAnother(), await openAnother()];
+      expect(await statuses([...hosts, bob.host])).toEqual([200, 200, 200, 200]);
+      // A fourth: her own oldest goes, and nobody else's.
+      hosts.push(await openAnother());
+      expect(await statuses([...hosts, bob.host])).toEqual([404, 200, 200, 200, 200]);
+      // However many she asks for, she holds three and the other account keeps its one.
+      for (let more = 0; more < 5; more += 1) hosts.push(await openAnother());
+      expect(await statuses([...hosts, bob.host])).toEqual([404, 404, 404, 404, 404, 404, 200, 200, 200, 200]);
+
+      // The table as a whole is full: she still pays with her own.
+      gateway.maxGrants = table.size;
+      hosts.push(await openAnother());
+      expect(await statuses([...hosts.slice(-4), bob.host])).toEqual([404, 200, 200, 200, 200]);
+      expect(table.size).toBeLessThanOrEqual(gateway.maxGrants);
+      // Only an account that holds nothing takes somebody else's, the one closest to its end.
+      const carol = await served();
+      expect((await ask(carol.host)).status).toBe(200);
+      expect(table.size).toBeLessThanOrEqual(gateway.maxGrants);
+    } finally {
+      gateway.maxGrantsPerUser = 20;
+      gateway.maxGrants = 2000;
+    }
   });
 
   it('answers 404, with nothing else, to an unknown, malformed or foreign host', async () => {
@@ -397,6 +512,100 @@ describe('the preview gateway', () => {
     });
     await user.request('POST', '/session/sign-out');
     await until(() => closed, 5000);
+  });
+
+  it('closes an open WebSocket and refuses new requests within three seconds of a sign-out, as the product is configured', async () => {
+    const { user, host } = await served();
+    gateway.authorizationCacheMs = 2000;
+    try {
+      const socket = new WebSocket(`ws://127.0.0.1:${String(gateway.port)}/hmr`, { headers: { host } });
+      await new Promise<void>((resolve, reject) => {
+        socket.once('open', resolve);
+        socket.once('error', reject);
+      });
+      let closedAfter: number | undefined;
+      // The answer that will be reused for the next two seconds is taken now, at the worst moment.
+      expect((await ask(host)).status).toBe(200);
+      expect((await user.request('POST', '/session/sign-out')).status).toBe(204);
+      const started = Date.now();
+      socket.once('close', () => {
+        closedAfter = Date.now() - started;
+      });
+      await until(async () => (await ask(host)).status === 404, 5000);
+      const refusedAfter = Date.now() - started;
+      await until(() => closedAfter !== undefined, 5000);
+      // The reused answer (2 s) and the sweep of open sockets (1 s) bound both.
+      expect(refusedAfter).toBeLessThan(3500);
+      expect(closedAfter).toBeLessThan(3500);
+      // And it stays refused, for a request and for a new socket.
+      expect((await ask(host)).status).toBe(404);
+      const again = new WebSocket(`ws://127.0.0.1:${String(gateway.port)}/hmr`, { headers: { host } });
+      const status = await new Promise<number>((resolve) => {
+        again.once('unexpected-response', (_request, response) => {
+          resolve(response.statusCode ?? 0);
+        });
+        again.once('open', () => {
+          resolve(101);
+        });
+        again.once('error', ignoreError);
+      });
+      expect(status).toBe(404);
+    } finally {
+      gateway.authorizationCacheMs = 0;
+    }
+  });
+
+  it('does not let an unreachable database keep an open WebSocket alive, and serves again once it answers', async () => {
+    const { user, host } = await served();
+    const socket = new WebSocket(`ws://127.0.0.1:${String(gateway.port)}/hmr`, { headers: { host } });
+    await new Promise<void>((resolve, reject) => {
+      socket.once('open', resolve);
+      socket.once('error', reject);
+    });
+    let closed = false;
+    socket.once('close', () => {
+      closed = true;
+    });
+    const real = api.database.query.bind(api.database);
+    const isAuthorization = (sql: unknown): boolean => typeof sql === 'string' && sql.includes('from auth_sessions') && sql.includes('chats.sandbox_id');
+    let outage: 'hangs' | 'fails' = 'hangs';
+    let asked = 0;
+    const query = vi.spyOn(api.database, 'query').mockImplementation(((sql: string, values?: unknown[]) => {
+      if (!isAuthorization(sql)) return real(sql, values);
+      asked += 1;
+      // A database that is down does not always say so: the connection may simply not answer.
+      return outage === 'hangs' ? new Promise(() => undefined) : Promise.reject(new Error('the database is unreachable'));
+    }));
+    gateway.unconfirmedGraceMs = 1500;
+    try {
+      const started = Date.now();
+      await until(() => closed, 6000);
+      expect(Date.now() - started).toBeGreaterThan(1000);
+      expect(Date.now() - started).toBeLessThan(4500);
+      expect(asked).toBeGreaterThan(0);
+
+      // Nothing is served while the database cannot say, and nothing new is opened.
+      outage = 'fails';
+      expect((await ask(host)).status).toBe(503);
+      const during = new WebSocket(`ws://127.0.0.1:${String(gateway.port)}/hmr`, { headers: { host } });
+      const status = await new Promise<number>((resolve) => {
+        during.once('unexpected-response', (_request, response) => {
+          resolve(response.statusCode ?? 0);
+        });
+        during.once('open', () => {
+          resolve(101);
+        });
+        during.once('error', ignoreError);
+      });
+      expect(status).toBe(503);
+    } finally {
+      query.mockRestore();
+      gateway.unconfirmedGraceMs = 10_000;
+    }
+    // The capability was kept: the same address serves again, without the page asking for a new one.
+    expect((await ask(host)).status).toBe(200);
+    await user.request('POST', '/session/sign-out');
+    expect((await ask(host)).status).toBe(404);
   });
 
   it('connects only to a port on the address sandboxes are published on', async () => {

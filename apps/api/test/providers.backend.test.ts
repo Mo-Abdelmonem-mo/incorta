@@ -6,9 +6,10 @@ import { MODELS } from '../src/agents/catalog.js';
 import { Sessions } from '../src/auth/principal.js';
 import { RateLimiter } from '../src/common/rate-limiter.js';
 import type { AppConfig } from '../src/config/app-config.js';
+import { RekeyUnreadableError, rekeyCredentials } from '../src/providers/credential-rekey.js';
 import { ProviderRegistry, type ProvidersView, type ProviderStatus } from '../src/providers/provider-registry.js';
 import type { ProviderDestinations } from '../src/turns/provider-destination.js';
-import { resetTestData, startApi, TEST_API_KEY, type TestApi, testConfig, TestUser } from './support/backend.js';
+import { resetTestData, startApi, TEST_API_KEY, type TestApi, testConfig, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
 
 const ADMIN_EMAIL = 'providers-admin@example.test';
@@ -121,6 +122,7 @@ describe('providers and API keys', () => {
   let adminId: string;
   let user: TestUser;
   let registry: ProviderRegistry;
+  const runner = new ScriptedRunner();
   /** Every response body an administrator or anyone else was sent. */
   let responses = '';
 
@@ -163,7 +165,7 @@ describe('providers and API keys', () => {
     provider.redirectTo = await elsewhere.start();
     destinations = { mode: 'stand-in', origins: { anthropic: origin, openai: origin } };
     await resetTestData(config);
-    api = await startApi(config, new ScriptedRunner(), 0, destinations);
+    api = await startApi(config, runner, 0, destinations);
     registry = api.app.get(ProviderRegistry);
     await clearProviders();
     await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
@@ -377,11 +379,21 @@ describe('providers and API keys', () => {
     );
     await registry.reload();
     const copied = await statusOf('anthropic');
-    // It counts as having no stored credential: the environment key stays in effect.
-    expect(copied.credential).toMatchObject({ source: 'environment', stored: null, problem: 'undecryptable' });
-    expect(registry.apiKey('anthropic')).toBe(TEST_API_KEY);
+    // Fail closed: a stored credential that cannot be read leaves the provider with no key. The
+    // environment key is there and is not used in its place.
+    expect(copied.credential).toMatchObject({ source: 'none', environmentPresent: true, stored: null, problem: 'undecryptable' });
+    expect(registry.apiKey('anthropic')).toBeUndefined();
+    expect(registry.credential('anthropic')).toBeUndefined();
+    expect(await outcome('POST', '/admin/providers/anthropic/test')).toBe('409 provider_has_no_credential');
+    const agents = await admin.json<Array<{ models: Array<{ provider: string; available: boolean }> }>>('GET', '/agents');
+    const anthropicModels = agents.flatMap((agent) => agent.models).filter((model) => model.provider === 'Anthropic');
+    expect(anthropicModels.length).toBeGreaterThan(0);
+    expect(anthropicModels.every((model) => !model.available)).toBe(true);
     expect(registry.apiKey('openai')).toBe(SECOND_KEY);
-    await api.database.query(`delete from provider_credentials where provider_id = 'anthropic'`);
+    // Revoking the unreadable credential is the administrator's way back to the environment key.
+    await call('DELETE', '/admin/providers/anthropic/credential');
+    expect((await statusOf('anthropic')).credential).toMatchObject({ source: 'environment', stored: null, problem: null });
+    expect(registry.apiKey('anthropic')).toBe(TEST_API_KEY);
 
     for (const column of ['ciphertext', 'nonce', 'auth_tag']) {
       await api.database.query(`update provider_credentials set ${column} = set_byte(${column}, 0, get_byte(${column}, 0) # 1) where provider_id = 'openai' and revoked_at is null`);
@@ -460,6 +472,70 @@ describe('providers and API keys', () => {
     expect((await audited('provider_credential_revoked')).map((row) => [row.target, row.detail])).toContainEqual(['anthropic', { fingerprint: print }]);
   });
 
+  it('stops the turns running on a key before the key that replaces it takes effect, and leaves other providers alone', async () => {
+    await call('PUT', '/admin/providers/anthropic/credential', { apiKey: FIRST_KEY });
+    const turnOf = async (chatId: string): Promise<unknown> =>
+      (await api.database.query('select status, error_code as code from turns where chat_id = $1', [chatId])).rows[0];
+    const hold = async (): Promise<{ chatId: string; keyWhenStopped: () => unknown }> => {
+      runner.holding = 0;
+      const chat = await user.createChat();
+      await user.send(chat.id, 'hold');
+      await until(() => runner.holding === 1);
+      const run = runner.runs.at(-1);
+      expect(run?.apiKey).toBe(FIRST_KEY);
+      let seen: unknown = 'not stopped';
+      run?.abortSignal.addEventListener('abort', () => {
+        seen = registry.apiKey('anthropic');
+      });
+      return { chatId: chat.id, keyWhenStopped: () => seen };
+    };
+
+    const first = await hold();
+    // Another provider's key changing is none of this turn's business.
+    await call('PUT', '/admin/providers/openai/credential', { apiKey: OTHER_KEY });
+    expect(await turnOf(first.chatId)).toEqual({ status: 'running', code: null });
+
+    await call('PUT', '/admin/providers/anthropic/credential', { apiKey: SECOND_KEY });
+    // By the time the change is answered the turn is over (the runner takes a sandbox's credential away
+    // when its run ends), and while it was being stopped no key at all was in effect: not the old one, not yet the new one.
+    expect(await turnOf(first.chatId)).toEqual({ status: 'cancelled', code: 'provider_key_withdrawn' });
+    expect(first.keyWhenStopped()).toBeUndefined();
+    expect(registry.apiKey('anthropic')).toBe(SECOND_KEY);
+
+    // The same when the key is revoked, the provider is switched off, or it is removed.
+    await call('PUT', '/admin/providers/anthropic/credential', { apiKey: FIRST_KEY });
+    const second = await hold();
+    await call('DELETE', '/admin/providers/anthropic/credential');
+    expect(await turnOf(second.chatId)).toEqual({ status: 'cancelled', code: 'provider_key_withdrawn' });
+    expect(second.keyWhenStopped()).toBeUndefined();
+    expect(registry.apiKey('anthropic')).toBe(TEST_API_KEY);
+
+    await call('PUT', '/admin/providers/anthropic/credential', { apiKey: FIRST_KEY });
+    const third = await hold();
+    await call('PUT', '/admin/providers/anthropic', { enabled: false });
+    expect(await turnOf(third.chatId)).toEqual({ status: 'cancelled', code: 'provider_key_withdrawn' });
+    await call('PUT', '/admin/providers/anthropic', { enabled: true });
+    await call('DELETE', '/admin/providers/anthropic/credential');
+    await call('DELETE', '/admin/providers/openai/credential');
+    runner.holding = 0;
+  });
+
+  it('withdraws every key when the stored state cannot be read, instead of going on with a copy that may be out of date', async () => {
+    expect(registry.apiKey('anthropic')).toBe(TEST_API_KEY);
+    await api.database.query('alter table provider_configs rename to provider_configs_away');
+    registry.retryMs = 200;
+    try {
+      await expect(registry.reload()).rejects.toThrow();
+      await expect(registry.reload()).rejects.toThrow();
+      expect(registry.apiKey('anthropic')).toBeUndefined();
+      expect(registry.apiKey('openai')).toBeUndefined();
+    } finally {
+      await api.database.query('alter table provider_configs_away rename to provider_configs');
+    }
+    // Nobody asks again: once the state can be read, the registry finds out by itself.
+    await until(() => registry.apiKey('anthropic') === TEST_API_KEY);
+  });
+
   it('limits how often one administrator can make the API call a provider', async () => {
     api.app.get(RateLimiter).forget(`provider-probe:${adminId}`);
     provider.seen.length = 0;
@@ -489,7 +565,7 @@ describe('providers and API keys', () => {
     }
   });
 
-  it('without the host key stores nothing and keeps environment keys working; with another host key reads nothing', async () => {
+  it('without the host key, or with another one, a provider with a stored credential has no key at all, and one without still runs on the environment key', async () => {
     await call('PUT', '/admin/providers/anthropic/credential', { apiKey: FIRST_KEY });
 
     const keyless = await startApi(testConfig({ CREDENTIAL_MASTER_KEY: '', RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: '100000' }), new ScriptedRunner(), 0, destinations);
@@ -498,8 +574,8 @@ describe('providers and API keys', () => {
       const view = await keylessAdmin.json<ProvidersView>('GET', '/admin/providers');
       responses += JSON.stringify(view);
       expect(view.storageAvailable).toBe(false);
-      expect(view.providers.find((entry) => entry.id === 'anthropic')?.credential).toMatchObject({ source: 'environment', stored: null, problem: 'master_key_missing' });
-      expect(keyless.app.get(ProviderRegistry).apiKey('anthropic')).toBe(TEST_API_KEY);
+      expect(view.providers.find((entry) => entry.id === 'anthropic')?.credential).toMatchObject({ source: 'none', environmentPresent: true, stored: null, problem: 'master_key_missing' });
+      expect(keyless.app.get(ProviderRegistry).apiKey('anthropic')).toBeUndefined();
       const refused = await keylessAdmin.request('PUT', '/admin/providers/openai/credential', { apiKey: OTHER_KEY });
       const text = await refused.text();
       responses += text;
@@ -515,13 +591,63 @@ describe('providers and API keys', () => {
     try {
       const view = await (await signInAdmin(rekeyed.url)).json<ProvidersView>('GET', '/admin/providers');
       responses += JSON.stringify(view);
-      expect(view.providers.find((entry) => entry.id === 'anthropic')?.credential).toMatchObject({ source: 'environment', stored: null, problem: 'undecryptable' });
-      expect(rekeyed.app.get(ProviderRegistry).apiKey('anthropic')).toBe(TEST_API_KEY);
+      expect(view.providers.find((entry) => entry.id === 'anthropic')?.credential).toMatchObject({ source: 'none', environmentPresent: true, stored: null, problem: 'undecryptable' });
+      expect(rekeyed.app.get(ProviderRegistry).apiKey('anthropic')).toBeUndefined();
       responses += rekeyed.logs.join('\n');
     } finally {
       await rekeyed.close();
     }
     // The first application still reads it with the right key.
+    expect(registry.apiKey('anthropic')).toBe(FIRST_KEY);
+  });
+
+  it('moves stored credentials to a new host key, all or none, and the old key then reads nothing', async () => {
+    await call('PUT', '/admin/providers/anthropic/credential', { apiKey: FIRST_KEY });
+    await call('PUT', '/admin/providers/openai/credential', { apiKey: SECOND_KEY });
+    const config = testConfig();
+    const current = config.credentialMasterKey;
+    if (current === undefined) throw new Error('the test configuration has a master key');
+    const nextText = Buffer.from('canary-next-key-0123456789abcdef', 'utf8').toString('base64');
+    const next = Buffer.from(nextText, 'base64');
+    const wrong = Buffer.from('canary-wrong-key-123456789abcdef', 'utf8');
+    const stored = async (): Promise<string> =>
+      JSON.stringify((await api.database.query(`select id, encode(ciphertext, 'hex') as c, encode(nonce, 'hex') as n, fingerprint from provider_credentials where revoked_at is null order by id`)).rows);
+    const before = await stored();
+
+    // A key that reads nothing stops the run before anything is written.
+    await expect(api.database.transaction((client) => rekeyCredentials(client, wrong, next))).rejects.toBeInstanceOf(RekeyUnreadableError);
+    expect(await stored()).toBe(before);
+
+    // One unreadable row among readable ones: none is moved.
+    await api.database.query(`update provider_credentials set auth_tag = set_byte(auth_tag, 0, get_byte(auth_tag, 0) # 1) where provider_id = 'openai' and revoked_at is null`);
+    const failure = await api.database.transaction((client) => rekeyCredentials(client, current, next)).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RekeyUnreadableError);
+    expect((failure as Error).message).not.toContain(SECOND_KEY);
+    await api.database.query(`update provider_credentials set auth_tag = set_byte(auth_tag, 0, get_byte(auth_tag, 0) # 1) where provider_id = 'openai' and revoked_at is null`);
+    expect(await stored()).toBe(before);
+
+    expect(await api.database.transaction((client) => rekeyCredentials(client, current, next))).toEqual({ rekeyed: 2, alreadyCurrent: 0 });
+    expect(await api.database.transaction((client) => rekeyCredentials(client, current, next))).toEqual({ rekeyed: 0, alreadyCurrent: 2 });
+    expect(await stored()).not.toBe(before);
+
+    // The application on the old key now has no key for either provider; on the new key it has both.
+    await registry.reload();
+    expect(registry.apiKey('anthropic')).toBeUndefined();
+    expect(registry.apiKey('openai')).toBeUndefined();
+    const rekeyed = await startApi(testConfig({ CREDENTIAL_MASTER_KEY: nextText, RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: '100000' }), new ScriptedRunner(), 0, destinations);
+    try {
+      expect(rekeyed.app.get(ProviderRegistry).apiKey('anthropic')).toBe(FIRST_KEY);
+      expect(rekeyed.app.get(ProviderRegistry).apiKey('openai')).toBe(SECOND_KEY);
+      const view = await (await signInAdmin(rekeyed.url)).json<ProvidersView>('GET', '/admin/providers');
+      responses += JSON.stringify(view);
+      expect(view.providers.map((entry) => entry.credential.problem)).toEqual(view.providers.map(() => null));
+      responses += rekeyed.logs.join('\n');
+    } finally {
+      await rekeyed.close();
+    }
+    // Back, so the tests that follow read what they stored.
+    expect(await api.database.transaction((client) => rekeyCredentials(client, next, current))).toEqual({ rekeyed: 2, alreadyCurrent: 0 });
+    await registry.reload();
     expect(registry.apiKey('anthropic')).toBe(FIRST_KEY);
   });
 

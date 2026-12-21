@@ -426,6 +426,36 @@ describe('limits', () => {
       await api.close();
     }
   });
+
+  it('does not let one account hold every place: its next turn waits, another account still gets one', async () => {
+    const config = testConfig({ MAX_ACTIVE_TURNS: '4', MAX_ACTIVE_TURNS_PER_USER: '1' });
+    await resetTestData(config);
+    const runner = new ScriptedRunner();
+    const api = await startApi(config, runner);
+    try {
+      const [greedy, other] = await Promise.all([TestUser.signIn(api.url), TestUser.signIn(api.url)]);
+      const [a, b, c] = await Promise.all([greedy.createChat(), greedy.createChat(), other.createChat()]);
+      const held = await greedy.send(a.id, 'hold');
+      await until(() => runner.holding === 1);
+      const refused = await greedy.send(b.id, 'hello');
+      expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([429, 'too_many_own_turns']);
+      expect((await api.database.query('select 1 from turns where chat_id = $1', [b.id])).rowCount).toBe(0);
+
+      const allowed = await other.send(c.id, 'hello');
+      expect(allowed.status).toBe(200);
+      await readStream(allowed);
+
+      // Once its own turn is over, the first account may start another.
+      runner.release();
+      await readStream(held);
+      const next = await greedy.send(b.id, 'hello');
+      expect(next.status).toBe(200);
+      await readStream(next);
+    } finally {
+      runner.release();
+      await api.close();
+    }
+  });
 });
 
 describe('recovery', () => {

@@ -56,6 +56,11 @@ export class TurnEvents implements OnModuleInit, OnApplicationShutdown {
     this.client.destroy();
   }
 
+  /** Asks Redis for a sign of life on the connection that is already open. Fails at once while it is down. */
+  async ping(): Promise<void> {
+    await this.client.ping();
+  }
+
   private key(turnId: string): string {
     return `${this.prefix}turn:${turnId}:events`;
   }

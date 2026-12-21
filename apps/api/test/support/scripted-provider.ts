@@ -111,7 +111,7 @@ const isToolResult = (block: unknown): boolean => (block as { type?: unknown } |
  * A message as text, without the earlier conversation the application puts in front of a new
  * session's first message: a marker that an earlier message carried is not a marker of this one.
  */
-const ownText = (message: unknown): string => JSON.stringify(message).replace(/<conversation_so_far>.*?<\/conversation_so_far>/gs, '');
+const ownText = (message: unknown): string => JSON.stringify(message).replace(/<conversation_so_far_[0-9a-f]{16}>.*?<\/conversation_so_far_[0-9a-f]{16}>/gs, '');
 
 function buildStep(conversation: ReadonlyArray<unknown>, tools: unknown): number | undefined {
   const offered = new Set((Array.isArray(tools) ? tools : []).map((tool) => (tool as { name?: unknown } | null)?.name));

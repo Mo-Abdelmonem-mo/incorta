@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { MODELS, type ProviderId, PROVIDERS } from '../agents/catalog.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
@@ -35,7 +35,7 @@ export interface ProviderStatus {
 
 export interface ProvidersView {
   providers: ProviderStatus[];
-  /** False when the host has no master key: credentials cannot be stored, environment keys still work. */
+  /** False when the host has no master key: credentials cannot be stored; a provider with none stored still runs on its environment key. */
   storageAvailable: boolean;
 }
 
@@ -76,9 +76,13 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 /**
  * Which providers are in use and which key each one runs with.
  *
- * The key in effect is the credential an administrator stored, if there is one that decrypts,
- * and otherwise the key from the host environment, which stays the way a deployment is first
- * given a key. A disabled or removed provider has no key at all.
+ * The key in effect is the credential an administrator stored. Only a provider with no stored
+ * credential at all runs on the key from the host environment, which stays the way a deployment
+ * is first given a key. A stored credential that cannot be read (the host's master key is
+ * missing or is another one, or the row was altered) leaves the provider with no key: the
+ * environment key is not used in its place, because the administrator's decision was to run on
+ * the stored one. Revoking the unreadable credential, or storing a new one, ends that state.
+ * A disabled or removed provider has no key at all.
  *
  * Reads are synchronous, from a copy held in memory: it is decrypted once when the application
  * starts and again after every change. That is correct because the product runs a single API
@@ -86,22 +90,91 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * Until the first load has finished nothing is enabled and no key is handed out.
  */
 @Injectable()
-export class ProviderRegistry implements OnModuleInit {
+export class ProviderRegistry implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ProviderRegistry.name);
   private loaded: ReadonlyMap<ProviderId, Loaded> = new Map();
+  private keyWithdrawn: (providerId: ProviderId) => Promise<void> = () => Promise.resolve();
+  /** Set while the stored state could not be read: the next try. */
+  private retry: NodeJS.Timeout | undefined;
+  /** How long after a failed read the next one is tried. Doubles up to a minute. */
+  retryMs = 5_000;
+  private failedReads = 0;
 
   constructor(
     @Inject(Database) private readonly database: Database,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
+  onModuleDestroy(): void {
+    clearTimeout(this.retry);
+  }
+
   /** Awaited before any `onApplicationBootstrap`, so start-up recovery and the warm pool see the real state. */
   async onModuleInit(): Promise<void> {
     await this.reload();
   }
 
-  /** Reads the stored state again. Called at start-up and after every change to it. */
+  /** Who is told, and waited for, when the key a provider was running with stops being the one in effect. */
+  onKeyWithdrawn(listener: (providerId: ProviderId) => Promise<void>): void {
+    this.keyWithdrawn = listener;
+  }
+
+  /**
+   * Reads the stored state again. Called at start-up and after every change to it.
+   *
+   * A key that was in effect and no longer is (revoked, replaced, its provider disabled or
+   * removed) is withdrawn first: nothing is handed out for that provider while the work still
+   * running on the old key is stopped, and only then does the new state, with any new key, take
+   * effect. When the state cannot be read, every key is withdrawn: a copy that may hold a revoked
+   * key is not kept in use.
+   */
   async reload(): Promise<void> {
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    let next: Map<ProviderId, Loaded>;
+    try {
+      next = await this.read();
+    } catch (error) {
+      const before = this.loaded;
+      this.loaded = new Map();
+      await this.withdraw(PROVIDER_IDS.filter((id) => this.keyOf(before, id) !== undefined));
+      // Without keys nothing runs, so the state is read again by itself: an outage of a moment
+      // must not leave every provider off until somebody happens to change one.
+      const wait = Math.min(this.retryMs * 2 ** Math.min(this.failedReads, 10), 60_000);
+      this.failedReads += 1;
+      this.logger.error(`The stored provider state could not be read: no key is in use. Trying again in ${String(Math.ceil(wait / 1000))} s.`);
+      this.retry = setTimeout(() => {
+        this.reload().catch(() => undefined);
+      }, wait);
+      this.retry.unref();
+      throw error;
+    }
+    this.failedReads = 0;
+    const before = this.loaded;
+    const changed = PROVIDER_IDS.filter((id) => {
+      const old = this.keyOf(before, id);
+      return old !== undefined && old !== this.keyOf(next, id);
+    });
+    if (changed.length > 0) {
+      const between = new Map(before);
+      for (const id of changed) between.delete(id);
+      this.loaded = between;
+      await this.withdraw(changed);
+    }
+    this.loaded = next;
+  }
+
+  private async withdraw(providerIds: readonly ProviderId[]): Promise<void> {
+    await Promise.all(
+      providerIds.map((id) =>
+        this.keyWithdrawn(id).catch(() => {
+          this.logger.warn(`Work running on the withdrawn key of ${id} could not be confirmed stopped.`);
+        }),
+      ),
+    );
+  }
+
+  private async read(): Promise<Map<ProviderId, Loaded>> {
     const [configs, credentials] = await Promise.all([
       this.database.query<Pick<ConfigRow, 'providerId' | 'enabled' | 'removed'>>('select provider_id as "providerId", enabled, removed from provider_configs'),
       this.database.query<CredentialRow>(
@@ -124,15 +197,15 @@ export class ProviderRegistry implements OnModuleInit {
             entry.storedKey = openCredential(masterKey, id, row);
             entry.stored = { fingerprint: row.fingerprint, setAt: row.createdAt.toISOString(), setBy: row.createdBy };
           } catch {
-            // Wrong key, an altered row or a row moved from another provider: it counts as not stored.
+            // Wrong key, an altered row or a row moved from another provider.
             entry.problem = 'undecryptable';
           }
         }
-        if (entry.problem !== undefined) this.logger.warn(`The stored credential for ${id} is not in use: ${entry.problem}.`);
+        if (entry.problem !== undefined) this.logger.warn(`The stored credential for ${id} cannot be read (${entry.problem}): the provider has no key until it is revoked or replaced.`);
       }
       next.set(id, entry);
     }
-    this.loaded = next;
+    return next;
   }
 
   /** Whether turns may use this provider. False for a disabled, removed or unknown one. */
@@ -143,7 +216,15 @@ export class ProviderRegistry implements OnModuleInit {
 
   /** The key turns run with, or undefined when the provider is disabled, removed or has no credential. */
   apiKey(providerId: ProviderId): string | undefined {
-    return this.enabled(providerId) ? this.credential(providerId)?.apiKey : undefined;
+    return this.keyOf(this.loaded, providerId);
+  }
+
+  private keyOf(state: ReadonlyMap<ProviderId, Loaded>, providerId: ProviderId): string | undefined {
+    const entry = state.get(providerId);
+    if (entry === undefined || !entry.enabled || entry.removed) return undefined;
+    if (entry.storedKey !== undefined) return entry.storedKey;
+    // A stored credential exists and cannot be read: no key, never the environment's instead.
+    return entry.problem === undefined ? this.config.providers[providerId].apiKey : undefined;
   }
 
   /**
@@ -154,6 +235,8 @@ export class ProviderRegistry implements OnModuleInit {
     const entry = this.loaded.get(providerId);
     if (entry === undefined || entry.removed) return undefined;
     if (entry.storedKey !== undefined) return { apiKey: entry.storedKey, source: 'stored' };
+    // A stored credential exists and cannot be read: no key, never the environment's instead.
+    if (entry.problem !== undefined) return undefined;
     const fromEnvironment = this.config.providers[providerId].apiKey;
     return fromEnvironment === undefined ? undefined : { apiKey: fromEnvironment, source: 'environment' };
   }

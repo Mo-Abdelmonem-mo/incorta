@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AGENTS } from '../src/agents/catalog.js';
 import { Sessions } from '../src/auth/principal.js';
-import { hashPackage } from '../src/skills/skill-package.js';
+import { hashPackage, MAX_SKILL_BYTES } from '../src/skills/skill-package.js';
 import { SkillsService } from '../src/skills/skills.service.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
@@ -494,6 +495,77 @@ describe('skills', () => {
     const reserved = await admin.request('POST', '/admin/skills/import', { skillMd: skillMd('categories', 'Body.'), files: [], note: '' });
     expect([reserved.status, ((await reserved.json()) as { code: string }).code]).toEqual([422, 'skill_md_invalid']);
     expect((await admin.json<SkillsView>('GET', '/admin/skills')).skills.map((skill) => skill.name)).not.toEqual(expect.arrayContaining(['huge-skill', 'user-skill', 'categories']));
+  });
+
+  it('answers an upload it will not take before the body is sent, and closes the connection without waiting for it', async () => {
+    // The largest body the route reads, announced and then held back: the headers and a first few bytes are all that is sent.
+    const announced = 2 * MAX_SKILL_BYTES;
+    const firstBytes = '{"skillMd":"';
+    const heldBack = (cookie?: string): Promise<{ status: number; code: string; sent: number; closedByServer: boolean }> =>
+      new Promise((resolve, reject) => {
+        const target = new URL(`${api.url}/api/admin/skills/import`);
+        const upload = httpRequest({
+          host: target.hostname,
+          port: target.port,
+          path: target.pathname,
+          method: 'POST',
+          agent: false,
+          headers: { 'content-type': 'application/json', 'content-length': String(announced), ...(cookie === undefined ? {} : { cookie }) },
+        });
+        const timer = setTimeout(() => {
+          upload.destroy();
+          reject(new Error('No answer and no close while the body was held back.'));
+        }, 8000);
+        let answer: { status: number; code: string } | undefined;
+        // The server ends the connection under an unfinished upload, which the client reports as an error.
+        upload.on('error', () => undefined);
+        upload.on('response', (response) => {
+          let text = '';
+          response.setEncoding('utf8');
+          response.on('data', (part: string) => (text += part));
+          response.on('end', () => {
+            answer = { status: response.statusCode ?? 0, code: (JSON.parse(text) as { code: string }).code };
+          });
+        });
+        upload.on('close', () => {
+          clearTimeout(timer);
+          if (answer === undefined) reject(new Error('The connection closed without an answer.'));
+          // Nothing on this side closed it: the test only ever destroys the request when it gives up.
+          else resolve({ ...answer, sent: Buffer.byteLength(firstBytes), closedByServer: true });
+        });
+        upload.write(firstBytes);
+      });
+
+    expect(announced).toBeGreaterThanOrEqual(8 * 1024 * 1024);
+    expect(await heldBack()).toEqual({ status: 401, code: 'not_signed_in', sent: firstBytes.length, closedByServer: true });
+    expect(await heldBack('incorta_session=not-a-session')).toMatchObject({ status: 401, code: 'not_signed_in' });
+
+    // A regular user with a session of their own, made the way the test users are.
+    const token = randomBytes(32).toString('base64url');
+    const created = await api.database.query<{ id: string }>(
+      `insert into users (role, email, password_hash) values ('user', $1, 'no-password') returning id`, [`user-${randomUUID()}@example.test`]);
+    await api.database.query(`insert into auth_sessions (token_hash, user_id, expires_at) values ($1, $2, now() + interval '12 hours')`, [
+      createHash('sha256').update(token).digest(), created.rows[0]?.id]);
+    expect(await heldBack(`incorta_session=${token}`)).toMatchObject({ status: 403, code: 'admin_required' });
+    // Signed out, the same cookie is nobody's again.
+    await api.database.query('delete from auth_sessions where user_id = $1', [created.rows[0]?.id]);
+    expect(await heldBack(`incorta_session=${token}`)).toMatchObject({ status: 401, code: 'not_signed_in' });
+
+    // An administrator's body is still read: a small import is stored, whatever the case of the path.
+    const kept = await admin.request('POST', '/admin/skills/IMPORT', { skillMd: skillMd('after-refusals', 'Body.'), files: [], note: '' });
+    expect(kept.status).toBe(201);
+    // From another origin even an administrator is refused, as on every other route.
+    const foreign = await admin.request('POST', '/admin/skills/import', { skillMd: skillMd('foreign-origin', 'Body.'), files: [], note: '' }, { origin: 'https://elsewhere.example' });
+    expect([foreign.status, ((await foreign.json()) as { code: string }).code]).toEqual([403, 'origin_not_allowed']);
+    expect((await admin.json<SkillsView>('GET', '/admin/skills')).skills.map((skill) => skill.name)).not.toContain('foreign-origin');
+  });
+
+  it('keeps the small limit of every other route for a body nobody signed in for', async () => {
+    const large = JSON.stringify({ email: 'nobody@example.test', password: 'p'.repeat(300 * 1024) });
+    for (const path of ['/session/sign-in', '/admin/skills/resolve', '/admin/skills/import/extra']) {
+      const response = await fetch(`${api.url}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: large });
+      expect(`${path} ${response.status} ${await response.text()}`).toBe(`${path} 413 {"statusCode":413,"message":"request entity too large"}`);
+    }
   });
 
   describe('a skill the size of a real data package', () => {

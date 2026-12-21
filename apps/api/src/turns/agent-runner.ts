@@ -90,7 +90,7 @@ export interface AgentTurnOutcome {
 const UNAVAILABLE_STATUSES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504, 529]);
 
 export type AgentFailureKind =
-  /** The provider answered with an outage or overload status. Nothing was produced by a model. */
+  /** The provider answered with an outage or overload status. Whether a model produced anything before that is a separate question. */
   | 'provider_unavailable'
   /** The provider refused the request itself (a 4xx that is not a rate limit). */
   | 'provider_rejected'
@@ -113,6 +113,13 @@ export class AgentRunFailed extends Error {
      * differs. Undefined when it was not compared: that is not evidence of anything.
      */
     readonly workspaceUnchanged?: boolean,
+    /**
+     * True only when the agent's own event stream was watched for the whole attempt and carried
+     * nothing a model produces: no text, no reasoning, no tool call or result, no finished step
+     * with output. Undefined when it was not watched. Like the comparison above it is evidence
+     * for one thing only; neither is proof by itself.
+     */
+    readonly noModelOutput?: boolean,
   ) {
     super(providerStatus === undefined ? kind : `${kind} (${providerStatus})`);
     this.name = 'AgentRunFailed';

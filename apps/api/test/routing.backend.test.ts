@@ -46,6 +46,7 @@ interface Attempt {
   providerStatus?: number;
 }
 interface Usage {
+  errorCode: string | null;
   id: string;
   status: string;
   agentId: string;
@@ -98,12 +99,12 @@ describe('model routing and fallback', () => {
     return last;
   };
   /** Sends a message, reads the stream to its end and returns the text and the recorded turn. */
-  const run = async (who: TestUser, chatId: string, text: string): Promise<{ text: string; types: string[]; turn: Usage }> => {
+  const run = async (who: TestUser, chatId: string, text: string): Promise<{ text: string; types: string[]; chunks: unknown[]; turn: Usage }> => {
     const response = await who.send(chatId, text);
     if (response.status !== 200) throw new Error(`The turn was refused: ${response.status} ${await response.text()}`);
     const chunks = await readStream(response);
     await until(async () => (await lastUsage(who, chatId)).status !== 'running');
-    return { text: textOf(chunks), types: chunks.map((chunk) => chunk.type), turn: await lastUsage(who, chatId) };
+    return { text: textOf(chunks), types: chunks.map((chunk) => chunk.type), chunks, turn: await lastUsage(who, chatId) };
   };
   const abandoned = async (turnId: string): Promise<number> =>
     Number((await api.database.query<{ abandoned: string }>('select abandoned_microusd as abandoned from turns where id = $1', [turnId])).rows[0]?.abandoned);
@@ -386,16 +387,27 @@ describe('model routing and fallback', () => {
     expect(await refusal(await user.send(openai.id, 'hello'))).toEqual([409, 'provider_not_configured']);
   });
 
-  it('does not move on when it cannot show that the failed attempt left the workspace alone', async () => {
+  it('does not move on, and asks the user to continue, unless every piece of evidence says the failed attempt did nothing', async () => {
+    await admin.json('PUT', '/admin/routing/breaker', { failureThreshold: 10, cooldownSeconds: 60 });
     await setRoute('chat', { fallbacks: [CLAUDE_HAIKU], maxRetries: 1 });
     const chat = await user.createChat();
-    for (const script of ['dirty', 'unsure']) {
+    // dirty: the workspace differs. unsure: nothing was compared or watched. spoke: a quiet
+    // stream towards the browser and the same files, but the agent's own events show a model answered.
+    for (const script of ['dirty', 'unsure', 'spoke']) {
       runner.runs.length = 0;
-      const { turn, types } = await run(user, chat.id, `${script}:${SONNET}`);
+      const { turn, types, chunks } = await run(user, chat.id, `${script}:${SONNET}`);
       expect(runner.runs).toHaveLength(1);
-      expect([turn.status, turn.modelId, turn.requestedModelId]).toEqual(['failed', SONNET, null]);
+      expect([turn.status, turn.modelId, turn.requestedModelId, turn.errorCode]).toEqual(['failed', SONNET, null, 'continuation_required']);
       expect(types).toEqual(['start', 'error']);
+      expect(JSON.stringify(chunks)).toContain('Nothing was run again');
+      expect(turn.runtime?.attempts).toEqual([{ agentId: 'claude-code', modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 }]);
     }
+    // With all of it, and nowhere else to go, the user is told that nothing was changed.
+    await setRoute('chat', {});
+    runner.runs.length = 0;
+    const proven = await run(user, chat.id, `down:${SONNET}`);
+    expect([runner.runs.length, proven.turn.status, proven.turn.errorCode]).toEqual([1, 'failed', 'provider_unavailable']);
+    expect(runner.runs[0]?.verifyUnchanged).toBe(true);
   });
 
   it('moves to the fallback when the provider answers with an outage before anything was produced', async () => {
@@ -434,7 +446,7 @@ describe('model routing and fallback', () => {
     // An outage after the first word: the partial reply is kept and nothing is replayed.
     const partial = await run(user, chat.id, 'downafter');
     expect(runner.runs).toHaveLength(1);
-    expect([partial.turn.status, partial.text]).toEqual(['failed', 'partial ']);
+    expect([partial.turn.status, partial.text, partial.turn.errorCode]).toEqual(['failed', 'partial ', 'continuation_required']);
     expect(await abandoned(partial.turn.id)).toBe(0);
     const stored = await user.json<{ messages: Array<{ role: string; parts: Array<{ type: string; text?: string }> }> }>('GET', `/chats/${chat.id}`);
     expect(stored.messages.at(-1)?.parts.find((part) => part.type === 'text')?.text).toBe('partial ');

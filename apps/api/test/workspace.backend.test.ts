@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
@@ -103,6 +104,48 @@ describe('attachments and workspace access', () => {
     expect(await code(await upload(alice, chat.id, 'ninth.txt', 'text/plain', PNG))).toEqual([429, 'too_many_attachments']);
     const five = { message: { id: 'many', text: 'x', attachmentIds: Array.from({ length: 5 }, () => crypto.randomUUID()) } };
     expect(await code(await alice.request('POST', `/chats/${chat.id}/turns`, five))).toEqual([400, 'invalid_input']);
+  });
+
+  it('marks every API answer as not a page: no framing, no type guessing, nothing loadable', async () => {
+    for (const response of [await alice.request('GET', '/chats'), await fetch(`${api.url}/api/chats`), await fetch(`${api.url}/api/health`)]) {
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; frame-ancestors 'none'");
+      await response.arrayBuffer();
+    }
+  });
+
+  it('answers an attachment upload without a session before its body is sent', async () => {
+    const chat = await alice.createChat();
+    const target = new URL(`${api.url}/api/chats/${chat.id}/attachments`);
+    // Five megabytes announced, twelve bytes sent: an answer can only come from a check made before the body is read.
+    const answer = await new Promise<{ status: number; code: string }>((resolve, reject) => {
+      const upload = httpRequest({
+        host: target.hostname,
+        port: target.port,
+        path: target.pathname,
+        method: 'POST',
+        agent: false,
+        headers: { 'content-type': 'application/octet-stream', 'content-length': String(5 * 1024 * 1024) },
+      });
+      const timer = setTimeout(() => {
+        upload.destroy();
+        reject(new Error('No answer while the body was held back.'));
+      }, 8000);
+      upload.on('error', () => undefined);
+      upload.on('response', (response) => {
+        let text = '';
+        response.setEncoding('utf8');
+        response.on('data', (part: string) => (text += part));
+        response.on('end', () => {
+          clearTimeout(timer);
+          upload.destroy();
+          resolve({ status: response.statusCode ?? 0, code: (JSON.parse(text) as { code: string }).code });
+        });
+      });
+      upload.write('held back...');
+    });
+    expect(answer).toEqual({ status: 401, code: 'not_signed_in' });
   });
 
   it("keeps one user's attachments, files and sandbox out of another user's reach", async () => {

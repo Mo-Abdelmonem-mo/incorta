@@ -2,7 +2,10 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Logger, Param, Patch, 
 import type { UIMessage } from 'ai';
 import { z } from 'zod';
 import { CurrentPrincipal, type Principal, PrincipalGuard } from '../auth/principal.js';
-import { parseInput } from '../common/api-error.js';
+import { ApiError, parseInput } from '../common/api-error.js';
+import { RateLimiter } from '../common/rate-limiter.js';
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { Database } from '../database/database.js';
 import { OpenSandboxService } from '../sandbox/opensandbox.service.js';
 import { TurnsService, type TurnSummary } from '../turns/turns.service.js';
 import { type Chat, ChatsService } from './chats.service.js';
@@ -27,11 +30,26 @@ export class ChatsController {
     @Inject(ChatsService) private readonly chats: ChatsService,
     @Inject(TurnsService) private readonly turns: TurnsService,
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
+    @Inject(RateLimiter) private readonly limiter: RateLimiter,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(Database) private readonly database: Database,
   ) {}
 
+  /**
+   * Creates a chat. An account may create only so many a minute and hold only so many at once:
+   * each is a row for ever and, once used, a sandbox and a saved workspace.
+   */
   @Post()
-  create(@CurrentPrincipal() principal: Principal, @Body() body: unknown): Promise<Chat> {
-    return this.chats.create(principal, parseInput(createSchema, body));
+  async create(@CurrentPrincipal() principal: Principal, @Body() body: unknown): Promise<Chat> {
+    const input = parseInput(createSchema, body);
+    this.limiter.take(`chats:${principal.userId}`, this.config.rateLimits.chatsPerMinute, 60);
+    // Counted just before the insert and not with it, so requests made at the same moment can
+    // pass together. The rate limit above bounds by how much.
+    const held = await this.database.query<{ count: number }>('select count(*)::int as count from chats where owner_id = $1', [principal.userId]);
+    if ((held.rows[0]?.count ?? 0) >= this.config.userLimits.chats) {
+      throw new ApiError(429, 'too_many_chats', 'This account has as many chats as it may hold. Delete some to start a new one.');
+    }
+    return this.chats.create(principal, input);
   }
 
   @Get()

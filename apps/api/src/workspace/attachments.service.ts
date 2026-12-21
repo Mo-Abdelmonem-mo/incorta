@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Principal } from '../auth/principal.js';
 import { ChatsService } from '../chats/chats.service.js';
 import { ApiError } from '../common/api-error.js';
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
 import { rasterImageType } from './workspace.service.js';
 
@@ -40,6 +41,7 @@ export class AttachmentsService {
   constructor(
     @Inject(Database) private readonly database: Database,
     @Inject(ChatsService) private readonly chats: ChatsService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   async store(
@@ -60,10 +62,20 @@ export class AttachmentsService {
     const mediaType = rasterImageType(upload.data) ?? (declared.startsWith('image/') ? 'application/octet-stream' : declared);
 
     return this.database.transaction(async (client) => {
+      // One upload of an account at a time: the totals below are then of everything it holds,
+      // which a row lock cannot promise while there is no row yet.
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`attachments:${principal.userId}`]);
+      // Unsent files that ran out, of every chat and every account, not only of this chat.
       await client.query(
         `delete from attachments where message_id is null and created_at < now() - make_interval(hours => $1)`,
         [PENDING_HOURS],
       );
+      const held = await client.query<{ bytes: string }>('select coalesce(sum(size), 0)::bigint as bytes from attachments where owner_id = $1', [
+        principal.userId,
+      ]);
+      if (Number(held.rows[0]?.bytes ?? 0) + upload.data.length > this.config.userLimits.attachmentBytes) {
+        throw new ApiError(429, 'attachment_storage_full', 'This account has no room left for attachments. Delete chats or files to make room.');
+      }
       const pending = await client.query('select 1 from attachments where chat_id = $1 and message_id is null for update', [chatId]);
       if ((pending.rowCount ?? 0) >= MAX_PENDING_PER_CHAT) {
         throw new ApiError(429, 'too_many_attachments', 'Send or remove the files already attached first.');

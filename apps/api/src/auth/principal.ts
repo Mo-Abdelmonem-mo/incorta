@@ -42,6 +42,42 @@ function readCookie(request: Request, name: string): string | undefined {
   return undefined;
 }
 
+/** The one route whose body is a file of any type. The path is matched as routes are: whatever its case. */
+const ATTACHMENT_UPLOAD = /^\/api\/chats\/[^/]+\/attachments\/?$/i;
+/** Expired sessions removed per sign-in, so that one sign-in never pays for a long backlog. */
+const EXPIRED_SESSIONS_PER_SWEEP = 1000;
+
+/**
+ * Refuses a state-changing request that a page of another origin could have caused. The session
+ * cookie is SameSite=Strict, which already keeps it off such requests; these are second checks.
+ *
+ * - An `Origin` header must name the web app's own origin.
+ * - Without one, a browser still says where the request came from in `Sec-Fetch-Site`. Only
+ *   `same-origin` and `none` (typed or opened by the user) pass. `same-site` does not: a preview
+ *   of agent-written pages can share the app's site. A request with neither header comes from
+ *   something that is not a browser (the host scripts, a health probe) and holds no cookie that
+ *   a page could ride on.
+ * - A body must be JSON. The types an HTML form can send (`application/x-www-form-urlencoded`,
+ *   `multipart/form-data`, `text/plain`) are the ones a browser sends across origins without
+ *   asking first, so no route takes them, nor any other type: except the attachment upload,
+ *   whose body is the file itself. A request without a body names no type and passes.
+ */
+export function requireOwnRequest(request: Request, config: AppConfig): void {
+  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return;
+  const origin = request.headers.origin;
+  const site = request.headers['sec-fetch-site'];
+  if (origin === undefined ? site !== undefined && site !== 'same-origin' && site !== 'none' : !config.webOrigins.includes(origin)) {
+    throw new ApiError(403, 'origin_not_allowed', 'This origin may not call the API.');
+  }
+  const declared = request.headers['content-type'];
+  if (declared === undefined) return;
+  const mediaType = declared.split(';')[0]?.trim().toLowerCase();
+  const path = (request.originalUrl.split('?')[0] ?? '');
+  if (mediaType !== 'application/json' && !(request.method === 'POST' && ATTACHMENT_UPLOAD.test(path))) {
+    throw new ApiError(415, 'json_required', 'This request must be sent as JSON.');
+  }
+}
+
 /**
  * Browser identity. Every account has an e-mail address and a password: regular users are
  * created by an administrator, administrators on the host. Signing in always issues a new
@@ -87,11 +123,30 @@ export class Sessions {
       return undefined;
     }
     const session = await this.issue(this.database, { userId: account.id, role: account.role, email: address }, SESSION_HOURS * 60 * 60);
+    await this.removeExpired();
     await recordAudit(this.database, { actorId: account.id, action: 'sign_in' });
     return session;
   }
 
   private decoyHash: Promise<string> | undefined;
+
+  /**
+   * Deletes sessions that have run out, a bounded number at a time. They are refused whether or
+   * not their row is still there; this only keeps the table from growing for ever. Called at
+   * each sign-in, and never lets a sign-in fail.
+   */
+  async removeExpired(): Promise<number> {
+    try {
+      const removed = await this.database.query(
+        `delete from auth_sessions where token_hash in
+           (select token_hash from auth_sessions where expires_at <= now() limit $1)`,
+        [EXPIRED_SESSIONS_PER_SWEEP],
+      );
+      return removed.rowCount ?? 0;
+    } catch {
+      return 0;
+    }
+  }
 
   /** Ends the session the request carries. */
   async signOut(request: Request): Promise<void> {
@@ -168,8 +223,8 @@ export class Sessions {
 /**
  * Requires a signed-in, enabled account on every route it guards.
  *
- * The cookie is SameSite=Strict; as a second check, a state-changing request that carries an
- * Origin header must come from the web app's own origin.
+ * The cookie is SameSite=Strict; as second checks, a state-changing request must not come from
+ * another origin and must not be something an HTML form can send: see `requireOwnRequest`.
  */
 @Injectable()
 export class PrincipalGuard implements CanActivate {
@@ -180,11 +235,7 @@ export class PrincipalGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const origin = request.headers.origin;
-    const readOnly = request.method === 'GET' || request.method === 'HEAD';
-    if (!readOnly && origin !== undefined && !this.config.webOrigins.includes(origin)) {
-      throw new ApiError(403, 'origin_not_allowed', 'This origin may not call the API.');
-    }
+    requireOwnRequest(request, this.config);
     const principal = await this.sessions.resolve(request);
     if (principal === undefined) throw new ApiError(401, 'not_signed_in', 'A session is required.');
     request.principal = principal;

@@ -179,6 +179,8 @@ const USER_MESSAGES: Readonly<Record<string, string>> = {
   api_stopping: 'The server restarted while this turn was running.',
   agent_failed: 'The agent could not complete this turn.',
   provider_unavailable: 'The model provider could not take the request. Nothing was changed; send the message again to retry.',
+  continuation_required:
+    'The model provider stopped answering during this turn, and the agent may already have acted. Nothing was run again. Check the answer so far and the files, then send a message to continue.',
   workspace_unavailable: "This chat's files could not be moved or restored, so the turn did not start. Nothing was changed.",
 };
 /** How much of the earlier conversation is handed to a new agent session. The most recent part is kept. */
@@ -187,6 +189,8 @@ const TRANSCRIPT_MESSAGES = 60;
 
 interface ActiveTurn {
   chatId: string;
+  /** Whose key the attempt in progress runs with. Unset until the first attempt begins. */
+  providerId?: string;
   abort: AbortController;
   /** Settles when the turn has been fully recorded. Never rejects. */
   done: Promise<void>;
@@ -244,7 +248,10 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(SkillsService) private readonly skills: SkillsService,
     @Inject(ProviderRegistry) private readonly providers: ProviderRegistry,
     @Inject(SandboxLifecycle) private readonly lifecycle: SandboxLifecycle,
-  ) {}
+  ) {
+    // A key that is revoked, replaced or switched off must not go on being used by a turn that began with it.
+    this.providers.onKeyWithdrawn((providerId) => this.stopProvider(providerId));
+  }
 
   /** Why this model cannot take a turn right now, or null. Does not take a half-open breaker's one attempt. */
   private obstacle(settings: Settings, route: Route, candidate: AgentSelection, wanted: RouteSettings): AttemptReason | null {
@@ -403,12 +410,13 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         );
         const promptVersion = pinned.rows[0]?.promptVersion ?? route.promptVersion ?? settings.activePromptVersion;
         const instructions = promptVersion === null ? undefined : await this.settings.promptBody(promptVersion, client);
-        const totals = await client.query<{ spent: string; operationSpent: string; running: string }>(
+        const totals = await client.query<{ spent: string; operationSpent: string; running: string; own: string }>(
           `select coalesce(sum(${CHARGE}) filter (where provider_id = $1), 0) as spent,
                   coalesce(sum(${CHARGE}) filter (where operation = $2), 0) as "operationSpent",
-                  count(*) filter (where status in ${ACTIVE}) as running
+                  count(*) filter (where status in ${ACTIVE}) as running,
+                  count(*) filter (where status in ${ACTIVE} and owner_id = $3) as own
            from turns`,
-          [selection.provider.id, operation],
+          [selection.provider.id, operation, principal.userId],
         );
         const spent = Number(totals.rows[0]?.spent ?? 0);
         if (spent + reservation > limits.spendLimitMicroUsd[selection.provider.id]) {
@@ -419,6 +427,10 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         }
         if (Number(totals.rows[0]?.running ?? 0) >= limits.maxActiveTurns) {
           throw new ApiError(429, 'too_many_active_turns', 'Too many turns are running. Try again shortly.');
+        }
+        // One account does not get every place: the others would wait for as long as it kept them.
+        if (Number(totals.rows[0]?.own ?? 0) >= this.config.turns.maxActivePerUser) {
+          throw new ApiError(429, 'too_many_own_turns', 'You already have as many turns running as one account may. Wait for one to finish or stop it.');
         }
         // An attachment is sent with exactly one message, and only by the chat's owner.
         const attachmentIds = [...new Set(message.attachmentIds ?? [])];
@@ -547,6 +559,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     const chunks: UIMessageChunk[] = [];
     let persistedAt = Date.now();
     let outcome: AgentTurnOutcome | undefined;
+    /** An outage after which it is not proven that the attempt did nothing. */
+    let uncertain = false as boolean;
     let ended: TurnEnded | undefined;
     let sandboxId: string | undefined;
     // Set when the agent ignored a stop for longer than the grace period.
@@ -664,6 +678,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         // Admission chose a provider with a credential; it can have been revoked or switched off since.
         const apiKey = this.providers.apiKey(selection.provider.id);
         if (apiKey === undefined) throw new Error('The provider is not configured.');
+        entry.providerId = selection.provider.id;
         const attempt = selection;
         const sameSession =
           !retrying && agentSession !== undefined && bound.providerId === attempt.provider.id && bound.agentId === attempt.agent.id && bound.modelId === attempt.model.id;
@@ -686,8 +701,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
           relocate: sandboxId !== undefined && !sameSession,
           transcript,
           restore: () => this.lifecycle.latest(chatId),
-          // Only worth the two extra commands when this turn has somewhere else to go.
-          verifyUnchanged: plan.fallbackPossible,
+          // Always: what the user is told after an outage ("nothing was changed") has to be evidence too.
+          verifyUnchanged: true,
           abortSignal: abort.signal,
           emit,
           onSandbox: async (created) => {
@@ -743,12 +758,20 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
             throw error;
           }
           this.availability.failure(key, (await this.settings.read()).routing.breaker);
-          // Another attempt is safe only on evidence that this one did nothing: the provider
-          // answered with an outage, the turn's log holds nothing but its own framing (no text,
-          // no reasoning, no tool call), and the workspace was compared before and after and is
-          // the same. Silence alone is not that evidence; without the comparison the turn stops.
+          // Another attempt is made only on positive evidence, all of it, that this one did
+          // nothing: the provider answered with an outage; the agent's own event stream was
+          // watched and carried nothing a model produces; the turn's log holds nothing but its
+          // framing; and the workspace was compared before and after and is the same. A quiet
+          // stream and an unchanged workspace are each necessary and neither is proof: a missing
+          // or negative answer to any of them leaves what happened uncertain, and then nothing is
+          // run again. The turn ends, keeps what it has, and the user decides how to continue.
           const silent = chunks.every((chunk) => chunk.type === 'start' || chunk.type === 'start-step' || chunk.type === 'finish-step');
-          const next = silent && error.workspaceUnchanged === true ? await this.nextAttempt(turn.id, chatId, plan, selection, error.providerStatus) : undefined;
+          const proven = silent && error.workspaceUnchanged === true && error.noModelOutput === true;
+          if (!proven) {
+            uncertain = true;
+            throw error;
+          }
+          const next = await this.nextAttempt(turn.id, chatId, plan, selection, error.providerStatus);
           if (next === undefined) throw error;
           selection = next;
           retrying = true;
@@ -758,7 +781,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     } catch (error) {
       const reason: unknown = abort.signal.reason;
       const unavailable = error instanceof AgentRunFailed && error.kind === 'provider_unavailable';
-      const code = unavailable ? 'provider_unavailable' : error instanceof WorkspaceUnavailable ? 'workspace_unavailable' : 'agent_failed';
+      const code = unavailable ? (uncertain ? 'continuation_required' : 'provider_unavailable') : error instanceof WorkspaceUnavailable ? 'workspace_unavailable' : 'agent_failed';
       ended = reason instanceof TurnEnded ? reason : new TurnEnded('failed', code);
       if (error instanceof WorkspaceUnavailable) {
         await this.database.query('update chats set sandbox_error = $2 where id = $1', [chatId, error.problem.slice(0, 60)]).catch(() => undefined);
@@ -1116,6 +1139,12 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       [chatId, principal.userId],
     );
     return rows;
+  }
+
+  /** Stops the turns running on a provider's key, and returns once each has given its credential back. */
+  private async stopProvider(providerId: string): Promise<void> {
+    const running = [...this.active].filter(([, entry]) => entry.providerId === providerId);
+    await Promise.all(running.map(([turnId]) => this.end(turnId, new TurnEnded('cancelled', 'provider_key_withdrawn'))));
   }
 
   /** Stops whatever the chat is running. Used before a chat is deleted. */
