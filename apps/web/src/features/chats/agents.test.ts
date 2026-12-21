@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentOption } from '@/api/types';
 import { adminPath, chatIdFromPath, chatPath, routeFromPath } from '@/lib/router';
-import { defaultSelection, describeChatAgent, profileChoices, selectAgent, titleFromPrompt } from './agents';
+import { attemptReasonText, defaultSelection, describeChatAgent, modelLabel, pairInWords, profileChoices, selectAgent, SWITCH_BLOCKED, switchedText, titleFromPrompt } from './agents';
 
 const model = (id: string, available: boolean) => ({ id, label: id.toUpperCase(), provider: 'P', available });
 const agents: AgentOption[] = [
@@ -84,5 +84,31 @@ describe('profile shortcuts', () => {
     expect(choices.find((choice) => choice.id === 'fast')).toMatchObject({ selection: null, detail: null, unavailable: 'Not offered right now' });
     // A profile that names a model the agent list no longer has cannot be picked either.
     expect(profileChoices([{ id: 'fast', agentId: 'opencode', modelId: 'gone', effort: null, available: true }], agents)[0]?.selection).toBeNull();
+  });
+});
+
+describe('changing the agent and model of a chat', () => {
+  it('says who answers from the next message, and what is and is not carried over', () => {
+    expect(switchedText({ agentId: 'opencode', modelId: 'gpt' }, agents)).toBe(
+      'From the next message, OpenCode with GPT answers. Your files and the conversation so far are carried over; the previous agent\u2019s own session is not.',
+    );
+    // While the catalog is not loaded the ids stand in.
+    expect(switchedText({ agentId: 'codex', modelId: 'gpt-5.6' }, undefined)).toContain('codex with gpt-5.6 answers');
+  });
+
+  it('names a model by its label whichever agent lists it, and by its id when none does', () => {
+    expect(modelLabel(agents, 'gpt')).toBe('GPT');
+    expect(modelLabel(agents, 'gone')).toBe('gone');
+    expect(pairInWords({ agentId: 'claude-code', modelId: 'gpt' }, agents)).toBe('Claude Code with GPT');
+  });
+
+  it('says why the pickers are off during a turn', () => {
+    expect(SWITCH_BLOCKED).toContain('while a turn is running or waiting for an answer');
+  });
+
+  it('puts a reason for passing a model over in words, for the screen and the line under an answer alike', () => {
+    expect(attemptReasonText('circuit_open')).toBe('set aside after outage answers');
+    expect(attemptReasonText('something_new')).toBe('something_new');
+    expect(attemptReasonText(null)).toBe('');
   });
 });

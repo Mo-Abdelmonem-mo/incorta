@@ -46,9 +46,22 @@ export type SandboxStatus = 'none' | 'starting' | 'ready' | 'error';
 
 export interface SandboxView {
   status: SandboxStatus;
-  /** Absolute URL on 127.0.0.1 of the dev server inside the sandbox. */
-  previewUrl: string | null;
+  /** Whether something answers on the sandbox's preview port. The address is asked for separately. */
   previewLive: boolean;
+  /** Whether the sandbox was stopped with its files saved. Missing: the server does not report it. */
+  lifecycle?: SandboxLifecycle;
+}
+
+export interface SandboxLifecycle {
+  state: 'none' | 'running' | 'saving' | 'stopped';
+  savedAt: string | null;
+  error: string | null;
+}
+
+/** Where the chat's owner loads its preview from, for a few minutes: the preview gateway, on its own origin. */
+export interface PreviewSession {
+  url: string;
+  expiresAt: string;
 }
 
 export interface WorkspaceEntry {
@@ -108,10 +121,14 @@ export interface TurnUsage {
   sandboxCreated: boolean | null;
   /** The chat's model, when another one answered this turn. Null when `modelId` is the one asked for. */
   requestedModelId: string | null;
+  /** The chat's agent, when another one answered this turn. Null or missing when `agentId` is the one asked for. */
+  requestedAgentId?: string | null;
   runtime: TurnRuntime | null;
 }
 
 export interface TurnAttempt {
+  /** Missing on turns recorded before a fallback could change the agent: it is the turn's agent then. */
+  agentId?: string;
   modelId: string;
   result: 'skipped' | 'failed' | 'used';
   reason: string | null;
@@ -129,6 +146,8 @@ export interface TurnRuntime {
   promptVersion: number | null;
   skills: Array<{ name: string; version: number; contentHash: string; reason: string }>;
   skillsOutcome: 'none' | 'provisioned' | 'not_reached';
+  /** Skills a tool call of the turn was seen reading or running a file of. Missing on older turns. */
+  skillsUsed?: string[];
   skillsRejected: Array<{ name: string; version: number; reason: string }>;
   attempts: TurnAttempt[];
 }

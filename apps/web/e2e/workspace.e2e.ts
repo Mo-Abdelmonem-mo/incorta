@@ -20,6 +20,9 @@ import {
 
 test.describe.configure({ mode: 'serial' });
 
+/** A preview's address: `<capability>.preview.localhost` on the gateway's port, with nothing in the path. */
+const PREVIEW_ORIGIN = /^http:\/\/[0-9a-f]{40}\.preview\.localhost:\d+\//;
+
 // Every test is a new user with nothing in their workspace.
 test.beforeEach(async ({ page }) => {
   await signInAsNewUser(page);
@@ -59,9 +62,14 @@ test('builds a page: reasoning, tool calls, files, viewer and live preview', asy
   await expect(preview.getByRole('heading', { name: 'Built by the scripted provider' })).toBeVisible();
   const frame = page.locator('iframe[title="Application preview"]');
   expect(await frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
-  expect(await frame.getAttribute('src')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+  // It is loaded through the preview gateway, under a host name only this user's session was given.
+  const previewSrc = (await frame.getAttribute('src')) ?? '';
+  expect(previewSrc).toMatch(PREVIEW_ORIGIN);
+  // The sandbox's own published port is nowhere in the page: not in the frame, a link or the text.
+  expect(await page.content()).not.toContain('127.0.0.1:4');
+  expect(await page.getByRole('link', { name: 'Open preview in a new tab' }).getAttribute('href')).toBe(previewSrc);
   // The agent's page asks the app's API for the user's chats, with credentials.
-  const previewFrame = page.frames().find((candidate) => candidate.url().startsWith('http://127.0.0.1:'));
+  const previewFrame = page.frames().find((candidate) => PREVIEW_ORIGIN.test(candidate.url()));
   const appOrigin = new URL(page.url()).origin;
   const stolen = await previewFrame?.evaluate(
     (url) => fetch(url, { credentials: 'include' }).then(async (response) => `answered ${String(response.status)} ${await response.text()}`, () => 'refused'),
@@ -73,8 +81,10 @@ test('builds a page: reasoning, tool calls, files, viewer and live preview', asy
   // The check can see cookies: the app's own API requests carry the session.
   expect(requests.some((request) => request.url.startsWith(`${appOrigin}/api/`) && request.cookie !== undefined)).toBe(true);
   // Nothing sent to the agent's page carried a cookie, and the page's own request to the API carried none.
-  const toPreview = requests.filter((request) => request.url.startsWith('http://127.0.0.1:'));
+  const toPreview = requests.filter((request) => PREVIEW_ORIGIN.test(request.url));
   expect(toPreview.length).toBeGreaterThan(0);
+  // The browser itself never went to a sandbox port.
+  expect(requests.filter((request) => /^https?:\/\/127\.0\.0\.1:4\d{4}\//.test(request.url))).toEqual([]);
   expect(toPreview.filter((request) => request.cookie !== undefined)).toEqual([]);
   expect(requests.filter((request) => request.url === `${appOrigin}/api/chats` && request.cookie === undefined).length).toBeGreaterThan(0);
   expect((await context.cookies()).filter((cookie) => cookie.domain !== 'localhost')).toEqual([]);
@@ -251,7 +261,7 @@ test('shows a sandbox error and an expired sandbox (stubbed status responses)', 
   // Stubbed: the status route answers "error" instead of the real state. This checks what the
   // page shows for that answer; it does not break a real sandbox.
   await page.route(`**/api/chats/${chatId}/sandbox`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'error', previewUrl: null, previewLive: false }) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'error', previewLive: false }) }),
   );
   await expect(page.getByRole('status').filter({ hasText: 'Sandbox error' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Workspace' })).toContainText('The sandbox is not available');
@@ -262,7 +272,7 @@ test('shows a sandbox error and an expired sandbox (stubbed status responses)', 
   // expired sandbox looks to the page.
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await page.route(`**/api/chats/${chatId}/sandbox`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'none', previewUrl: null, previewLive: false }) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'none', previewLive: false }) }),
   );
   await expect(page.getByRole('status').filter({ hasText: 'Sandbox expired' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Workspace' })).toContainText('The sandbox has expired');
@@ -273,6 +283,42 @@ test('shows a sandbox error and an expired sandbox (stubbed status responses)', 
   await page.route(`**/api/chats/${chatId}/sandbox`, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
   await page.reload();
   await expect(page.getByRole('status').filter({ hasText: 'Sandbox status unavailable' })).toBeVisible();
+});
+
+test('a preview address stops answering once its chat is deleted', async ({ page, context }) => {
+  await startChat(page, `${BUILD} Build me a page.`);
+  const frame = page.locator('iframe[title="Application preview"]');
+  await expect(page.frameLocator('iframe[title="Application preview"]').getByRole('heading', { name: 'Built by the scripted provider' })).toBeVisible();
+  const address = (await frame.getAttribute('src')) ?? '';
+  expect(address).toMatch(PREVIEW_ORIGIN);
+
+  // Opened on its own it is the same page: the host name is what authorizes, for as long as the session and chat last.
+  const tab = await context.newPage();
+  expect((await tab.goto(address))?.status()).toBe(200);
+  await expect(tab.getByRole('heading', { name: 'Built by the scripted provider' })).toBeVisible();
+
+  // In its own tab the page has a real origin, on another site than the app: a request it
+  // makes to the app's API carries no session cookie and its answer cannot be read.
+  const appOrigin = new URL(page.url()).origin;
+  const carried: Array<Promise<string | undefined>> = [];
+  tab.on('request', (request) => {
+    if (request.url() === `${appOrigin}/api/chats`) carried.push(request.allHeaders().then((headers) => headers['cookie'], () => undefined));
+  });
+  const stolen = await tab.evaluate(
+    (url) => fetch(url, { credentials: 'include' }).then(async (response) => `answered ${String(response.status)} ${await response.text()}`, () => 'refused'),
+    `${appOrigin}/api/chats`,
+  );
+  expect(stolen).toBe('refused');
+  expect(carried.length).toBeGreaterThan(0);
+  expect(await Promise.all(carried)).toEqual(carried.map(() => undefined));
+  // And the preview's host was given no cookie of the app.
+  expect((await context.cookies(address)).map((cookie) => cookie.name)).toEqual([]);
+
+  await deleteAllChats(page);
+  const gone = await tab.goto(address);
+  expect(gone?.status()).toBe(404);
+  await expect(tab.getByRole('heading', { name: 'Built by the scripted provider' })).toHaveCount(0);
+  await tab.close();
 });
 
 test('shows a failed turn as an error in the conversation', async ({ page }) => {

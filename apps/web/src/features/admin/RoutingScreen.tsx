@@ -23,6 +23,7 @@ import { PROFILE_IDS, PROFILE_LABELS, type ProfileId } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { attemptReasonText } from '@/features/chats/agents';
 import { formatCount, formatSeconds, parseUsd, usdInputValue } from '@/lib/format';
 import { useResource } from '@/lib/use-resource';
 import { cn } from '@/lib/utils';
@@ -70,19 +71,24 @@ export function moveFallback<T>(list: ReadonlyArray<T>, index: number, delta: nu
   return next;
 }
 
-const ATTEMPT_REASONS: Readonly<Record<string, string>> = {
-  disabled: 'switched off',
-  not_allowed: 'outside what this operation allows',
-  not_configured: 'provider not configured',
-  unsupported_parameter: 'cannot run with these settings',
-  circuit_open: 'set aside after outage answers',
-  provider_unavailable: 'provider answered with an outage',
-};
+// The line under an answer uses the same words, so they live with the chat helpers.
+export { attemptReasonText };
 
-/** Why a model was passed over, in words. An unknown code is shown as it is. */
-export function attemptReasonText(reason: string | null): string {
-  if (reason === null) return '';
-  return ATTEMPT_REASONS[reason] ?? reason;
+/**
+ * What a fallback on another agent or provider does, and when a fallback is used at all. Said
+ * where the order is edited, because the order alone does not tell.
+ */
+export const FALLBACK_BEHAVIOUR =
+  'A fallback on another provider or agent runs in a new sandbox for that provider; files are carried over and the conversation so far is passed as context. It is used only before anything was sent, or after an outage answer when nothing was produced and no file changed. Otherwise the turn stops and you decide.';
+
+/** Which run-time settings an agent's adapter can pass on to its provider, in words. */
+export function capabilityHint(agent: AgentCapabilities | undefined): string {
+  if (agent === undefined) return 'nothing is known about its settings';
+  return [
+    agent.efforts.length === 0 ? 'no effort setting' : `effort ${agent.efforts.join(', ')}`,
+    agent.maxOutputTokens ? 'answer size' : 'no answer-size setting',
+    agent.providerRetries ? 'its own retries' : 'no setting for its own retries',
+  ].join('; ');
 }
 
 const twoDigits = (part: number): string => String(part).padStart(2, '0');
@@ -340,7 +346,7 @@ export function RoutingScreen() {
   return (
     <>
       <PageHeader
-        description="Two operations make a model request of their own, and both are agent turns: a chat turn and a playground turn. The user still chooses the agent and model for each chat. What an agent does inside a turn, such as planning, coding and naming its session, uses that one model and cannot be routed separately. A fallback is only ever another model of the same agent and the same provider, tried before the turn has produced anything."
+        description="Two operations make a model request of their own, and both are agent turns: a chat turn and a playground turn. The user still chooses the agent and model for each chat. What an agent does inside a turn, such as planning, coding and naming its session, uses that one model and cannot be routed separately. A fallback is another agent and model from the ordered list below, on any allowed provider; it never replays work a turn has already done."
         title="Model Routing"
       />
       <ResourceView name="The routing settings" resource={setup}>
@@ -374,6 +380,14 @@ function pairName(pairs: ReadonlyArray<PairInfo>, pair: RoutePair): string {
 }
 
 const modelName = (pairs: ReadonlyArray<PairInfo>, modelId: string): string => pairs.find((pair) => pair.modelId === modelId)?.modelLabel ?? modelId;
+
+/**
+ * What an attempt names. The API says which agent since a fallback may change it; an answer
+ * from before that names only the model.
+ */
+export function attemptName(pairs: ReadonlyArray<PairInfo>, attempt: { modelId: string; agentId?: string }): string {
+  return attempt.agentId === undefined ? modelName(pairs, attempt.modelId) : pairName(pairs, { agentId: attempt.agentId, modelId: attempt.modelId });
+}
 
 function agentName(pairs: ReadonlyArray<PairInfo>, agentId: string): string {
   return pairs.find((pair) => pair.agentId === agentId)?.agentLabel ?? agentId;
@@ -410,7 +424,7 @@ function AvailabilitySection({ view, onChanged, catalog }: SectionProps & { cata
 
   return (
     <Section
-      description="A model whose provider answers with an outage several times in a row is set aside for a while, so turns stop waiting on it. This is what the application has seen since it started; it is not the provider's own status."
+      description="A model whose provider answers with an outage several times in a row is set aside for a while, so turns stop waiting on it. This is what the application has seen, not the provider's own status. It is kept in Redis, so it survives a restart of the API."
       title="Model availability"
     >
       <DataTable label="Model availability">
@@ -567,6 +581,7 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
   const agentIds = Object.keys(capabilities);
   const agentOptions = agentIds.map((id) => ({ value: id, label: agentName(pairs, id) }));
   const providerOptions = catalog.providers.map((provider) => ({ value: provider.id, label: provider.label }));
+  const providerLabel = (id: string): string => catalog.providers.find((provider) => provider.id === id)?.label ?? id;
   const isAllowed = (pair: PairInfo): boolean => form.allowedAgents.includes(pair.agentId) && form.allowedProviders.includes(pair.providerId);
   const pairOption = (pair: PairInfo) => ({
     value: pairKey(pair),
@@ -679,6 +694,18 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
           />
         </div>
 
+        <div className="grid min-w-0 gap-1">
+          <h3 className="font-semibold text-sm">What each agent can pass on to its provider</h3>
+          <ul aria-label={`Settings each agent supports, for ${operation.label}`} className="grid gap-0.5 text-muted-foreground text-sm">
+            {agentOptions.map((agent) => (
+              <li key={agent.value}>
+                <span className="font-semibold text-foreground">{agent.label}</span>: {capabilityHint(capabilities[agent.value])}
+                {form.allowedAgents.includes(agent.value) ? '' : ' (not allowed above)'}
+              </li>
+            ))}
+          </ul>
+        </div>
+
         <div className="grid min-w-0 gap-1.5 md:max-w-xl">
           <PickField
             label="Starts with"
@@ -700,6 +727,7 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
             <ol aria-label={`Fallback order for ${operation.label}`} className="grid gap-2">
               {form.fallbacks.map((entry, index) => {
                 const name = pairName(pairs, entry);
+                const providerId = pairs.find((pair) => pair.agentId === entry.agentId && pair.modelId === entry.modelId)?.providerId;
                 const move = (delta: number): void => {
                   change({ fallbacks: moveFallback(form.fallbacks, index, delta) });
                 };
@@ -707,6 +735,7 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
                   <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2" key={pairKey(entry)}>
                     <span className="min-w-0 flex-1 basis-48 break-words text-foreground text-sm">
                       <span className="text-muted-foreground tabular-nums">{index + 1}.</span> {name}
+                      {providerId !== undefined && <span className="text-muted-foreground"> ({providerLabel(providerId)})</span>}
                     </span>
                     <Button
                       disabled={index === 0}
@@ -755,14 +784,19 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
               if (pair !== undefined && !fallbacksFull && !inFallbacks(pair)) change({ fallbacks: [...form.fallbacks, pair] }, 'fallbacks');
             }}
             options={addable.map(pairOption)}
-            placeholder={fallbacksFull ? `The list is full (${bounds.maxFallbacks})` : 'Choose a model to add'}
+            placeholder={fallbacksFull ? `The list is full (${bounds.maxFallbacks})` : 'Choose an agent and model to add'}
             value=""
           />
-          <FieldNote>Used only for chats whose agent and provider are the same as the fallback&rsquo;s. At most {bounds.maxFallbacks} entries.</FieldNote>
+          <FieldNote>
+            Any agent and model allowed above, on any provider, tried in this order after the one the chat names. At most {bounds.maxFallbacks} entries.
+          </FieldNote>
+          <p className="max-w-3xl text-muted-foreground text-sm" data-slot="fallback-behaviour">
+            {FALLBACK_BEHAVIOUR}
+          </p>
           <div className="grid gap-4 md:grid-cols-2">
             <TextField
               error={problems.maxFallbacks}
-              hint={`From 0 to ${bounds.maxFallbacks}. 0: a turn never moves on to another model.`}
+              hint={`From 0 to ${bounds.maxFallbacks}. 0: a turn never moves on to another agent or model.`}
               inputMode="numeric"
               label="Models a turn may move on to"
               onChange={(maxFallbacks) => {
@@ -958,14 +992,14 @@ function PreviewSection({ view }: { view: RoutingView }) {
                 </div>
               ))}
             </dl>
-            <h3 className="mt-3 font-semibold text-sm">Models considered, in order</h3>
+            <h3 className="mt-3 font-semibold text-sm">Agents and models considered, in order</h3>
             {preview.attempts.length === 0 ? (
               <p className="text-muted-foreground text-sm">None.</p>
             ) : (
               <ol className="mt-1 grid list-decimal gap-1 pl-5 text-foreground text-sm">
                 {preview.attempts.map((attempt, index) => (
                   <li key={`${attempt.modelId}-${index}`}>
-                    {modelName(pairs, attempt.modelId)}: {attempt.result === 'used' ? 'would be used' : attempt.result === 'failed' ? 'failed' : 'passed over'}
+                    {attemptName(pairs, attempt)}: {attempt.result === 'used' ? 'would be used' : attempt.result === 'failed' ? 'failed' : 'passed over'}
                     {attempt.reason === null ? '' : `, ${attemptReasonText(attempt.reason)}`}
                   </li>
                 ))}

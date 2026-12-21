@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentCapabilities, Route, RoutingView } from '@/api/admin';
 import { keptProfileSettings } from './AgentsScreen';
-import { attemptReasonText, availabilityText, listInWords, moveFallback, readRouteForm, toRouteForm, unsupportedBy } from './RoutingScreen';
-import { formatBytes, parseKeywords, planImport, readCategories, reasonText, skillStatus } from './SkillsScreen';
+import { attemptName, attemptReasonText, availabilityText, capabilityHint, FALLBACK_BEHAVIOUR, listInWords, moveFallback, readRouteForm, toRouteForm, unsupportedBy } from './RoutingScreen';
+import { formatBytes, leftOutOfImport, parseKeywords, planImport, readCategories, reasonText, skillStatus } from './SkillsScreen';
 
 const capabilities: Record<string, AgentCapabilities> = {
   'claude-code': { efforts: ['low', 'medium', 'high'], maxOutputTokens: true, providerRetries: false },
@@ -151,6 +151,18 @@ describe('the route form', () => {
     expect(readRouteForm({ ...toRouteForm(empty), fallbacks: [{ agentId: 'gone', modelId: 'gone' }] }, view).problems.fallbacks).toContain('outside');
   });
 
+  it('accepts fallbacks on other agents and other providers than the start, in the order given', () => {
+    const crossed = [
+      { agentId: 'opencode', modelId: 'gpt' },
+      { agentId: 'claude-code', modelId: 'sonnet' },
+      { agentId: 'opencode', modelId: 'sonnet' },
+    ];
+    const read = readRouteForm({ ...toRouteForm(route), primary: 'claude-code/sonnet', fallbacks: crossed }, view);
+    expect(read.problems).toEqual({});
+    expect(read.route.fallbacks).toEqual(crossed);
+    expect(read.route.primary).toEqual({ agentId: 'claude-code', modelId: 'sonnet' });
+  });
+
   it('refuses more fallbacks than the server keeps', () => {
     const fallbacks = Array.from({ length: 4 }, () => ({ agentId: 'claude-code', modelId: 'sonnet' }));
     expect(readRouteForm({ ...toRouteForm(empty), fallbacks }, view).problems.fallbacks).toContain('At most 3');
@@ -168,6 +180,35 @@ describe('the route form', () => {
     const read = readRouteForm(form, view);
     expect(read.problems).toEqual({});
     expect(read.route).toMatchObject({ maxOutputTokens: 64_000, providerRetries: 10, timeoutSeconds: 10, budgetMicroUsd: 0, maxFallbacks: 3, maxRetries: 2 });
+  });
+});
+
+describe('what the routing screen says about agents and fallbacks', () => {
+  it('says, per agent, which settings its adapter can pass on', () => {
+    expect(capabilityHint({ efforts: ['low', 'medium', 'high'], maxOutputTokens: true, providerRetries: true })).toBe('effort low, medium, high; answer size; its own retries');
+    // Codex and OpenCode: effort only.
+    expect(capabilityHint({ efforts: ['low', 'medium', 'high'], maxOutputTokens: false, providerRetries: false })).toBe(
+      'effort low, medium, high; no answer-size setting; no setting for its own retries',
+    );
+    expect(capabilityHint({ efforts: [], maxOutputTokens: false, providerRetries: false })).toContain('no effort setting');
+    expect(capabilityHint(undefined)).toBe('nothing is known about its settings');
+  });
+
+  it('names the agent of an attempt when the server says which, and only the model otherwise', () => {
+    const pairs: RoutingView['pairs'] = [
+      { agentId: 'codex', agentLabel: 'Codex', modelId: 'gpt', modelLabel: 'GPT', providerId: 'openai', enabled: true, configured: true },
+      { agentId: 'opencode', agentLabel: 'OpenCode', modelId: 'gpt', modelLabel: 'GPT', providerId: 'openai', enabled: true, configured: true },
+    ];
+    expect(attemptName(pairs, { agentId: 'opencode', modelId: 'gpt' })).toBe('OpenCode \u00b7 GPT');
+    expect(attemptName(pairs, { modelId: 'gpt' })).toBe('GPT');
+    expect(attemptName(pairs, { agentId: 'gone', modelId: 'gone' })).toBe('gone \u00b7 gone');
+  });
+
+  it('states what a fallback on another agent or provider does, and no longer that it must be the same agent', () => {
+    expect(FALLBACK_BEHAVIOUR).toContain('runs in a new sandbox for that provider');
+    expect(FALLBACK_BEHAVIOUR).toContain('files are carried over and the conversation so far is passed as context');
+    expect(FALLBACK_BEHAVIOUR).toContain('Otherwise the turn stops and you decide.');
+    expect(FALLBACK_BEHAVIOUR).not.toMatch(/same agent/i);
   });
 });
 
@@ -245,6 +286,38 @@ describe('planning a skill import', () => {
     expect(plan.error).toBeNull();
   });
 
+  it('leaves out compiled Python, tests and fixtures as the host import command does', () => {
+    const wide = { ...limits, maxFiles: 10, extensions: ['.md', '.txt', '.py', '.json', '.pyc'] };
+    const plan = planImport(
+      [
+        file('s/SKILL.md'),
+        file('s/scripts/search.py'),
+        file('s/scripts/search.pyc'),
+        file('s/scripts/tests/test_core.py'),
+        file('s/scripts/tests/fixtures/cases.json'),
+        file('s/Fixtures/a.txt'),
+        file('s/data/tests.txt'),
+        file('s/data/test/notes.txt'),
+      ],
+      wide,
+      false,
+    );
+    expect(plan.files).toEqual([
+      { index: 1, path: 'scripts/search.py' },
+      { index: 6, path: 'data/tests.txt' },
+    ]);
+    expect(plan.skipped).toEqual([
+      { path: 'scripts/search.pyc', reason: 'compiled Python file' },
+      { path: 'scripts/tests/test_core.py', reason: 'tests and fixtures' },
+      { path: 'scripts/tests/fixtures/cases.json', reason: 'tests and fixtures' },
+      { path: 'Fixtures/a.txt', reason: 'tests and fixtures' },
+      { path: 'data/test/notes.txt', reason: 'tests and fixtures' },
+    ]);
+    expect(leftOutOfImport('data/colors.csv')).toBeUndefined();
+    expect(leftOutOfImport('a/.cache/x.md')).toBe('hidden file or folder');
+    expect(leftOutOfImport('a/__pycache__/x.md')).toBe('inside __pycache__');
+  });
+
   it('sends SKILL.md alone when asked to, without calling the rest skipped', () => {
     expect(planImport([file('s/SKILL.md'), file('s/a.txt'), file('s/logo.png')], limits, true)).toEqual({ skillMd: 0, files: [], skipped: [], error: null });
   });
@@ -294,6 +367,7 @@ describe('skills in words', () => {
     expect(formatBytes(1023)).toBe('1023 bytes');
     expect(formatBytes(262_144)).toBe('256.0 KiB');
     expect(formatBytes(1_048_576)).toBe('1.0 MiB');
+    expect(formatBytes(4_194_304)).toBe('4.0 MiB');
   });
 });
 

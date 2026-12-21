@@ -396,3 +396,108 @@ export const resolveSkills = (input: { agentId: string; prompt: string }): Promi
   rejected: Array<{ name: string; version: number; reason: string }>;
 }> =>
   api('/admin/skills/resolve', { method: 'POST', json: input });
+
+/* Operations on the Overview. Mirrors apps/api/src/admin/sandboxes.controller.ts and admin.service.ts. */
+
+export interface SavedWorkspace {
+  version: number;
+  bytes: number;
+  entries: number;
+  createdAt: string;
+}
+
+/** A chat's sandbox, a stopped chat's saved workspace, or a sandbox waiting in the warm pool. Never a chat title. */
+export interface AdminSandbox {
+  kind: 'chat' | 'warm';
+  /** Null: a stopped chat that only has a saved workspace. */
+  sandboxId: string | null;
+  chatId: string | null;
+  ownerId: string | null;
+  ownerEmail: string | null;
+  providerId: string | null;
+  lifecycle: 'running' | 'saving' | 'stopped' | 'warm';
+  /** What the sandbox server reports; null when it is gone or was not asked. */
+  runtimeState: string | null;
+  createdAt: string | null;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  activeTurnId: string | null;
+  limits: { cpu: string; memory: string };
+  usage: { cpuPercent: number; memoryUsedMiB: number; memoryTotalMiB: number } | null;
+  snapshot: (SavedWorkspace & { reason: string }) | null;
+  /** The name of the last failed save, stop or restore. */
+  error: string | null;
+}
+
+export interface SandboxesView {
+  /** False when no object storage is configured: saving and stopping are refused. */
+  snapshotsAvailable: boolean;
+  sandboxes: AdminSandbox[];
+}
+
+export const getSandboxes = (signal?: AbortSignal): Promise<SandboxesView> => api('/admin/sandboxes', { signal });
+
+/** Saves the chat's workspace and leaves its sandbox running. */
+export const saveSandboxWorkspace = (chatId: string): Promise<SavedWorkspace> =>
+  api(`/admin/sandboxes/${encodeURIComponent(chatId)}/snapshot`, { method: 'POST' });
+
+/** Saves the workspace, then removes the sandbox. */
+export const stopSandbox = (chatId: string): Promise<SavedWorkspace> => api(`/admin/sandboxes/${encodeURIComponent(chatId)}/stop`, { method: 'POST' });
+
+/** Removes the sandbox without saving. */
+export const deleteSandbox = (chatId: string): Promise<void> => api(`/admin/sandboxes/${encodeURIComponent(chatId)}`, { method: 'DELETE' });
+
+/** One chat's turns added up. The three money figures stay apart. */
+export interface ChatUsage {
+  chatId: string;
+  ownerId: string | null;
+  ownerEmail: string | null;
+  agentId: string;
+  modelId: string;
+  providerId: string;
+  playground: boolean;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  usageCostMicroUsd: number;
+  reportedCostMicroUsd: number;
+  chargedMicroUsd: number;
+  lastActivityAt: string;
+}
+
+export interface ChatUsagePage {
+  total: number;
+  limit: number;
+  offset: number;
+  chats: ChatUsage[];
+}
+
+export const CHAT_USAGE_PAGE_SIZE = 20;
+
+export const getChatUsage = (offset: number, signal?: AbortSignal): Promise<ChatUsagePage> =>
+  api(`/admin/usage/chats?limit=${CHAT_USAGE_PAGE_SIZE}&offset=${offset}`, { signal });
+
+export type SeriesWindow = 'days' | 'hours';
+
+export interface SeriesPoint {
+  /** The start of the day or hour in the server's time zone: "2026-12-21" or "2026-12-21 14:00". */
+  bucket: string;
+  turns: number;
+  failed: number;
+  usageCostMicroUsd: number;
+  firstOutputP50: number | null;
+  firstOutputP95: number | null;
+  activeP50: number | null;
+  sandboxNew: number;
+  sandboxPooled: number;
+  sandboxReused: number;
+}
+
+export interface SeriesView {
+  window: SeriesWindow;
+  points: SeriesPoint[];
+}
+
+export const getSeries = (window: SeriesWindow, signal?: AbortSignal): Promise<SeriesView> => api(`/admin/series?window=${window}`, { signal });

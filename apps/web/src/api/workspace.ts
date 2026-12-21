@@ -1,5 +1,5 @@
 import { api, apiFetch, toApiError } from './client';
-import type { Attachment, SandboxView, WorkspaceFile, WorkspaceListing } from './types';
+import type { Attachment, PreviewSession, SandboxView, WorkspaceFile, WorkspaceListing } from './types';
 
 const chatPath = (chatId: string): string => `/chats/${encodeURIComponent(chatId)}`;
 
@@ -8,6 +8,13 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
 
 export const getSandbox = (chatId: string, signal?: AbortSignal): Promise<SandboxView> =>
   api(`${chatPath(chatId)}/sandbox`, { signal });
+
+/** Gives up the saved files of a stopped chat, so its next message starts with an empty workspace. */
+export const discardSavedWorkspace = (chatId: string): Promise<SandboxView> => api(`${chatPath(chatId)}/sandbox/saved`, { method: 'DELETE' });
+
+/** Asks for the chat's preview address. Asking again while it is in use keeps the same address. */
+export const openPreviewSession = (chatId: string, signal?: AbortSignal): Promise<PreviewSession> =>
+  api(`${chatPath(chatId)}/preview-session`, { method: 'POST', signal });
 
 /** One directory level of the chat's workspace. `path` is relative; '' is the root. */
 export const listFiles = (chatId: string, path: string, signal?: AbortSignal): Promise<WorkspaceListing> =>

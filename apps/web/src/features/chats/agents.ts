@@ -33,6 +33,43 @@ export function describeChatAgent(chat: Pick<Chat, 'agentId' | 'modelId'>, agent
   return { agent: agent?.label ?? chat.agentId, model: model?.label ?? chat.modelId };
 }
 
+/** A model by its label, whichever agent lists it. The raw id when the catalog does not have it. */
+export function modelLabel(agents: ReadonlyArray<AgentOption> | undefined, modelId: string): string {
+  for (const agent of agents ?? []) {
+    const model = agent.models.find((candidate) => candidate.id === modelId);
+    if (model !== undefined) return model.label;
+  }
+  return modelId;
+}
+
+/** "Codex with GPT-5.6". Not through `describeChatAgent`: a fallback may have used a model the agent no longer offers. */
+export function pairInWords(pair: Selection, agents: ReadonlyArray<AgentOption> | undefined): string {
+  return `${agents?.find((candidate) => candidate.id === pair.agentId)?.label ?? pair.agentId} with ${modelLabel(agents, pair.modelId)}`;
+}
+
+/** Why the agent and model cannot be changed right now. Read out with the disabled pickers. */
+export const SWITCH_BLOCKED = 'The agent and model cannot be changed while a turn is running or waiting for an answer.';
+
+/** What changing the agent or model of a chat means, said once after the change. */
+export function switchedText(chat: Pick<Chat, 'agentId' | 'modelId'>, agents: ReadonlyArray<AgentOption> | undefined): string {
+  return `From the next message, ${pairInWords(chat, agents)} answers. Your files and the conversation so far are carried over; the previous agent’s own session is not.`;
+}
+
+const ATTEMPT_REASONS: Readonly<Record<string, string>> = {
+  disabled: 'switched off',
+  not_allowed: 'outside what this operation allows',
+  not_configured: 'provider not configured',
+  unsupported_parameter: 'cannot run with these settings',
+  circuit_open: 'set aside after outage answers',
+  provider_unavailable: 'provider answered with an outage',
+};
+
+/** Why a model was passed over, in words. An unknown code is shown as it is. */
+export function attemptReasonText(reason: string | null): string {
+  if (reason === null) return '';
+  return ATTEMPT_REASONS[reason] ?? reason;
+}
+
 /** A chat title from its first message: one line, at most 60 characters. */
 export function titleFromPrompt(text: string): string {
   const line = text.trim().split(/\s*\n\s*/)[0]?.replace(/\s+/g, ' ') ?? '';

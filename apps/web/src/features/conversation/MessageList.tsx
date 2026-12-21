@@ -1,5 +1,5 @@
 import type { FileUIPart, UIMessage } from 'ai';
-import type { TurnUsage } from '@/api/types';
+import type { AgentOption, TurnUsage } from '@/api/types';
 import { getToolName, isToolUIPart } from 'ai';
 import { FileIcon } from 'lucide-react';
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation';
@@ -53,6 +53,10 @@ interface MessageListProps {
   usage?: ReadonlyMap<string, TurnUsage>;
   /** The last turn, when it ended without writing an answer: there is no message to put its line under. */
   unanswered?: TurnUsage | undefined;
+  /** For the labels in the usage lines. Ids are shown without it. */
+  agents?: ReadonlyArray<AgentOption> | undefined;
+  /** The chat was answered by more than one agent or model: each usage line says which. */
+  namesAgents?: boolean;
   onAnswer: (toolCallId: string, output: QuestionsOutput) => Promise<void>;
 }
 
@@ -67,16 +71,18 @@ export function hasOpenQuestion(message: UIMessage | undefined, submittedAnswers
   );
 }
 
-export function MessageList({ chatId, messages, isBusy, isStarting, submittedAnswers, usage, unanswered, onAnswer }: MessageListProps) {
+export function MessageList({ chatId, messages, isBusy, isStarting, submittedAnswers, usage, unanswered, agents, namesAgents = false, onAnswer }: MessageListProps) {
   const lastId = messages.at(-1)?.id;
   return (
     <Conversation aria-label="Conversation" className="min-h-0 flex-1">
       <ConversationContent className="mx-auto w-full max-w-3xl gap-6 px-4 py-6">
         {messages.map((message) => (
           <ChatMessage
+            agents={agents}
             chatId={chatId}
             key={message.id}
             message={message}
+            namesAgents={namesAgents}
             onAnswer={onAnswer}
             submittedAnswers={submittedAnswers}
             turnIsLive={isBusy && message.id === lastId}
@@ -86,7 +92,7 @@ export function MessageList({ chatId, messages, isBusy, isStarting, submittedAns
         {unanswered !== undefined && !isBusy && !isStarting && (
           <div className="grid gap-1">
             <p className="text-muted-foreground text-sm">This turn ended before the agent wrote an answer.</p>
-            <TurnUsageLine usage={unanswered} />
+            <TurnUsageLine agents={agents} named={namesAgents} usage={unanswered} />
           </div>
         )}
         {isStarting && (
@@ -105,6 +111,8 @@ interface ChatMessageProps {
   message: UIMessage;
   turnIsLive: boolean;
   usage: TurnUsage | undefined;
+  agents: ReadonlyArray<AgentOption> | undefined;
+  namesAgents: boolean;
   submittedAnswers: ReadonlySet<string>;
   onAnswer: (toolCallId: string, output: QuestionsOutput) => Promise<void>;
 }
@@ -114,7 +122,7 @@ function questionMode(part: ToolPart, turnIsLive: boolean, submittedAnswers: Rea
   return submittedAnswers.has(part.toolCallId) ? 'submitted' : 'open';
 }
 
-function ChatMessage({ chatId, message, turnIsLive, usage, submittedAnswers, onAnswer }: ChatMessageProps) {
+function ChatMessage({ chatId, message, turnIsLive, usage, agents, namesAgents, submittedAnswers, onAnswer }: ChatMessageProps) {
   const isUser = message.role === 'user';
   return (
     <Message className={isUser ? 'max-w-[85%]' : 'max-w-full'} from={message.role}>
@@ -151,7 +159,7 @@ function ChatMessage({ chatId, message, turnIsLive, usage, submittedAnswers, onA
           }
           return null;
         })}
-        {usage !== undefined && !turnIsLive && <TurnUsageLine usage={usage} />}
+        {usage !== undefined && !turnIsLive && <TurnUsageLine agents={agents} named={namesAgents} usage={usage} />}
       </MessageContent>
     </Message>
   );

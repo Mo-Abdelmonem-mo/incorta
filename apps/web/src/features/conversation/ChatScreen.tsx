@@ -8,7 +8,8 @@ import { EmptyState, ErrorState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { type TurnState, TurnStateLabel } from '@/features/chats/turn-state';
-import { SandboxStatusPill } from '@/features/workspace/SandboxStatusPill';
+import { discardSavedWorkspace } from '@/api/workspace';
+import { sandboxLifecycleNote, SandboxStatusPill, savedFilesUnusable } from '@/features/workspace/SandboxStatusPill';
 import { useSandbox } from '@/features/workspace/use-sandbox';
 import { WorkspacePanel } from '@/features/workspace/WorkspacePanel';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -85,6 +86,7 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
   // On a narrow window the workspace replaces the conversation, which stays mounted so its
   // stream keeps running.
   const conversationHidden = workspaceOpen && !isWide;
+  const lifecycleNote = sandboxLifecycleNote(sandbox.view);
 
   return (
     <div className="flex h-full min-w-0 flex-1">
@@ -112,6 +114,23 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
             <SandboxStatusPill className="border-0 px-0" hasHistory={hasHistory} sandbox={sandbox} />
           </div>
         )}
+        {opened.status === 'ready' && lifecycleNote !== null && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-1.5 text-muted-foreground text-xs" data-slot="sandbox-lifecycle" role="status">
+            <p>{lifecycleNote}</p>
+            {savedFilesUnusable(sandbox.view) && (
+              <Button
+                onClick={() => {
+                  if (!window.confirm('Start this chat with an empty workspace? Its saved files will be given up. The conversation is kept.')) return;
+                  void discardSavedWorkspace(chatId).then(sandbox.refresh, sandbox.refresh);
+                }}
+                size="sm"
+                variant="outline"
+              >
+                Start with an empty workspace
+              </Button>
+            )}
+          </div>
+        )}
         {opened.status === 'loading' && (
           <div aria-busy="true" aria-label="Loading conversation" className="mx-auto grid w-full max-w-3xl gap-4 p-6" role="status">
             <Skeleton className="ml-auto h-10 w-2/3" />
@@ -135,7 +154,9 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
             <ChatSession
               agents={agents}
               chatId={chatId}
+              key={chatId}
               onSettled={settle}
+              onSwitched={onActivity}
               onTurnState={reportTurnState}
               opened={opened.data}
               takeInitialDraft={takeDraft}

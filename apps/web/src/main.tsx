@@ -4,8 +4,9 @@ import { Root } from './Root';
 import './index.css';
 
 /**
- * The app runs on `localhost` only. Sandbox previews are framed from `127.0.0.1`, and the
- * session cookie is host-only, so on `localhost` it is never sent to a page an agent wrote.
+ * The app runs on `localhost` only. Sandbox previews are framed from names under
+ * `preview.localhost`, another site, and the session cookie is host-only, so it is never sent
+ * to a page an agent wrote.
  * Opened under any other host name (127.0.0.1 included), the app moves itself to `localhost`.
  */
 function ensureAppHost(): boolean {

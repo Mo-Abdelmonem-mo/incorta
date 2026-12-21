@@ -32,7 +32,7 @@ export function WorkspacePanel({ chatId, sandbox, turnKey, hasHistory, onClose }
         {/* The boundaries sit below the header so a crashed pane can still be closed or switched. */}
         <TabsContent className="min-h-0 flex-1" value="preview">
           <ErrorBoundary region="The preview">
-            <PreviewPane hasHistory={hasHistory} sandbox={sandbox} />
+            <PreviewPane chatId={chatId} hasHistory={hasHistory} sandbox={sandbox} />
           </ErrorBoundary>
         </TabsContent>
         <TabsContent className="min-h-0 flex-1" value="files">

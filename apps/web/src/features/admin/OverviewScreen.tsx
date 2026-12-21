@@ -7,7 +7,11 @@ import { adminPath, isPlainClick, navigateTo } from '@/lib/router';
 import { useResource } from '@/lib/use-resource';
 import { cn } from '@/lib/utils';
 import { pairLabel } from './catalog';
+import { OperationsCharts } from './charts';
+import { HealthPanel } from './HealthPanel';
 import { DataTable, EmptyRow, NUM, PageHeader, PickField, ResourceView, Section, Tag, TD, TH, TurnStatusLabel, useAdminFailure, useRefreshable } from './parts';
+import { SandboxesPanel } from './SandboxesPanel';
+import { UsageByChat } from './UsageByChat';
 
 const PERIODS = [
   { value: '1', label: 'Last day' },
@@ -24,6 +28,16 @@ export function OverviewScreen() {
   // Only for the names of agents and models. The screen works without it.
   const catalog = useResource((signal) => getCatalog(signal), []);
   const { refresh } = overview;
+  // Counts presses of Refresh, for the sections that load their own data.
+  const [tick, setTick] = useState(0);
+  // What was last read stays on screen while another period loads, so the sections that do not
+  // depend on the period (sandboxes, trends, usage by chat) keep their state.
+  const [shown, setShown] = useState<Overview>();
+  const latest = overview.data;
+  useEffect(() => {
+    if (latest !== undefined) setShown(latest);
+  }, [latest]);
+  const data = latest ?? shown;
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -47,19 +61,32 @@ export function OverviewScreen() {
           options={PERIODS}
           value={String(days)}
         />
-        <Button onClick={refresh} size="sm" variant="outline">
+        <Button
+          onClick={() => {
+            refresh();
+            setTick((current) => current + 1);
+          }}
+          size="sm"
+          variant="outline"
+        >
           <RefreshCwIcon aria-hidden />
           Refresh
         </Button>
       </PageHeader>
-      <ResourceView name="The overview" resource={overview}>
-        {(data) => <OverviewBody catalog={catalog.data} data={data} onChanged={refresh} />}
-      </ResourceView>
+      {data === undefined || overview.status === 'error' ? (
+        <ResourceView name="The overview" resource={overview}>
+          {() => null}
+        </ResourceView>
+      ) : (
+        <div aria-busy={overview.status === 'loading'} className="grid min-w-0 gap-4">
+          <OverviewBody catalog={catalog.data} data={data} onChanged={refresh} tick={tick} />
+        </div>
+      )}
     </>
   );
 }
 
-function OverviewBody({ data, catalog, onChanged }: { data: Overview; catalog: CatalogView | undefined; onChanged: () => void }) {
+function OverviewBody({ data, catalog, onChanged, tick }: { data: Overview; catalog: CatalogView | undefined; onChanged: () => void; tick: number }) {
   const period = data.days === 1 ? 'the last day' : `the last ${data.days} days`;
   return (
     <>
@@ -118,6 +145,8 @@ function OverviewBody({ data, catalog, onChanged }: { data: Overview; catalog: C
         </DataTable>
       </Section>
 
+      <HealthPanel tick={tick} />
+
       <Section description={`Turns started in ${period}.`} title="Turns and cost">
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
           <Figure label="Turns" value={formatCount(data.totals.turns)} />
@@ -153,6 +182,8 @@ function OverviewBody({ data, catalog, onChanged }: { data: Overview; catalog: C
         </dl>
       </Section>
 
+      <OperationsCharts tick={tick} />
+
       <Section
         description={`Median (p50) and 95th percentile (p95) over turns started in ${period}. ${MISSING} means no turn has that measurement.`}
         title="Latency"
@@ -163,6 +194,8 @@ function OverviewBody({ data, catalog, onChanged }: { data: Overview; catalog: C
       <Section description="Turns that are running or waiting for an answer, on every account." title="Active turns">
         <ActiveTurns catalog={catalog} onChanged={onChanged} turns={data.activeTurns} />
       </Section>
+
+      <SandboxesPanel tick={tick} />
 
       <Section description={`Turns started in ${period}, by agent and model.`} title="By model">
         <DataTable label="Usage by model">
@@ -251,6 +284,8 @@ function OverviewBody({ data, catalog, onChanged }: { data: Overview; catalog: C
           </tbody>
         </DataTable>
       </Section>
+
+      <UsageByChat catalog={catalog} tick={tick} />
 
       <Section description="The 50 most recent turns on every account, newest first." title="Recent turns">
         <TurnTable catalog={catalog} label="Recent turns" turns={data.recentTurns} />

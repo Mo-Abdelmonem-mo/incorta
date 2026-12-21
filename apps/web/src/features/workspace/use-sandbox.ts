@@ -34,7 +34,11 @@ export function useSandbox(chatId: string, active: boolean): SandboxState {
           (next) => {
             // Unchanged answers keep the same object, so nothing re-renders every few seconds.
             setView((current) =>
-              current?.status === next.status && current.previewUrl === next.previewUrl && current.previewLive === next.previewLive
+              current?.status === next.status &&
+              current.previewLive === next.previewLive &&
+              current.lifecycle?.state === next.lifecycle?.state &&
+              current.lifecycle?.savedAt === next.lifecycle?.savedAt &&
+              current.lifecycle?.error === next.lifecycle?.error
                 ? current
                 : next,
             );

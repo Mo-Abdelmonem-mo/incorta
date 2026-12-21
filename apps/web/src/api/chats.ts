@@ -24,6 +24,10 @@ export const openChat = (chatId: string, signal?: AbortSignal): Promise<OpenChat
 export const renameChat = (chatId: string, title: string): Promise<Chat> =>
   api(chatPath(chatId), { method: 'PATCH', json: { title } });
 
+/** Changes the agent and model the chat's next turn runs with. Refused while a turn is running. */
+export const switchChatAgent = (chatId: string, selection: { agentId: string; modelId: string }): Promise<Chat> =>
+  api(chatPath(chatId), { method: 'PATCH', json: { agentId: selection.agentId, modelId: selection.modelId } });
+
 export const deleteChat = (chatId: string): Promise<void> => api(chatPath(chatId), { method: 'DELETE' });
 
 /** Stops the turn on the server. Resolves once what the turn produced has been saved. */

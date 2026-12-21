@@ -1,16 +1,20 @@
-import { CircleAlertIcon, MessageSquareTextIcon, XIcon } from 'lucide-react';
+import { CircleAlertIcon, InfoIcon, MessageSquareTextIcon, XIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listTurns } from '@/api/chats';
+import { listTurns, switchChatAgent } from '@/api/chats';
+import { describeError } from '@/api/errors';
 import type { AgentOption, OpenChat, TurnUsage } from '@/api/types';
 import { Suggestion, Suggestions } from '@/components/ai-elements/suggestion';
 import { EmptyState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
+import { describeChatAgent, findModel, type Selection, SWITCH_BLOCKED, switchedText } from '@/features/chats/agents';
 import type { TurnState } from '@/features/chats/turn-state';
-import { AgentLabel } from './AgentPicker';
+import { AgentLabel, AgentPicker } from './AgentPicker';
+import { ChatTotalsLine } from './ChatTotals';
 import { Composer } from './Composer';
 import { type Draft, EMPTY_DRAFT } from './draft';
 import { hasOpenQuestion, MessageList } from './MessageList';
 import { PROMPT_SUGGESTIONS } from './suggestions';
+import { answeredByMany } from './TurnUsageLine';
 import { useTurn } from './use-turn';
 
 interface ChatSessionProps {
@@ -21,10 +25,15 @@ interface ChatSessionProps {
   takeInitialDraft: () => Draft | undefined;
   onTurnState: (state: TurnState) => void;
   onSettled: () => void;
+  /**
+   * The owner changed the chat's agent or model. Given: the composer offers the pickers.
+   * Left out (a playground run): the agent and model are shown as text, as before.
+   */
+  onSwitched?: () => void;
 }
 
 /** One open chat: its messages, the running turn, and the composer. */
-export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnState, onSettled }: ChatSessionProps) {
+export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnState, onSettled, onSwitched }: ChatSessionProps) {
   // Bumping `version` remounts the composer with `draft` in it.
   const [seed, setSeed] = useState<{ version: number; draft: Draft }>({ version: 0, draft: EMPTY_DRAFT });
   const loadDraft = (draft: Draft): void => {
@@ -44,6 +53,30 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
   }, [refreshUsage, onSettled]);
   const turn = useTurn(chatId, opened, { onSettled: settled, onRejected: loadDraft });
   const { send } = turn;
+
+  // The chat's agent and model as last saved. `opened` is what the chat was when it was loaded.
+  const [selection, setSelection] = useState<Selection>({ agentId: opened.chat.agentId, modelId: opened.chat.modelId });
+  const [switching, setSwitching] = useState(false);
+  const [switched, setSwitched] = useState<{ text: string; error: boolean } | null>(null);
+  const switchTo = (next: Selection | null): void => {
+    if (next === null || switching || (next.agentId === selection.agentId && next.modelId === selection.modelId)) return;
+    setSwitching(true);
+    setSwitched(null);
+    switchChatAgent(chatId, next)
+      .then(
+        (chat) => {
+          setSelection({ agentId: chat.agentId, modelId: chat.modelId });
+          setSwitched({ text: switchedText(chat, agents), error: false });
+          onSwitched?.();
+        },
+        (failure: unknown) => {
+          setSwitched({ text: `The agent and model were not changed. ${describeError(failure)}`, error: true });
+        },
+      )
+      .finally(() => {
+        setSwitching(false);
+      });
+  };
 
   const sendRef = useRef(send);
   sendRef.current = send;
@@ -77,6 +110,13 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
       ? newest
       : undefined;
 
+  // The pickers cannot show a pair that is no longer offered, so it is named here.
+  const current = describeChatAgent(selection, agents);
+  const notOffered =
+    onSwitched !== undefined && agents !== undefined && findModel(agents, selection) === undefined
+      ? `${current.agent} with ${current.model} is no longer offered. Choose another agent or model to continue.`
+      : null;
+
   const isEmpty = turn.messages.length === 0 && !turn.isBusy && !turn.isUploading;
   return (
     <>
@@ -107,7 +147,32 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
           submittedAnswers={turn.submittedAnswers}
           unanswered={unanswered}
           usage={usageByMessage}
+          agents={agents}
+          namesAgents={answeredByMany(usage)}
         />
+      )}
+      <ChatTotalsLine usage={usage} />
+      {switched !== null && (
+        <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+          <div
+            className={`flex items-start gap-2 rounded-lg border bg-paper px-3 py-2 text-sm ${switched.error ? 'border-destructive' : ''}`}
+            data-slot="agent-switch-note"
+            role={switched.error ? 'alert' : 'status'}
+          >
+            {switched.error ? <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" /> : <InfoIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+            <p className="min-w-0 flex-1 text-foreground">{switched.text}</p>
+            <Button
+              aria-label="Dismiss message"
+              onClick={() => {
+                setSwitched(null);
+              }}
+              size="icon-xs"
+              variant="ghost"
+            >
+              <XIcon aria-hidden />
+            </Button>
+          </div>
+        </div>
       )}
       {turn.notice !== null && (
         <div className="mx-auto w-full max-w-3xl px-4 pb-2">
@@ -126,11 +191,15 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
         </div>
       )}
       <Composer
+        hint={notOffered}
         initialDraft={seed.draft}
         isBusy={turn.isBusy}
-        isPending={turn.isStopping || turn.isUploading}
+        // A message sent while the change is being saved could run on either selection.
+        isPending={turn.isStopping || turn.isUploading || switching}
         key={seed.version}
         onSend={(draft) => {
+          // The line about the change is about "the next message": this is it.
+          setSwitched((current) => (current?.error === false ? null : current));
           void turn.send(draft);
         }}
         onStop={() => {
@@ -138,7 +207,11 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
         }}
         placeholder={needsAnswer ? 'Answer the question above to continue' : 'Message the agent'}
       >
-        <AgentLabel agents={agents} chat={opened.chat} />
+        {onSwitched === undefined || agents === undefined ? (
+          <AgentLabel agents={agents} chat={selection} fixed={onSwitched === undefined} />
+        ) : (
+          <AgentPicker agents={agents} disabledReason={state === 'idle' || state === 'failed' ? null : SWITCH_BLOCKED} onChange={switchTo} selection={selection} />
+        )}
       </Composer>
     </>
   );

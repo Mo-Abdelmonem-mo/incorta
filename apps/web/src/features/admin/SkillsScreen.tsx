@@ -48,6 +48,24 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1_048_576).toFixed(1)} MiB`;
 }
 
+const TEST_FOLDERS: ReadonlyArray<string> = ['test', 'tests', '__tests__', 'fixtures'];
+
+/**
+ * Why a file of a chosen folder is not part of the skill, or undefined when it is. The same
+ * rule as the host's import command (`importExclusion` in the API), so a folder gives the same
+ * version whichever way it is imported.
+ */
+export function leftOutOfImport(path: string): string | undefined {
+  const segments = path.split('/');
+  const folders = segments.slice(0, -1);
+  const name = (segments[segments.length - 1] ?? '').toLowerCase();
+  if (segments.some((segment) => segment.startsWith('.'))) return 'hidden file or folder';
+  if (folders.includes('__pycache__')) return 'inside __pycache__';
+  if (name.endsWith('.pyc') || name.endsWith('.pyo')) return 'compiled Python file';
+  if (folders.some((folder) => TEST_FOLDERS.includes(folder.toLowerCase()))) return 'tests and fixtures';
+  return undefined;
+}
+
 export interface ImportPlan {
   /** Index of SKILL.md in the selection. Null when the selection cannot be imported. */
   skillMd: number | null;
@@ -84,15 +102,13 @@ export function planImport(files: ReadonlyArray<{ name: string; relativePath: st
     const segments = entry.path.split('/');
     const name = segments[segments.length - 1] ?? '';
     const dot = name.lastIndexOf('.');
-    const reason = segments.includes('__pycache__')
-      ? 'inside __pycache__'
-      : segments.some((segment) => segment.startsWith('.'))
-        ? 'hidden file or folder'
-        : dot <= 0 || !extensions.includes(name.slice(dot).toLowerCase())
-          ? 'file type not allowed'
-          : entry.size > limits.maxFileBytes
-            ? `larger than ${formatBytes(limits.maxFileBytes)}`
-            : undefined;
+    const reason =
+      leftOutOfImport(entry.path) ??
+      (dot <= 0 || !extensions.includes(name.slice(dot).toLowerCase())
+        ? 'file type not allowed'
+        : entry.size > limits.maxFileBytes
+          ? `larger than ${formatBytes(limits.maxFileBytes)}`
+          : undefined);
     if (reason !== undefined) {
       skipped.push({ path: entry.path, reason });
       continue;
@@ -298,7 +314,7 @@ function ImportSection({ limits, onImported }: { limits: ImportLimits; onImporte
               ref={folderInput}
               type="file"
             />
-            <FieldNote id={`${folderId}-hint`}>The folder that has SKILL.md directly inside it. Subfolders keep their paths. A new choice replaces the one before.</FieldNote>
+            <FieldNote id={`${folderId}-hint`}>The folder that has SKILL.md directly inside it. Subfolders keep their paths. Hidden files, Python caches, and test folders with their fixtures are left out and listed below. A new choice replaces the one before.</FieldNote>
           </div>
         </div>
         <label className="inline-flex items-center gap-2 text-foreground text-sm" htmlFor={onlyId}>

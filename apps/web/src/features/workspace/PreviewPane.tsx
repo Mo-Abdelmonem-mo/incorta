@@ -5,6 +5,7 @@ import { EmptyState, ErrorState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { isSafePreviewUrl } from './preview-url';
+import { usePreviewSession } from './use-preview-session';
 import type { SandboxState } from './use-sandbox';
 
 const EMPTY_COPY = {
@@ -20,6 +21,11 @@ const EMPTY_COPY = {
   error: { title: 'The sandbox is not available', body: 'Its preview cannot be shown. Sending a new message starts a fresh sandbox.' },
 } as const;
 
+const STOPPED_COPY = {
+  title: 'The sandbox is stopped',
+  body: 'It was stopped after a while without use, and its files were saved. Your next message starts a sandbox with those files in it; ask the agent to run the app again to see the preview.',
+} as const;
+
 const EXPIRED_COPY = {
   title: 'The sandbox has expired',
   body: 'A sandbox is removed 60 minutes after its last turn began. Your next message starts a new, empty workspace, so the earlier preview and files are not carried over.',
@@ -28,13 +34,16 @@ const EXPIRED_COPY = {
 /**
  * The live application the agent is serving, in an isolated frame.
  *
- * The page is untrusted. It is loaded straight from 127.0.0.1 (never through this app's
- * origin), without `allow-same-origin`, so it runs in an opaque origin: it cannot read this
- * app's cookies or storage, cannot navigate this window, and gets no referrer.
+ * The page is untrusted. It is loaded from the preview gateway, under a host name of its own
+ * that the server gives to the chat's owner for a few minutes at a time (never through this
+ * app's origin, and never from the sandbox's port directly). It is framed without
+ * `allow-same-origin`, so it runs in an opaque origin: it cannot read this app's cookies or
+ * storage, cannot navigate this window, and gets no referrer.
  */
-export function PreviewPane({ sandbox, hasHistory }: { sandbox: SandboxState; hasHistory: boolean }) {
+export function PreviewPane({ chatId, sandbox, hasHistory }: { chatId: string; sandbox: SandboxState; hasHistory: boolean }) {
   const [reloads, setReloads] = useState(0);
   const { view, error, refresh } = sandbox;
+  const preview = usePreviewSession(chatId, view?.previewLive === true);
 
   if (view === null) {
     if (error !== undefined) {
@@ -47,8 +56,8 @@ export function PreviewPane({ sandbox, hasHistory }: { sandbox: SandboxState; ha
     );
   }
 
-  if (!view.previewLive || !isSafePreviewUrl(view.previewUrl, window.location.origin)) {
-    const copy = view.status === 'none' && hasHistory ? EXPIRED_COPY : EMPTY_COPY[view.status];
+  if (!view.previewLive) {
+    const copy = view.status === 'none' && view.lifecycle?.state === 'stopped' ? STOPPED_COPY : view.status === 'none' && hasHistory ? EXPIRED_COPY : EMPTY_COPY[view.status];
     return (
       <EmptyState icon={<MonitorIcon aria-hidden />} title={copy.title}>
         {copy.body}
@@ -56,13 +65,35 @@ export function PreviewPane({ sandbox, hasHistory }: { sandbox: SandboxState; ha
     );
   }
 
+  const previewUrl = preview.url;
+  if (previewUrl === null && preview.error === undefined) {
+    return (
+      <div aria-busy="true" aria-label="Opening preview" className="h-full p-4" role="status">
+        <Skeleton className="h-full w-full" />
+      </div>
+    );
+  }
+  // An address that is not the gateway's is never framed; it is reported like one that could not be had.
+  if (!isSafePreviewUrl(previewUrl, window.location.origin)) {
+    return (
+      <ErrorState
+        message={preview.error === undefined ? 'The server gave an address this app does not load previews from.' : describeError(preview.error)}
+        onRetry={preview.retry}
+        title="The preview could not be opened"
+      />
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-1 border-b bg-paper px-2 py-1.5">
-        <p className="min-w-0 flex-1 truncate px-1 font-mono text-muted-foreground text-xs">{view.previewUrl}</p>
+        {/* The address itself is what grants access, so it is not put on screen. */}
+        <p className="min-w-0 flex-1 truncate px-1 font-mono text-muted-foreground text-xs">Port 8080 of this chat&apos;s sandbox</p>
         <Button
           aria-label="Reload preview"
           onClick={() => {
+            // The address may have ended (the server restarted, say); asking is free when it has not.
+            preview.retry();
             setReloads((count) => count + 1);
           }}
           size="icon-sm"
@@ -71,17 +102,17 @@ export function PreviewPane({ sandbox, hasHistory }: { sandbox: SandboxState; ha
           <RotateCwIcon aria-hidden />
         </Button>
         <Button asChild size="icon-sm" variant="ghost">
-          <a aria-label="Open preview in a new tab" href={view.previewUrl} referrerPolicy="no-referrer" rel="noopener noreferrer" target="_blank">
+          <a aria-label="Open preview in a new tab" href={previewUrl} referrerPolicy="no-referrer" rel="noopener noreferrer" target="_blank">
             <ExternalLinkIcon aria-hidden />
           </a>
         </Button>
       </div>
       <iframe
         className="min-h-0 w-full flex-1 border-0 bg-white"
-        key={`${view.previewUrl}#${reloads}`}
+        key={`${previewUrl}#${String(reloads)}`}
         referrerPolicy="no-referrer"
         sandbox="allow-scripts allow-forms allow-popups"
-        src={view.previewUrl}
+        src={previewUrl}
         title="Application preview"
       />
     </div>

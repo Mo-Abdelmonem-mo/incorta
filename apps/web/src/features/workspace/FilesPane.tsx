@@ -35,6 +35,13 @@ export function FilesPane({ chatId, sandbox, hasHistory, turnKey }: FilesPanePro
     );
   }
   if (view.status === 'none') {
+    if (view.lifecycle?.state === 'stopped') {
+      return (
+        <EmptyState icon={<FolderTreeIcon aria-hidden />} title="The sandbox is stopped">
+          It was stopped after a while without use, and its files were saved. Your next message starts a sandbox with those files in it.
+        </EmptyState>
+      );
+    }
     if (hasHistory) {
       return (
         <EmptyState icon={<FolderTreeIcon aria-hidden />} title="The sandbox has expired">

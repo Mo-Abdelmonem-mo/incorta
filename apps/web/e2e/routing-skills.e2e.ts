@@ -81,7 +81,7 @@ test('an administrator imports a skill, puts a version in use, and a chat is giv
     // A chat is given the skill: the adapter wrote it into the sandbox before the agent started.
     await startChat(page, 'Say hello.');
     await expect(conversation(page).getByText(REPLY)).toBeVisible();
-    await expect(usageLine(page)).toContainText(`Skills ${SKILL} v1`);
+    await expect(usageLine(page)).toContainText(`Skills provisioned: ${SKILL} v1`);
 
     // Disabled: the next turn of the same chat no longer gets it.
     await page.goto('/admin/skills');
@@ -110,12 +110,17 @@ test('an administrator sets a fallback for the playground, and a scripted outage
     // A setting an allowed agent cannot pass on is marked before saving, and saving is off until it fits.
     const route = section(page, 'Playground turn');
     await route.getByLabel('Requests the agent repeats by itself').fill('0');
-    await expect(route.getByRole('alert').filter({ hasText: 'OpenCode cannot pass this on' })).toBeVisible();
+    await expect(route.getByRole('alert').filter({ hasText: 'OpenCode and Codex cannot pass this on' })).toBeVisible();
     await expect(route.getByRole('button', { name: 'Save route for Playground turn' })).toBeDisabled();
     await route.getByRole('group', { name: 'Allowed agents' }).getByLabel('OpenCode').uncheck();
+    await route.getByRole('group', { name: 'Allowed agents' }).getByLabel('Codex').uncheck();
     await expect(route.getByRole('alert').filter({ hasText: 'cannot pass this on' })).toHaveCount(0);
 
     await expect(route).toContainText('No fallback. A turn whose model cannot be used does not start.');
+    // The page says what a fallback on another agent or provider does, and what each agent can be set to.
+    await expect(route.locator('[data-slot=fallback-behaviour]')).toContainText('runs in a new sandbox for that provider');
+    await expect(route.getByRole('list', { name: 'Settings each agent supports, for Playground turn' })).toContainText('Codex: effort low, medium, high; no answer-size setting');
+    await expect(section(page, 'Model availability')).toContainText('It is kept in Redis, so it survives a restart of the API.');
     await choose(page, route, 'Add a fallback', /Claude Code.*Claude Haiku 5\.5/);
     await expect(route.getByRole('button', { name: /^Remove.*Claude Haiku 5\.5/ })).toBeVisible();
     await choose(page, route, 'Effort', 'high');
@@ -144,7 +149,9 @@ test('an administrator sets a fallback for the playground, and a scripted outage
     await composer(page).fill(`${DOWN}:${SONNET} Say hello.`);
     await page.getByRole('button', { name: 'Send message' }).click();
     await expect(conversation(page).getByText(REPLY)).toBeVisible();
-    await expect(usageLine(page)).toContainText(`Answered by claude-haiku-5-5 because ${SONNET} could not be used`);
+    await expect(usageLine(page)).toContainText(
+      'Answered by Claude Code with Claude Haiku 5.5 because Claude Code with Claude Sonnet 5.5 could not be used (provider answered with an outage)',
+    );
     await expect(usageLine(page)).toContainText('Effort high');
     await shot(page, '31-playground-fallback');
     await expectNoAccessibilityViolations(page);

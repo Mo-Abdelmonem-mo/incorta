@@ -3,7 +3,7 @@ import { ApiError } from './client';
 /** Messages for the codes a user can act on. Anything else shows the server's own message. */
 const ACTIONABLE: Readonly<Record<string, string>> = {
   provider_not_configured:
-    'No API key is configured for this model\u2019s provider. Add the key to the server\u2019s .env file and restart the API, then send again. Nothing was run.',
+    'No API key is configured for this model\u2019s provider. An administrator can add one under Providers & API Keys in the control center. Nothing was run.',
   turn_in_progress: 'This chat is already running a turn. Wait for it to finish or stop it first.',
   spend_limit_reached: 'The spending limit for this provider has been reached, so the turn was not started.',
   too_many_active_turns: 'Too many turns are running right now. Try again in a moment.',

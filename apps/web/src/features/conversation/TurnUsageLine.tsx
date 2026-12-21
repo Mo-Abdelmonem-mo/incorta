@@ -1,10 +1,11 @@
 import { CircleAlertIcon, CircleSlashIcon } from 'lucide-react';
 import { useId } from 'react';
-import type { TurnUsage } from '@/api/types';
+import type { AgentOption, TurnUsage } from '@/api/types';
+import { attemptReasonText, describeChatAgent, pairInWords } from '@/features/chats/agents';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatCount, formatDuration, formatUsd } from '@/lib/format';
 
-const ESTIMATE_NOTE = 'An estimate from the tokens the agent reported, at list prices. It is not a bill.';
+export const ESTIMATE_NOTE = 'An estimate from the tokens the agent reported, at list prices. It is not a bill.';
 
 const ENDINGS: Readonly<Partial<Record<TurnUsage['status'], string>>> = {
   cancelled: 'Stopped',
@@ -12,15 +13,56 @@ const ENDINGS: Readonly<Partial<Record<TurnUsage['status'], string>>> = {
   interrupted: 'Interrupted',
 };
 
-/** The parts of the line that are known, in reading order. A value that is missing has no part. */
-export function usageParts(usage: TurnUsage): string[] {
+/**
+ * Who answered, when it was not who the chat names: "Answered by Codex with GPT-5.6 because
+ * Claude Code with Claude Sonnet 5.5 could not be used (provider answered with an outage)".
+ * Undefined when the turn ran on what was asked for.
+ */
+export function answeredBy(usage: TurnUsage, agents?: ReadonlyArray<AgentOption>): string | undefined {
+  const requestedAgentId = usage.requestedAgentId ?? null;
+  if (usage.requestedModelId === null && requestedAgentId === null) return undefined;
+  const requested = { agentId: requestedAgentId ?? usage.agentId, modelId: usage.requestedModelId ?? usage.modelId };
+  // The first thing recorded against what was asked for. An older record names no agent: it had only one.
+  const passedOver = usage.runtime?.attempts.find(
+    (attempt) => attempt.result !== 'used' && attempt.modelId === requested.modelId && (attempt.agentId ?? requested.agentId) === requested.agentId,
+  );
+  const reason = attemptReasonText(passedOver?.reason ?? null);
+  return `Answered by ${pairInWords(usage, agents)} because ${pairInWords(requested, agents)} could not be used${reason === '' ? '' : ` (${reason})`}`;
+}
+
+/** Whether the turns were answered by more than one agent or model, so that each usage line should say which. */
+export function answeredByMany(usage: ReadonlyArray<Pick<TurnUsage, 'agentId' | 'modelId'>>): boolean {
+  return new Set(usage.map((turn) => `${turn.agentId}/${turn.modelId}`)).size > 1;
+}
+
+/**
+ * The skills of a turn: which were written into its sandbox, and which of those a tool call
+ * was seen reading or running. Not seeing one is not proof that the agent ignored it.
+ */
+export function skillsPart(runtime: NonNullable<TurnUsage['runtime']>): string | undefined {
+  if (runtime.skills.length === 0 || runtime.skillsOutcome !== 'provisioned') return undefined;
+  const provisioned = `Skills provisioned: ${runtime.skills.map((skill) => `${skill.name} v${skill.version}`).join(', ')}`;
+  // An older turn recorded no tool calls against its skills, so nothing is said about their use.
+  if (runtime.skillsUsed === undefined) return provisioned;
+  return `${provisioned} \u00b7 ${runtime.skillsUsed.length === 0 ? 'not seen in use' : `used: ${runtime.skillsUsed.join(', ')}`}`;
+}
+
+/**
+ * The parts of the line that are known, in reading order. A value that is missing has no part.
+ * `named`: the chat has been answered by more than one agent or model, so each line says which.
+ */
+export function usageParts(usage: TurnUsage, agents?: ReadonlyArray<AgentOption>, named = false): string[] {
   const parts: string[] = [];
-  // Said first: the user chose another model than the one that answered.
-  if (usage.requestedModelId !== null) parts.push(`Answered by ${usage.modelId} because ${usage.requestedModelId} could not be used`);
-  if (usage.runtime !== null && usage.runtime.effort !== null) parts.push(`Effort ${usage.runtime.effort}`);
-  if (usage.runtime !== null && usage.runtime.skills.length > 0 && usage.runtime.skillsOutcome === 'provisioned') {
-    parts.push(`Skills ${usage.runtime.skills.map((skill) => `${skill.name} v${skill.version}`).join(', ')}`);
+  // Said first: another agent or model answered than the one the chat names.
+  const answered = answeredBy(usage, agents);
+  if (answered !== undefined) parts.push(answered);
+  else if (named) {
+    const { agent, model } = describeChatAgent(usage, agents);
+    parts.push(`${agent} \u00b7 ${model}`);
   }
+  if (usage.runtime !== null && usage.runtime.effort !== null) parts.push(`Effort ${usage.runtime.effort}`);
+  const skills = usage.runtime === null ? undefined : skillsPart(usage.runtime);
+  if (skills !== undefined) parts.push(skills);
   if (usage.activeMs !== null) parts.push(`Active ${formatDuration(usage.activeMs)}`);
   if (usage.firstOutputMs !== null) parts.push(`First output ${formatDuration(usage.firstOutputMs)}`);
   if (usage.inputTokens !== null || usage.outputTokens !== null) {
@@ -37,11 +79,11 @@ export function usageParts(usage: TurnUsage): string[] {
  * What a finished turn took, under its answer. Shows only what was measured or reported:
  * nothing stands in for a missing value. The time excludes waiting for the user's answers.
  */
-export function TurnUsageLine({ usage }: { usage: TurnUsage }) {
+export function TurnUsageLine({ usage, agents, named = false }: { usage: TurnUsage; agents?: ReadonlyArray<AgentOption> | undefined; named?: boolean }) {
   const noteId = useId();
   if (usage.status === 'running' || usage.status === 'awaiting_answer') return null;
   const ending = ENDINGS[usage.status];
-  const parts = usageParts(usage);
+  const parts = usageParts(usage, agents, named);
   const cost = usage.usageCostMicroUsd === null ? null : formatUsd(usage.usageCostMicroUsd);
   if (ending === undefined && parts.length === 0 && cost === null) return null;
   return (

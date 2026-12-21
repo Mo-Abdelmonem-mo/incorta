@@ -194,12 +194,12 @@ describe('the usage line under an answer', () => {
     };
     const routed = { ...usage, modelId: 'claude-haiku-5-5', requestedModelId: 'claude-sonnet-5-5', runtime };
     expect(usageParts(routed).slice(0, 3)).toEqual([
-      'Answered by claude-haiku-5-5 because claude-sonnet-5-5 could not be used',
+      'Answered by claude-code with claude-haiku-5-5 because claude-code with claude-sonnet-5-5 could not be used',
       'Effort low',
-      'Skills page-layout v2',
+      'Skills provisioned: page-layout v2',
     ]);
     // Skills that never reached the sandbox are not claimed.
-    expect(usageParts({ ...usage, runtime: { ...runtime, skillsOutcome: 'not_reached' } })).not.toContain('Skills page-layout v2');
+    expect(usageParts({ ...usage, runtime: { ...runtime, skillsOutcome: 'not_reached' } }).join(' ')).not.toContain('page-layout');
   });
 
   it('shows nothing for what is not known, instead of zeros', () => {

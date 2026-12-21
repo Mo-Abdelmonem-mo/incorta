@@ -198,7 +198,7 @@ function PricesSection({ catalog }: { catalog: CatalogView }) {
 function ProvidersSection({ catalog }: { catalog: CatalogView }) {
   return (
     <Section
-      description="A credential is named here by the host variable that holds it; its value is never read out. The broker rule is the only request a credential is attached to. It is fixed in code and cannot be changed here."
+      description="A credential is named here by where it is kept; its value is never read out. Keys are stored, replaced and revoked under Providers &amp; API Keys. The broker rule is the only request a credential is attached to. It is fixed in code and cannot be changed here."
       title="Providers and credential references"
     >
       <DataTable label="Providers">
@@ -252,7 +252,7 @@ function ProvidersSection({ catalog }: { catalog: CatalogView }) {
         </tbody>
       </DataTable>
       <p className="mt-2 text-muted-foreground text-sm">
-        A missing credential is set in the host&rsquo;s configuration, followed by a restart of the API. Its models stay listed but cannot run.
+        A missing credential is stored under Providers &amp; API Keys, or set in the host&rsquo;s configuration. Its models stay listed but cannot run.
       </p>
     </Section>
   );
