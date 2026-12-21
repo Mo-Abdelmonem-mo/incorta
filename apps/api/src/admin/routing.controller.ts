@@ -5,6 +5,7 @@ import { AdminGuard, CurrentPrincipal, type Principal, PrincipalGuard } from '..
 import { ApiError, parseInput } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
+import { ProviderRegistry } from '../providers/provider-registry.js';
 import { PROFILE_IDS, SettingsService } from '../settings/settings.service.js';
 import { Availability, availabilityKey, type AvailabilityView } from '../turns/availability.js';
 import {
@@ -50,6 +51,7 @@ export class RoutingController {
     @Inject(TurnsService) private readonly turns: TurnsService,
     @Inject(Database) private readonly database: Database,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(ProviderRegistry) private readonly providerRegistry: ProviderRegistry,
   ) {}
 
   @Get()
@@ -63,7 +65,7 @@ export class RoutingController {
         modelLabel: model.label,
         providerId: model.provider,
         enabled: this.settings.offered(settings, agentId, model.id) !== undefined,
-        configured: this.config.providers[model.provider].apiKey !== undefined,
+        configured: this.providerRegistry.apiKey(model.provider) !== undefined,
       })),
     );
     return {

@@ -3,6 +3,7 @@ import { Sessions } from '../src/auth/principal.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import type { OpenSandboxService, SandboxAccess } from '../src/sandbox/opensandbox.service.js';
 import { ORPHAN_GRACE_MS, POOL_METADATA_KEY, type PoolStatus, SandboxPool } from '../src/sandbox/sandbox-pool.js';
+import { ProviderRegistry } from '../src/providers/provider-registry.js';
 import { SettingsService } from '../src/settings/settings.service.js';
 import { resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
@@ -80,6 +81,7 @@ describe('warm sandbox pool', () => {
       api.app.get(SettingsService),
       testConfig({ WARM_SANDBOXES: String(target) }),
       DESTINATIONS,
+      api.app.get(ProviderRegistry),
     );
     pools.push(pool);
     return pool;

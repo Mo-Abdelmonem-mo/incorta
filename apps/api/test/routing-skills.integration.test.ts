@@ -1,9 +1,13 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readSkillDirectory } from '../src/skills/skill-directory.js';
 import { Sessions } from '../src/auth/principal.js';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
 import { NO_POOL, sandboxes, sh } from './support/sandbox.js';
-import { REPLY, ScriptedProvider, STAND_INS } from './support/scripted-provider.js';
+import { REPLY, run as runCommand, RUN_DONE, ScriptedProvider, STAND_INS } from './support/scripted-provider.js';
 
 /**
  * Skills, effort settings and fallback through the real harness and the real agent CLIs in real
@@ -34,7 +38,8 @@ interface Usage {
     maxOutputTokens: number | null;
     skills: Array<{ name: string; version: number; contentHash: string; reason: string }>;
     skillsOutcome: string;
-    attempts: Array<{ modelId: string; result: string; reason: string | null; providerStatus?: number }>;
+    skillsUsed?: string[];
+    attempts: Array<{ agentId: string; modelId: string; result: string; reason: string | null; providerStatus?: number }>;
   } | null;
 }
 interface ModelBody {
@@ -211,31 +216,41 @@ describe('skills, effort and fallback through the harness, with a scripted provi
   });
 
   describe('an outage of the requested model', () => {
-    it('moves a Claude Code turn to the fallback in the same sandbox before anything was produced', async () => {
+    it('moves a Claude Code turn to the fallback, with its files, before anything was produced', async () => {
       await setRoute({ allowedAgents: ['claude-code'], providerRetries: 0, fallbacks: [{ agentId: 'claude-code', modelId: HAIKU }] });
       const chat = await createChat('claude-code', SONNET);
+      expect((await run(chat, 'An earlier question.')).text).toBe(REPLY);
+      const before = await sandboxOf(chat);
+      await inSandbox(chat, 'echo kept > /workspace/kept.txt');
       provider.down.add(SONNET);
       const { text, turn, bodies } = await run(chat, 'Say hello.').finally(() => provider.down.delete(SONNET));
       expect(text).toBe(REPLY);
       expect([turn.status, turn.modelId, turn.requestedModelId]).toEqual(['completed', HAIKU, SONNET]);
       expect(turn.runtime?.attempts).toEqual([
-        { modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
-        { modelId: HAIKU, result: 'used', reason: null },
+        { agentId: 'claude-code', modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
+        { agentId: 'claude-code', modelId: HAIKU, result: 'used', reason: null },
       ]);
       // With its own repeats switched off the agent asked the model that was down once for the
       // turn and once for its own session title, where it would otherwise go on for minutes.
       expect(bodies.filter((body) => body.model === SONNET).length).toBeLessThanOrEqual(2);
       expect(bodies.at(-1)?.model).toBe(HAIKU);
-      // A known limit, pinned here so a change is noticed: the agent's session keeps the message
-      // of the attempt that failed, so the fallback model is sent the user's message twice.
-      expect(JSON.stringify(bodies.at(-1)).split('Say hello.').length - 1).toBe(2);
+      // The attempt that failed left the message in its own session. The fallback runs in a new
+      // session in a new sandbox, is told what was said before, and gets this message once.
+      expect(JSON.stringify(bodies.at(-1)).split('Say hello.').length - 1).toBe(1);
+      expect(JSON.stringify(bodies.at(-1))).toContain('An earlier question.');
+      expect(await sandboxOf(chat)).not.toBe(before);
+      expect(await inSandbox(chat, 'cat /workspace/kept.txt')).toBe('kept');
       const abandoned = await api.database.query<{ abandoned: string }>('select abandoned_microusd as abandoned from turns where id = $1', [turn.id]);
       expect(Number(abandoned.rows[0]?.abandoned)).toBe(config.turns.reservationMicroUsd);
 
-      // The chat goes on in the same sandbox, on the model its user chose.
-      const sandboxId = await sandboxOf(chat);
+      // The chat goes on with the model its user chose, and still has its files.
       const next = await run(chat, 'And again.');
-      expect([next.text, next.turn.modelId, next.turn.requestedModelId, await sandboxOf(chat)]).toEqual([REPLY, SONNET, null, sandboxId]);
+      expect([next.text, next.turn.modelId, next.turn.requestedModelId]).toEqual([REPLY, SONNET, null]);
+      expect(await inSandbox(chat, 'cat /workspace/kept.txt')).toBe('kept');
+      // From then on it stays where it is.
+      const sandboxId = await sandboxOf(chat);
+      await run(chat, 'Once more.');
+      expect(await sandboxOf(chat)).toBe(sandboxId);
     });
 
     it('ends the turn when there is no fallback, and leaves the chat able to take the next message', async () => {
@@ -244,7 +259,7 @@ describe('skills, effort and fallback through the harness, with a scripted provi
       provider.down.add(SONNET);
       const failed = await run(chat, 'Say hello.').finally(() => provider.down.delete(SONNET));
       expect([failed.turn.status, failed.text]).toEqual(['failed', '']);
-      expect(failed.turn.runtime?.attempts).toEqual([{ modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 }]);
+      expect(failed.turn.runtime?.attempts).toEqual([{ agentId: 'claude-code', modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 }]);
       // The first turn of the chat failed with the agent still in the sandbox: the next one rejoins it.
       const sandboxId = await sandboxOf(chat);
       const next = await run(chat, 'Say hello.');
@@ -259,12 +274,89 @@ describe('skills, effort and fallback through the harness, with a scripted provi
         provider.rejecting.add(SONNET);
         const refused = await run(chat, 'Say hello.').finally(() => provider.rejecting.delete(SONNET));
         expect([agentId, refused.turn.status, refused.turn.modelId]).toEqual([agentId, 'failed', SONNET]);
-        expect(refused.turn.runtime?.attempts).toEqual([{ modelId: SONNET, result: 'used', reason: null }]);
+        expect(refused.turn.runtime?.attempts).toEqual([{ agentId, modelId: SONNET, result: 'used', reason: null }]);
         expect(refused.bodies.every((body) => body.model === SONNET)).toBe(true);
         const next = await run(chat, 'Say hello.');
         expect([agentId, next.turn.status, next.text]).toEqual([agentId, 'completed', REPLY]);
       }
       await setRoute({});
+    });
+  });
+
+  describe('a skill that ships a script and its data', () => {
+    const NAME = 'palette-lookup';
+    const SCRIPT = [
+      'import csv, sys',
+      'from pathlib import Path',
+      '',
+      "rows = csv.DictReader((Path(__file__).parent.parent / 'data' / 'palettes.csv').open(encoding='utf-8'))",
+      "print('; '.join(f\"{row['name']}={row['primary']}\" for row in rows if sys.argv[1] in row['name']))",
+      '',
+    ].join('\n');
+    const DATA = 'name,primary\nteal-calm,#0F766E\nindigo-bold,#4854FE\n';
+    const md = `---\nname: ${NAME}\ndescription: Looks up a colour palette by name. Use when choosing colours.\n---\n# Palette lookup\n\nRun \`python3 ~/.claude/skills/${NAME}/scripts/lookup.py <word>\`.\n`;
+
+    it('is provisioned with every file, and its script runs inside the sandbox with the pinned Python, as the sandbox user', async () => {
+      await admin.json('POST', '/admin/skills/import', {
+        skillMd: md,
+        files: [{ path: 'scripts/lookup.py', content: SCRIPT }, { path: 'data/palettes.csv', content: DATA }],
+        note: 'script and data',
+      });
+      await admin.json('PUT', `/admin/skills/${NAME}/active`, { version: 1 });
+      await admin.json('PUT', `/admin/skills/${NAME}`, { agents: ['claude-code'], alwaysOn: true, enabled: true });
+      const chat = await createChat('claude-code', SONNET);
+
+      // Provisioned, and nothing in the turn touched it: recorded as available, not as used.
+      const idle = await run(chat, 'Say hello.');
+      expect(idle.turn.runtime).toMatchObject({ skills: [{ name: NAME, version: 1 }], skillsOutcome: 'provisioned', skillsUsed: [] });
+      const home = `/home/node/.claude/skills/${NAME}`;
+      expect(await inSandbox(chat, `cat ${home}/data/palettes.csv`)).toBe(DATA.trim());
+      expect(await inSandbox(chat, `stat -c %U ${home}/scripts/lookup.py`)).toBe('node');
+      expect(await inSandbox(chat, 'python3 --version')).toMatch(/^Python 3\.13\./);
+
+      // The model asks the agent's shell tool to run the script; the agent runs it in the sandbox.
+      const response = await user.send(chat, `Pick a colour. ${runCommand(`python3 ~/.claude/skills/${NAME}/scripts/lookup.py teal > /workspace/palette.txt; cat /workspace/palette.txt; id -un`)}`);
+      const chunks = await readStream(response);
+      await until(async () => (await lastUsage(chat)).status !== 'running', 30_000);
+      expect(textOf(chunks)).toBe(RUN_DONE);
+      const outputs = JSON.stringify(chunks.filter((chunk) => chunk.type === 'tool-output-available'));
+      expect(outputs).toContain('teal-calm=#0F766E');
+      expect(outputs).toContain('node');
+      expect(outputs).not.toContain('indigo-bold');
+      expect(await inSandbox(chat, 'cat /workspace/palette.txt')).toBe('teal-calm=#0F766E');
+      // This turn did use it, and the record says so separately from what was provisioned.
+      expect((await lastUsage(chat)).runtime).toMatchObject({ skills: [{ name: NAME }], skillsUsed: [NAME] });
+      // The script got no more than the sandbox has: no credential in its environment, no way out.
+      expect(await inSandbox(chat, `env | grep -c -e '${ANTHROPIC_CANARY}' -e '${OPENAI_CANARY}' || true`)).toBe('0');
+      expect(
+        await inSandbox(chat, `python3 -c "import urllib.request as u; u.urlopen('https://example.com', timeout=5)" >/dev/null 2>&1 && echo REACHED || echo BLOCKED`),
+      ).toBe('BLOCKED');
+      await admin.json('PUT', `/admin/skills/${NAME}`, { enabled: false });
+    });
+
+    // The real package, when this machine has it: not in the repository, so skipped elsewhere.
+    const PACKAGE = process.env['UI_UX_PRO_MAX_DIR'] ?? join(homedir(), '.claude', 'skills', 'ui-ux-pro-max');
+    it.skipIf(!existsSync(join(PACKAGE, 'SKILL.md')))('provisions the full UI UX Pro Max package and runs its search script in the sandbox', async () => {
+      const { skillMd, files } = await readSkillDirectory(PACKAGE, { onlySkillMd: false, exclude: [] });
+      expect(files.length).toBeGreaterThan(30);
+      const imported = await admin.json<{ version: number }>('POST', '/admin/skills/import', { skillMd, files, note: 'full package' });
+      await admin.json('PUT', '/admin/skills/ui-ux-pro-max/active', { version: imported.version });
+      await admin.json('PUT', '/admin/skills/ui-ux-pro-max', { agents: ['claude-code'], alwaysOn: true, enabled: true });
+      const chat = await createChat('claude-code', SONNET);
+      const command = 'python3 ~/.claude/skills/ui-ux-pro-max/scripts/search.py "form error validation" --domain ux -n 2 > /workspace/ux.txt 2> /workspace/ux.err; echo exit=$?';
+      const response = await user.send(chat, `Check the form. ${runCommand(command)}`);
+      const chunks = await readStream(response);
+      await until(async () => (await lastUsage(chat)).status !== 'running', 60_000);
+      expect(textOf(chunks)).toBe(RUN_DONE);
+      expect(JSON.stringify(chunks.filter((chunk) => chunk.type === 'tool-output-available'))).toContain('exit=0');
+      expect(await inSandbox(chat, 'cat /workspace/ux.err')).toBe('');
+      // The script answered from the package's own data files.
+      expect((await inSandbox(chat, 'wc -c < /workspace/ux.txt | tr -d " "')).length).toBeGreaterThan(2);
+      expect(Number(await inSandbox(chat, 'wc -c < /workspace/ux.txt'))).toBeGreaterThan(200);
+      // Every file of the package arrived; Python's own cache, written when the script ran, is not one of them.
+      expect(await inSandbox(chat, "find ~/.claude/skills/ui-ux-pro-max -type f -not -path '*/__pycache__/*' | wc -l")).toBe(String(files.length + 1));
+      expect((await lastUsage(chat)).runtime).toMatchObject({ skills: [{ name: 'ui-ux-pro-max' }], skillsUsed: ['ui-ux-pro-max'] });
+      await admin.json('PUT', '/admin/skills/ui-ux-pro-max', { enabled: false });
     });
   });
 });

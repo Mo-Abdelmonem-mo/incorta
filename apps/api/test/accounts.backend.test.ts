@@ -260,6 +260,38 @@ describe('accounts', () => {
     expect(api.logs.join('\n')).not.toContain(reset.password);
   });
 
+  it('stops a running turn when the password is reset: its partial reply is kept and the old session is worth nothing', async () => {
+    const created = await createUser('omar@example.test');
+    const omar = await signIn('omar@example.test', created.password);
+    const chat = await omar.createChat();
+    const running = await omar.send(chat.id, 'hold');
+    await until(() => runner.holding === 1);
+
+    const reset = await admin.json<{ password: string }>('POST', `/admin/users/${created.id}/password-reset`);
+    // The open stream ends because the turn was stopped; it is not left running for a session nobody holds.
+    expect(textOf(await readStream(running))).toBe('before ');
+    runner.holding = 0;
+    const turn = await api.database.query<{ status: string; error_code: string | null; finished: boolean }>(
+      'select status, error_code, finished_at is not null as finished from turns where chat_id = $1',
+      [chat.id],
+    );
+    expect(turn.rows).toEqual([{ status: 'cancelled', error_code: 'stopped_by_admin', finished: true }]);
+    // What it had written is kept, and nothing after the stop was added.
+    const kept = await api.database.query<{ parts: unknown }>(`select parts from messages where chat_id = $1 and role = 'assistant'`, [chat.id]);
+    expect(JSON.stringify(kept.rows)).toContain('before ');
+    expect(JSON.stringify(kept.rows)).not.toContain('after');
+
+    for (const [method, path, body] of [['GET', '/chats'], ['GET', `/chats/${chat.id}`], ['POST', `/chats/${chat.id}/turns`, { message: { id: 'm2', text: 'again' } }]] as const) {
+      expect(await statusOf(omar, method, path, body)).toBe(401);
+    }
+    expect(await TestUser.signInAs(api.url, 'omar@example.test', created.password)).toBeUndefined();
+    // The new password works, and the chat with its partial reply is still the account's.
+    const back = await signIn('omar@example.test', reset.password);
+    expect(await back.json<unknown[]>('GET', '/chats')).toHaveLength(1);
+    expect(await auditText()).toContain('user_password_reset');
+    expect(await auditText()).not.toContain(reset.password);
+  });
+
   it('lets a user change their own password, which ends their other sessions and keeps this one', async () => {
     const created = await createUser('hana@example.test');
     const here = await signIn('hana@example.test', created.password);

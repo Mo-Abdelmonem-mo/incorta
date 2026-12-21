@@ -130,7 +130,7 @@ describe('attachments and workspace access', () => {
 
   it('reports the sandbox as absent, then starting, and refuses file access and unsafe paths without one', async () => {
     const chat = await alice.createChat();
-    expect(await alice.json('GET', `/chats/${chat.id}/sandbox`)).toEqual({ status: 'none', previewUrl: null, previewLive: false });
+    expect(await alice.json('GET', `/chats/${chat.id}/sandbox`)).toEqual({ status: 'none', previewLive: false, lifecycle: { state: 'none', savedAt: null, error: null } });
     const files = await alice.request('GET', `/chats/${chat.id}/files`);
     expect([files.status, ((await files.json()) as { code: string }).code]).toEqual([409, 'sandbox_not_ready']);
     for (const path of ['../etc/passwd', 'a/../../b', '..', 'a/../../workspace-other/x']) {

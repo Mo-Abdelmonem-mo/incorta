@@ -11,7 +11,9 @@ describe('agent and model catalog', () => {
     expect(resolveSelection('opencode', 'claude-haiku-5-5')?.provider.id).toBe('anthropic');
     // Claude Code runs Anthropic models only.
     expect(resolveSelection('claude-code', 'gpt-5.6')).toBeUndefined();
-    expect(resolveSelection('codex', 'gpt-5.6')).toBeUndefined();
+    // Codex runs OpenAI models only.
+    expect(resolveSelection('codex', 'gpt-5.6')?.provider.id).toBe('openai');
+    expect(resolveSelection('codex', 'claude-haiku-5-5')).toBeUndefined();
     expect(resolveSelection('opencode', 'unknown-model')).toBeUndefined();
     expect(resolveSelection('__proto__', 'claude-sonnet-5-5')).toBeUndefined();
   });

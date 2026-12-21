@@ -13,7 +13,10 @@ import { ApiError } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { recordAudit } from '../admin/audit.js';
 import { Database, isForeignKeyViolation, isUniqueViolation } from '../database/database.js';
+import { ProviderRegistry } from '../providers/provider-registry.js';
+import { SandboxLifecycle } from '../sandbox/sandbox-lifecycle.js';
 import { type Settings, SettingsService } from '../settings/settings.service.js';
+import { skillsUsedBy } from '../skills/skill-usage.js';
 import { SkillsService } from '../skills/skills.service.js';
 import {
   AGENT_RUNNER,
@@ -22,6 +25,7 @@ import {
   type AgentTurnOutcome,
   type PendingQuestion,
   type TurnSkill,
+  WorkspaceUnavailable,
 } from './agent-runner.js';
 import { Availability, availabilityKey } from './availability.js';
 import { fallbacksFor, type OperationId, type Route, routeAllows, type RouteSettings, unsupportedSetting } from './routing.js';
@@ -65,6 +69,10 @@ export interface TurnUsage {
   phaseMs: Record<string, number> | null;
   /** The chat's model, when another one answered. Null when the model above is the one that was asked for. */
   requestedModelId: string | null;
+  /** The chat's agent, when another one answered. Null when it is the same. */
+  requestedAgentId: string | null;
+  /** Why the turn did not complete. A name, never a message. */
+  errorCode: string | null;
   runtime: TurnRuntime | null;
 }
 
@@ -78,6 +86,7 @@ export type AttemptReason =
   | 'provider_unavailable';
 
 export interface TurnAttempt {
+  agentId: string;
   modelId: string;
   /** `skipped`: never sent to the provider. `failed`: the provider answered with an outage. `used`: this one ran the turn. */
   result: 'skipped' | 'failed' | 'used';
@@ -100,6 +109,12 @@ export interface TurnRuntime {
   skills: Array<{ name: string; version: number; contentHash: string; reason: string }>;
   /** `provisioned`: the adapter wrote them into the sandbox before the agent started. */
   skillsOutcome: 'none' | 'provisioned' | 'not_reached';
+  /**
+   * Provisioned skills for which the turn's tool calls show a file of that skill being read or
+   * run. A skill the model only read from its context leaves no such trace, so a name missing
+   * here is not proof that the skill went unused.
+   */
+  skillsUsed: string[];
   /** Approved versions that were held back because their stored content no longer matched its hash. */
   skillsRejected: Array<{ name: string; version: number; reason: string }>;
   attempts: TurnAttempt[];
@@ -109,6 +124,8 @@ export interface TurnRuntime {
 interface TurnPlan {
   requested: AgentSelection;
   selection: AgentSelection;
+  /** True when the route names another pair or allows a retry, so an outage need not end the turn. */
+  fallbackPossible: boolean;
   runtime: TurnRuntime;
   skills: ReadonlyArray<TurnSkill>;
   instructions: string | undefined;
@@ -125,7 +142,8 @@ export const TURN_USAGE_COLUMNS = `turns.id, turns.assistant_message_id as "assi
   turns.waiting_ms::float8 as "waitingMs", turns.first_output_ms as "firstOutputMs",
   turns.sandbox_ready_ms as "sandboxReadyMs", turns.sandbox_created as "sandboxCreated",
   turns.sandbox_pooled as "sandboxPooled", turns.phase_ms as "phaseMs",
-  turns.requested_model_id as "requestedModelId", turns.runtime`;
+  turns.requested_model_id as "requestedModelId", turns.requested_agent_id as "requestedAgentId", turns.runtime,
+  turns.error_code as "errorCode"`;
 
 const TURN_COLUMNS = `id, status, assistant_message_id as "assistantMessageId",
   pending_question as "pendingQuestion", error_code as "errorCode"`;
@@ -161,7 +179,11 @@ const USER_MESSAGES: Readonly<Record<string, string>> = {
   api_stopping: 'The server restarted while this turn was running.',
   agent_failed: 'The agent could not complete this turn.',
   provider_unavailable: 'The model provider could not take the request. Nothing was changed; send the message again to retry.',
+  workspace_unavailable: "This chat's files could not be moved or restored, so the turn did not start. Nothing was changed.",
 };
+/** How much of the earlier conversation is handed to a new agent session. The most recent part is kept. */
+const TRANSCRIPT_CHARACTERS = 24_000;
+const TRANSCRIPT_MESSAGES = 60;
 
 interface ActiveTurn {
   chatId: string;
@@ -220,13 +242,16 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(Availability) private readonly availability: Availability,
     @Inject(SkillsService) private readonly skills: SkillsService,
+    @Inject(ProviderRegistry) private readonly providers: ProviderRegistry,
+    @Inject(SandboxLifecycle) private readonly lifecycle: SandboxLifecycle,
   ) {}
 
   /** Why this model cannot take a turn right now, or null. Does not take a half-open breaker's one attempt. */
   private obstacle(settings: Settings, route: Route, candidate: AgentSelection, wanted: RouteSettings): AttemptReason | null {
     if (this.settings.offered(settings, candidate.agent.id, candidate.model.id) === undefined) return 'disabled';
     if (!routeAllows(route, candidate)) return 'not_allowed';
-    if (this.config.providers[candidate.provider.id].apiKey === undefined) return 'not_configured';
+    if (!this.providers.enabled(candidate.provider.id)) return 'disabled';
+    if (this.providers.apiKey(candidate.provider.id) === undefined) return 'not_configured';
     if (unsupportedSetting(candidate.agent.id, wanted) !== undefined) return 'unsupported_parameter';
     if (this.availability.state(availabilityKey(candidate.provider.id, candidate.model.id), settings.routing.breaker) === 'open') return 'circuit_open';
     return null;
@@ -253,7 +278,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         reason = 'circuit_open';
       }
       if (reason === null) return { chosen: candidate, skipped };
-      skipped.push({ modelId: candidate.model.id, result: 'skipped', reason });
+      skipped.push({ agentId: candidate.agent.id, modelId: candidate.model.id, result: 'skipped', reason });
     }
     return { chosen: undefined, skipped };
   }
@@ -277,7 +302,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       requested: { agentId, modelId },
       effective: chosen === undefined ? null : { agentId: chosen.agent.id, modelId: chosen.model.id },
       settings: { ...wanted, timeoutSeconds: this.timeout(settings, route), promptVersion: route.promptVersion ?? settings.activePromptVersion },
-      attempts: [...skipped, ...(chosen === undefined ? [] : [{ modelId: chosen.model.id, result: 'used' as const, reason: null }])],
+      attempts: [...skipped, ...(chosen === undefined ? [] : [{ agentId: chosen.agent.id, modelId: chosen.model.id, result: 'used' as const, reason: null }])],
     };
   }
 
@@ -327,6 +352,20 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         // Settings cannot change while this turn is being admitted: writers hold this lock
         // exclusively. A pause or a lowered limit therefore applies to every turn admitted after it.
         await client.query(`select pg_advisory_xact_lock_shared(hashtext('settings'))`);
+        // The chat's row is locked for the length of the admission. Saving a workspace takes the
+        // same lock, so a turn is never started in a sandbox that is being packed and removed.
+        const workspace = await client.query<{ state: string; agentId: string; modelId: string; profileId: string | null }>(
+          'select sandbox_state as state, agent_id as "agentId", model_id as "modelId", profile_id as "profileId" from chats where id = $1 for update',
+          [chatId],
+        );
+        const locked = workspace.rows[0];
+        if (locked?.state === 'saving') {
+          throw new ApiError(409, 'workspace_busy', "This chat's files are being saved. Try again in a moment.");
+        }
+        // The chat was read before this lock was taken; its agent and model can have been changed since.
+        if (locked !== undefined && (locked.agentId !== chat.agentId || locked.modelId !== chat.modelId || locked.profileId !== chat.profileId)) {
+          throw new ApiError(409, 'chat_changed', "This chat's agent or model was just changed. Send the message again.");
+        }
         const settings = await this.settings.read(client);
         if (settings.damaged.length > 0) {
           // A stored limit that cannot be read is not replaced by a looser one.
@@ -416,14 +455,15 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
           promptVersion,
           skills: resolved.skills.map(({ name, version, contentHash, reason }) => ({ name, version, contentHash, reason })),
           skillsOutcome: resolved.skills.length === 0 ? 'none' : 'not_reached',
+          skillsUsed: [],
           skillsRejected: resolved.rejected,
-          attempts: [...skipped, { modelId: selection.model.id, result: 'used', reason: null }],
+          attempts: [...skipped, { agentId: selection.agent.id, modelId: selection.model.id, result: 'used', reason: null }],
         };
         const inserted = await client.query<TurnSummary>(
           `insert into turns (chat_id, owner_id, client_request_id, status, assistant_message_id,
                               agent_id, provider_id, model_id, reserved_microusd, prompt_version,
-                              operation, requested_model_id, runtime)
-           values ($1, $2, $3, 'running', gen_random_uuid()::text, $4, $5, $6, $7, $8, $9, $10, $11)
+                              operation, requested_model_id, runtime, requested_agent_id)
+           values ($1, $2, $3, 'running', gen_random_uuid()::text, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            returning ${TURN_COLUMNS}`,
           [
             chatId,
@@ -437,20 +477,27 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
             operation,
             selection.model.id === requested.model.id ? null : requested.model.id,
             JSON.stringify(runtime),
+            selection.agent.id === requested.agent.id ? null : requested.agent.id,
           ],
         );
-        await client.query('update chats set updated_at = now() where id = $1', [chatId]);
+        await client.query('update chats set updated_at = now(), sandbox_used_at = now() where id = $1', [chatId]);
         const [row] = inserted.rows;
         if (row === undefined) throw new Error('The turn was not recorded.');
-        if (selection.model.id !== requested.model.id) {
+        if (selection !== requested) {
           await recordAudit(client, {
             actorId: null,
             action: 'turn_routed',
             target: row.id,
-            detail: { operation, requested: requested.model.id, effective: selection.model.id, attempts: runtime.attempts },
+            detail: {
+              operation,
+              requested: { agentId: requested.agent.id, providerId: requested.provider.id, modelId: requested.model.id },
+              effective: { agentId: selection.agent.id, providerId: selection.provider.id, modelId: selection.model.id },
+              attempts: runtime.attempts,
+            },
           });
         }
-        return { turn: row, plan: { requested, selection, runtime, skills: resolved.skills, instructions, prompt: message.text } };
+        const fallbackPossible = route.maxRetries > 0 || fallbacksFor(route, requested).length > 0;
+        return { turn: row, plan: { requested, selection, fallbackPossible, runtime, skills: resolved.skills, instructions, prompt: message.text } };
       });
     } catch (error) {
       // No turn came of it, so a half-open breaker's one attempt is given back.
@@ -565,12 +612,31 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     };
 
     try {
-      const state = await this.database.query<{ sandboxId: string | null; agentSession: unknown }>(
-        'select sandbox_id as "sandboxId", agent_session as "agentSession" from chats where id = $1',
+      const state = await this.database.query<{
+        sandboxId: string | null;
+        agentSession: unknown;
+        sandboxProviderId: string | null;
+        sessionAgentId: string | null;
+        sessionModelId: string | null;
+      }>(
+        `select sandbox_id as "sandboxId", agent_session as "agentSession", sandbox_provider_id as "sandboxProviderId",
+                session_agent_id as "sessionAgentId", session_model_id as "sessionModelId"
+         from chats where id = $1`,
         [chatId],
       );
       sandboxId = state.rows[0]?.sandboxId ?? undefined;
       let agentSession: unknown = state.rows[0]?.agentSession ?? undefined;
+      // What the chat's sandbox can reach and whose session it holds. An attempt runs in it only
+      // when all three are this attempt's own; anything else gets a new sandbox with the files.
+      let bound = {
+        providerId: state.rows[0]?.sandboxProviderId ?? undefined,
+        agentId: state.rows[0]?.sessionAgentId ?? undefined,
+        modelId: state.rows[0]?.sessionModelId ?? undefined,
+      };
+      // An attempt that follows a failed one never continues that one's session: the failed
+      // session already holds the user's message, and continuing it would send the message twice.
+      let retrying = false;
+      const transcript = (): Promise<string | undefined> => this.transcript(chatId, turn);
       await emit({ type: 'start', messageId: turn.assistantMessageId });
       const attachments = await this.database.query<{ id: string; name: string; data: Buffer }>(
         `select attachments.id, attachments.name, attachments.data from attachments
@@ -595,9 +661,12 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       for (;;) {
         const key = availabilityKey(selection.provider.id, selection.model.id);
         attemptKey = key;
-        const apiKey = this.config.providers[selection.provider.id].apiKey;
-        // Admission chose a configured provider; the configuration does not change while the API runs.
+        // Admission chose a provider with a credential; it can have been revoked or switched off since.
+        const apiKey = this.providers.apiKey(selection.provider.id);
         if (apiKey === undefined) throw new Error('The provider is not configured.');
+        const attempt = selection;
+        const sameSession =
+          !retrying && agentSession !== undefined && bound.providerId === attempt.provider.id && bound.agentId === attempt.agent.id && bound.modelId === attempt.model.id;
         const running = this.runner.run({
           selection,
           apiKey,
@@ -606,19 +675,33 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
           runtime: {
             effort: plan.runtime.effort ?? undefined,
             maxOutputTokens: plan.runtime.maxOutputTokens ?? undefined,
-            providerRetries: plan.runtime.providerRetries ?? undefined,
+            // With somewhere else to go, the host decides about another try: an agent that would
+            // repeat a failing request by itself for minutes is told not to, unless the route says how often.
+            providerRetries: plan.runtime.providerRetries ?? (plan.fallbackPossible ? 0 : undefined),
             skills: plan.skills,
           },
           attachments: attachments.rows,
           sandboxId,
-          agentSession,
+          agentSession: sameSession ? agentSession : undefined,
+          relocate: sandboxId !== undefined && !sameSession,
+          transcript,
+          restore: () => this.lifecycle.latest(chatId),
+          // Only worth the two extra commands when this turn has somewhere else to go.
+          verifyUnchanged: plan.fallbackPossible,
           abortSignal: abort.signal,
           emit,
           onSandbox: async (created) => {
-            const saved = await this.database.query('update chats set sandbox_id = $2 where id = $1', [chatId, created]);
+            const saved = await this.database.query(
+              `update chats set sandbox_id = $2, sandbox_provider_id = $3, sandbox_state = 'running', sandbox_used_at = now(), sandbox_error = null,
+                 agent_session = null, session_agent_id = null, session_model_id = null
+               where id = $1`,
+              [chatId, created, attempt.provider.id],
+            );
             // A sandbox nobody records would never be destroyed, so the runner is told to discard it.
             if (saved.rowCount !== 1) throw new Error('The chat no longer exists.');
             sandboxId = created;
+            agentSession = undefined;
+            bound = { providerId: attempt.provider.id, agentId: undefined, modelId: undefined };
           },
           onSandboxReady: (created, pooled) => {
             timing.sandboxReadyMs = Date.now() - beganAt;
@@ -645,8 +728,14 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
           // a later turn, has to rejoin it; starting a second one beside it would fail.
           if (error.agentSession !== undefined) {
             agentSession = error.agentSession;
+            bound = { ...bound, agentId: attempt.agent.id, modelId: attempt.model.id };
             await this.database
-              .query('update chats set agent_session = $2 where id = $1', [chatId, JSON.stringify(error.agentSession)])
+              .query('update chats set agent_session = $2, session_agent_id = $3, session_model_id = $4 where id = $1', [
+                chatId,
+                JSON.stringify(error.agentSession),
+                attempt.agent.id,
+                attempt.model.id,
+              ])
               .catch(() => undefined);
           }
           if (error.kind !== 'provider_unavailable') {
@@ -654,18 +743,26 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
             throw error;
           }
           this.availability.failure(key, (await this.settings.read()).routing.breaker);
-          // Another attempt is safe only while this one has produced nothing at all: no text, no
-          // tool call, no file. After the first piece of output the turn is never run again.
-          const next = chunks.length === 1 ? await this.nextAttempt(turn.id, plan, selection, error.providerStatus) : undefined;
+          // Another attempt is safe only on evidence that this one did nothing: the provider
+          // answered with an outage, the turn's log holds nothing but its own framing (no text,
+          // no reasoning, no tool call), and the workspace was compared before and after and is
+          // the same. Silence alone is not that evidence; without the comparison the turn stops.
+          const silent = chunks.every((chunk) => chunk.type === 'start' || chunk.type === 'start-step' || chunk.type === 'finish-step');
+          const next = silent && error.workspaceUnchanged === true ? await this.nextAttempt(turn.id, chatId, plan, selection, error.providerStatus) : undefined;
           if (next === undefined) throw error;
           selection = next;
+          retrying = true;
         }
       }
       await emit({ type: 'finish' });
     } catch (error) {
       const reason: unknown = abort.signal.reason;
       const unavailable = error instanceof AgentRunFailed && error.kind === 'provider_unavailable';
-      ended = reason instanceof TurnEnded ? reason : new TurnEnded('failed', unavailable ? 'provider_unavailable' : 'agent_failed');
+      const code = unavailable ? 'provider_unavailable' : error instanceof WorkspaceUnavailable ? 'workspace_unavailable' : 'agent_failed';
+      ended = reason instanceof TurnEnded ? reason : new TurnEnded('failed', code);
+      if (error instanceof WorkspaceUnavailable) {
+        await this.database.query('update chats set sandbox_error = $2 where id = $1', [chatId, error.problem.slice(0, 60)]).catch(() => undefined);
+      }
       if (unavailable) {
         const last = plan.runtime.attempts.findLast((attempt) => attempt.result === 'used');
         if (last !== undefined) Object.assign(last, { result: 'failed', reason: 'provider_unavailable', ...(error.providerStatus === undefined ? {} : { providerStatus: error.providerStatus }) });
@@ -683,6 +780,10 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (runner.abandoned && sandboxId !== undefined) await this.discardSandbox(chatId, sandboxId);
     // The adapter writes a turn's skills into the sandbox before it opens the agent's stream.
     if (plan.skills.length > 0 && timing.phases?.['stream_open'] !== undefined) plan.runtime.skillsOutcome = 'provisioned';
+    plan.runtime.skillsUsed = skillsUsedBy(
+      plan.runtime.skills.map((skill) => skill.name),
+      chunks.filter((chunk) => chunk.type === 'tool-input-available'),
+    );
     // The turn stays registered until it is recorded, so a stop that arrives now waits for the record.
     await this.finish(turn, chatId, chunks, ended, outcome, timing, undefined, plan.runtime);
     await this.closeLog(turn.id, ended);
@@ -698,13 +799,14 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
    * limit must have room for a second reservation. The attempt that is given up keeps its
    * reservation as a charge of its own, because its request did reach the provider.
    */
-  private async nextAttempt(turnId: string, plan: TurnPlan, failed: AgentSelection, providerStatus: number | undefined): Promise<AgentSelection | undefined> {
+  private async nextAttempt(turnId: string, chatId: string, plan: TurnPlan, failed: AgentSelection, providerStatus: number | undefined): Promise<AgentSelection | undefined> {
     const { attempts } = plan.runtime;
     const current = attempts.findLast((attempt) => attempt.result === 'used');
     if (current !== undefined) {
       Object.assign(current, { result: 'failed', reason: 'provider_unavailable', ...(providerStatus === undefined ? {} : { providerStatus }) });
     }
-    const failures = (modelId: string): number => attempts.filter((attempt) => attempt.result === 'failed' && attempt.modelId === modelId).length;
+    const failures = (pair: AgentSelection): number =>
+      attempts.filter((attempt) => attempt.result === 'failed' && attempt.modelId === pair.model.id && attempt.agentId === pair.agent.id).length;
     return this.database.transaction(async (client) => {
       await client.query(`select pg_advisory_xact_lock(hashtext('turn-admission'))`);
       await client.query(`select pg_advisory_xact_lock_shared(hashtext('settings'))`);
@@ -712,8 +814,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       const route = settings.routing.routes[plan.runtime.operation];
       if (settings.damaged.length > 0 || settings.paused || !route.enabled) return undefined;
       const candidates = [
-        ...(failures(failed.model.id) <= route.maxRetries ? [failed] : []),
-        ...[plan.requested, ...fallbacksFor(route, plan.requested)].filter((candidate) => failures(candidate.model.id) === 0),
+        ...(failures(failed) <= route.maxRetries ? [failed] : []),
+        ...[plan.requested, ...fallbacksFor(route, plan.requested)].filter((candidate) => failures(candidate) === 0),
       ];
       const { chosen, skipped } = this.choose(settings, route, candidates, plan.runtime, true);
       if (chosen === undefined) return undefined;
@@ -734,18 +836,39 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         this.availability.release(availabilityKey(chosen.provider.id, chosen.model.id));
         return undefined;
       }
-      attempts.push(...skipped, { modelId: chosen.model.id, result: 'used', reason: null });
+      attempts.push(...skipped, { agentId: chosen.agent.id, modelId: chosen.model.id, result: 'used', reason: null });
+      if (chosen.agent.id !== failed.agent.id) {
+        // Which skills an agent gets depends on the agent, so they are chosen again for the new one.
+        const resolved = await this.skills.resolveForTurn({ agentId: chosen.agent.id, prompt: plan.prompt, chatId }, client);
+        plan.skills = resolved.skills;
+        plan.runtime.skills = resolved.skills.map(({ name, version, contentHash, reason }) => ({ name, version, contentHash, reason }));
+        plan.runtime.skillsOutcome = resolved.skills.length === 0 ? 'none' : 'not_reached';
+        plan.runtime.skillsRejected = resolved.rejected;
+      }
       await client.query(
-        `update turns set abandoned_microusd = abandoned_microusd + reserved_microusd, model_id = $2,
-           requested_model_id = $3, runtime = $4
+        `update turns set abandoned_microusd = abandoned_microusd + reserved_microusd, agent_id = $2, provider_id = $3, model_id = $4,
+           requested_model_id = $5, requested_agent_id = $6, runtime = $7
          where id = $1`,
-        [turnId, chosen.model.id, chosen.model.id === plan.requested.model.id ? null : plan.requested.model.id, JSON.stringify(plan.runtime)],
+        [
+          turnId,
+          chosen.agent.id,
+          chosen.provider.id,
+          chosen.model.id,
+          chosen.model.id === plan.requested.model.id ? null : plan.requested.model.id,
+          chosen.agent.id === plan.requested.agent.id ? null : plan.requested.agent.id,
+          JSON.stringify(plan.runtime),
+        ],
       );
       await recordAudit(client, {
         actorId: null,
         action: 'turn_routed',
         target: turnId,
-        detail: { operation: plan.runtime.operation, requested: plan.requested.model.id, effective: chosen.model.id, attempts },
+        detail: {
+          operation: plan.runtime.operation,
+          requested: { agentId: plan.requested.agent.id, providerId: plan.requested.provider.id, modelId: plan.requested.model.id },
+          effective: { agentId: chosen.agent.id, providerId: chosen.provider.id, modelId: chosen.model.id },
+          attempts,
+        },
       });
       return chosen;
     });
@@ -759,7 +882,9 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
   private async discardSandbox(chatId: string, sandboxId: string): Promise<void> {
     try {
       await this.database.query(
-        'update chats set sandbox_id = null, agent_session = null where id = $1 and sandbox_id = $2',
+        `update chats set sandbox_id = null, agent_session = null, session_agent_id = null, session_model_id = null, sandbox_provider_id = null,
+           sandbox_state = case when exists (select 1 from workspace_snapshots where chat_id = $1) then 'stopped' else 'none' end
+         where id = $1 and sandbox_id = $2`,
         [chatId, sandboxId],
       );
       await this.runner.destroySandbox(sandboxId);
@@ -851,11 +976,40 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       ],
     );
     if (outcome !== undefined) {
-      await this.database.query('update chats set agent_session = $2, updated_at = now() where id = $1', [
-        chatId,
-        JSON.stringify(outcome.agentSession ?? null),
-      ]);
+      // The session belongs to the agent and model that ran the turn, which a fallback may have changed.
+      await this.database.query(
+        `update chats set agent_session = $2, session_agent_id = $3, session_model_id = $4, updated_at = now(), sandbox_used_at = now()
+         where id = $1 and sandbox_id is not null`,
+        [chatId, JSON.stringify(outcome.agentSession ?? null), row.rows[0]?.agentId ?? null, row.rows[0]?.modelId ?? null],
+      );
+    } else {
+      await this.database.query('update chats set sandbox_used_at = now() where id = $1 and sandbox_id is not null', [chatId]);
     }
+  }
+
+  /**
+   * The chat's earlier messages as plain text, for an agent session that starts without them:
+   * who said what, text only, the most recent part when it is long. Tool calls, reasoning and
+   * attachments are left out; the files are in the workspace. Undefined when nothing was said yet.
+   */
+  private async transcript(chatId: string, turn: TurnSummary): Promise<string | undefined> {
+    const { rows } = await this.database.query<{ role: string; parts: Array<{ type?: string; text?: string }> }>(
+      `select role, parts from (
+         select role, parts, position from messages
+         where chat_id = $1 and id <> $2 and id <> (select client_request_id from turns where id = $3)
+         order by position desc limit $4
+       ) recent order by position`,
+      [chatId, turn.assistantMessageId, turn.id, TRANSCRIPT_MESSAGES],
+    );
+    const lines = rows
+      .map(({ role, parts }) => {
+        const said = parts.filter((part) => part.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n').trim();
+        return said === '' ? undefined : `[${role === 'user' ? 'User' : 'Assistant'}]\n${said}`;
+      })
+      .filter((line) => line !== undefined);
+    if (lines.length === 0) return undefined;
+    const whole = lines.join('\n\n');
+    return whole.length <= TRANSCRIPT_CHARACTERS ? whole : `[Earlier messages were left out.]\n\n${whole.slice(-TRANSCRIPT_CHARACTERS)}`;
   }
 
   private async saveAssistantMessage(chatId: string, turn: TurnSummary, chunks: ReadonlyArray<UIMessageChunk>): Promise<void> {

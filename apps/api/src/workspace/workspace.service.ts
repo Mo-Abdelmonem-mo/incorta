@@ -6,15 +6,20 @@ import { ApiError } from '../common/api-error.js';
 import { Database } from '../database/database.js';
 import { WORKSPACE_ROOT, type OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { OpenSandboxService } from '../sandbox/opensandbox.service.js';
+import { type LifecycleStatus, SandboxLifecycle } from '../sandbox/sandbox-lifecycle.js';
 
 export type SandboxStatus = 'none' | 'starting' | 'ready' | 'error';
 
 export interface SandboxView {
   status: SandboxStatus;
-  /** Where the browser loads the preview from. It is a different origin from the application. */
-  previewUrl: string | null;
-  /** Whether something in the sandbox is answering on the preview port right now. */
+  /**
+   * Whether something in the sandbox is answering on the preview port right now. Where the
+   * port is published is not part of this answer: the browser reaches a preview only through
+   * the preview gateway, at an address it asks for separately.
+   */
   previewLive: boolean;
+  /** Whether the chat's files are in a running sandbox, being saved, or saved with the sandbox stopped. */
+  lifecycle: LifecycleStatus;
 }
 
 export interface WorkspaceEntry {
@@ -121,24 +126,36 @@ export class WorkspaceService {
     @Inject(Database) private readonly database: Database,
     @Inject(ChatsService) private readonly chats: ChatsService,
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
+    @Inject(SandboxLifecycle) private readonly lifecycle: SandboxLifecycle,
   ) {}
 
   async sandbox(principal: Principal, chatId: string): Promise<SandboxView> {
     const { sandboxId, running } = await this.chatSandbox(principal, chatId);
     // The first turn of a chat creates its sandbox, and the chat learns the id once it exists.
-    const absent: SandboxView = { status: running ? 'starting' : 'none', previewUrl: null, previewLive: false };
+    const lifecycle = await this.lifecycle.status(chatId);
+    const absent: SandboxView = { status: running ? 'starting' : 'none', previewLive: false, lifecycle };
     if (sandboxId === null) return absent;
     try {
       const view = await this.sandboxes.inspect(sandboxId);
       if (view === undefined) return absent;
       if (view.state !== 'Running') {
-        return { status: view.state === 'Pending' ? 'starting' : 'error', previewUrl: null, previewLive: false };
+        return { status: view.state === 'Pending' ? 'starting' : 'error', previewLive: false, lifecycle };
       }
-      return { status: 'ready', previewUrl: view.previewUrl, previewLive: await this.answers(view.previewUrl) };
+      return { status: 'ready', previewLive: await this.answers(view.previewUrl), lifecycle };
     } catch (error) {
       this.logger.warn(`Sandbox ${sandboxId} could not be inspected: ${error instanceof Error ? error.name : 'unknown error'}`);
-      return { status: 'error', previewUrl: null, previewLive: false };
+      return { status: 'error', previewLive: false, lifecycle };
     }
+  }
+
+  /**
+   * Gives up the chat's saved workspace, so that its next turn starts with an empty one. For
+   * the owner, when the saved copy cannot be restored and the chat would otherwise stay stuck.
+   */
+  async discardSaved(principal: Principal, chatId: string): Promise<SandboxView> {
+    await this.chats.get(principal, chatId);
+    await this.lifecycle.discardSaved(chatId);
+    return this.sandbox(principal, chatId);
   }
 
   async list(principal: Principal, chatId: string, relative: string): Promise<WorkspaceListing> {
@@ -199,6 +216,8 @@ export class WorkspaceService {
     let session: OpenSandboxSession;
     try {
       session = await this.sandboxes.attach(sandboxId);
+      // Reading the files is using the sandbox: it is not stopped for idleness meanwhile.
+      this.lifecycle.touch(chatId);
     } catch {
       throw notReady;
     }

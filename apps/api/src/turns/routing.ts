@@ -154,19 +154,19 @@ export function routeProblem(route: Route): { code: string; message: string } | 
 }
 
 /**
- * The models a turn may move on to when the requested one cannot be used, in the route's order.
+ * The pairs a turn may move on to when the requested one cannot be used, in the route's order.
  *
- * Only the same agent and the same provider qualify. A chat's sandbox can reach one provider,
- * fixed when the sandbox is created, and an agent's session cannot be handed to another agent,
- * so anything else would cost the chat its workspace or its conversation.
+ * Any pair of the catalog qualifies, on any agent and provider. A sandbox reaches one provider,
+ * fixed when it is created, and an agent's session belongs to the agent that made it, so a turn
+ * that moves on gets a new sandbox for the new provider with the chat's files copied into it,
+ * and a new agent session that is given the conversation so far (see the turn lifecycle).
  */
 export function fallbacksFor(route: Route, requested: AgentSelection): AgentSelection[] {
   const found: AgentSelection[] = [];
   for (const { agentId, modelId } of route.fallbacks) {
     const selection = resolveSelection(agentId, modelId);
     if (selection === undefined) continue;
-    if (selection.agent.id !== requested.agent.id || selection.provider.id !== requested.provider.id) continue;
-    if (selection.model.id === requested.model.id) continue;
+    if (selection.agent.id === requested.agent.id && selection.model.id === requested.model.id) continue;
     found.push(selection);
   }
   return found.slice(0, route.maxFallbacks);

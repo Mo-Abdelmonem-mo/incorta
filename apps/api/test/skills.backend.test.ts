@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AGENTS } from '../src/agents/catalog.js';
 import { Sessions } from '../src/auth/principal.js';
+import { hashPackage } from '../src/skills/skill-package.js';
 import { SkillsService } from '../src/skills/skills.service.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
@@ -87,6 +89,7 @@ describe('skills', () => {
   let api: TestApi;
   let admin: TestUser;
   let user: TestUser;
+  const runner = new ScriptedRunner();
 
   const outcome = async (who: TestUser, method: string, path: string, body?: unknown): Promise<string> => {
     const response = await who.request(method, path, body);
@@ -120,7 +123,7 @@ describe('skills', () => {
 
   beforeAll(async () => {
     await resetTestData(config);
-    api = await startApi(config, new ScriptedRunner());
+    api = await startApi(config, runner);
     await resetSkills();
     await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
     const signedIn = await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD);
@@ -155,9 +158,10 @@ describe('skills', () => {
     const view = await admin.json<SkillsView>('GET', '/admin/skills');
     expect(view.skills).toEqual([]);
     expect(view.categories).toEqual([DESIGN]);
-    expect(view.limits).toMatchObject({ maxFiles: 64, maxFileBytes: 262_144, maxBytes: 1_048_576 });
+    expect(view.limits).toMatchObject({ maxFiles: 64, maxFileBytes: 1_048_576, maxBytes: 4_194_304 });
     expect(view.limits.extensions).toContain('.md');
-    expect(view.agents.map((agent) => agent.id).sort()).toEqual(['claude-code', 'opencode']);
+    expect(view.agents.map((agent) => agent.id).sort()).toEqual(Object.keys(AGENTS).sort());
+    expect(view.agents.map((agent) => agent.id)).toEqual(expect.arrayContaining(['claude-code', 'opencode']));
   });
 
   it('imports a skill as version 1: listed, disabled, not active, given to nobody', async () => {
@@ -175,7 +179,7 @@ describe('skills', () => {
     const imported = (await response.json()) as Imported;
     expect(imported.version).toBe(1);
     expect(imported.skill).toMatchObject({ name: 'page-design', enabled: false, activeVersion: null, alwaysOn: false, categories: [] });
-    expect([...imported.skill.agents].sort()).toEqual(['claude-code', 'opencode']);
+    expect([...imported.skill.agents].sort()).toEqual(Object.keys(AGENTS).sort());
     expect(imported.skill.versions).toHaveLength(1);
     expect(imported.skill.versions[0]).toMatchObject({ version: 1, description: 'How to lay out a page.', fileCount: 2, note: 'first import', createdBy: ADMIN_EMAIL });
     expect(imported.skill.versions[0]?.contentHash).toMatch(/^[0-9a-f]{64}$/);
@@ -479,12 +483,138 @@ describe('skills', () => {
     expect(imported.status).toBe(201);
     expect((await listed('large-skill')).versions[0]?.bytes).toBeGreaterThan(800 * 1024);
 
-    const tooLarge = await admin.request('POST', '/admin/skills/import', { skillMd: skillMd('huge-skill', 'y'.repeat(3 * 1024 * 1024)), files: [], note: '' });
+    // Within what the route reads, and refused by the package check: a SKILL.md beyond the size of one file.
+    const oversized = await admin.request('POST', '/admin/skills/import', { skillMd: skillMd('huge-skill', 'y'.repeat(3 * 1024 * 1024)), files: [], note: '' });
+    expect([oversized.status, ((await oversized.json()) as { code: string }).code]).toEqual([422, 'skill_too_large']);
+    // Beyond what the route reads at all: twice the largest skill.
+    const tooLarge = await admin.request('POST', '/admin/skills/import', { skillMd: skillMd('huge-skill', 'y'.repeat(9 * 1024 * 1024)), files: [], note: '' });
     expect([tooLarge.status, ((await tooLarge.json()) as { code: string }).code]).toEqual([413, 'skill_too_large']);
     // A regular user's large body is refused for who they are, and nothing of it is stored.
     expect((await user.request('POST', '/admin/skills/import', { skillMd: skillMd('user-skill', 'Body.'), files, note: '' })).status).toBe(403);
     const reserved = await admin.request('POST', '/admin/skills/import', { skillMd: skillMd('categories', 'Body.'), files: [], note: '' });
     expect([reserved.status, ((await reserved.json()) as { code: string }).code]).toEqual([422, 'skill_md_invalid']);
     expect((await admin.json<SkillsView>('GET', '/admin/skills')).skills.map((skill) => skill.name)).not.toEqual(expect.arrayContaining(['huge-skill', 'user-skill', 'categories']));
+  });
+
+  describe('a skill the size of a real data package', () => {
+    const NAME = 'design-data';
+    /** Lines of a data file that differ from each other, with quotes, commas and letters beyond ASCII, up to a size in bytes. */
+    const dataFile = (seed: string, bytes: number): string => {
+      const lines: string[] = ['id,name,notes'];
+      let size = lines[0]?.length ?? 0;
+      for (let row = 0; size < bytes; row += 1) {
+        const line = `${row},"${seed} ${row}","Größe, naïve café — ${sha256(`${seed}:${row}`)}"`;
+        lines.push(line);
+        size += Buffer.byteLength(line) + 1;
+      }
+      return `${lines.join('\n')}\n`;
+    };
+    // 35 files: two near the per-file limit, three of several hundred KiB, scripts and many small tables. About 3.2 MiB.
+    const files = [
+      { path: 'data/icons-upstream.json', content: JSON.stringify({ rows: dataFile('icon', 780 * 1024) }) },
+      { path: 'data/fonts.csv', content: dataFile('font', 720 * 1024) },
+      { path: 'data/licences.json', content: JSON.stringify({ rows: dataFile('licence', 420 * 1024) }) },
+      { path: 'data/styles.csv', content: dataFile('style', 300 * 1024) },
+      { path: 'data/products.csv', content: dataFile('product', 300 * 1024) },
+      { path: 'scripts/search.py', content: `# ${FILE_MARKER}\nprint("never run on the host")\n` },
+      { path: 'scripts/core.py', content: `# core\n${'x = 1\n'.repeat(6000)}` },
+      ...Array.from({ length: 28 }, (_, index) => ({ path: `data/stacks/stack-${String(index).padStart(2, '0')}.csv`, content: dataFile(`stack${index}`, 24 * 1024) })),
+    ];
+    const body = { skillMd: skillMd(NAME, '# Design data\n\nRun scripts/search.py.', 'Design reference data.'), files, note: 'realistic size' };
+    const bytes = Buffer.byteLength(body.skillMd) + files.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0);
+    const large = { agentId: 'claude-code', prompt: 'Improve the UI', chatId: undefined };
+
+    it('is imported whole, with every file under its own hash', async () => {
+      expect(bytes).toBeGreaterThan(3 * 1024 * 1024);
+      expect(bytes).toBeLessThan(4 * 1024 * 1024);
+      const imported = await importSkill(body);
+      expect(imported.version).toBe(1);
+      expect(imported.skill.versions[0]).toMatchObject({ version: 1, bytes, fileCount: files.length, note: 'realistic size' });
+
+      const detail = await admin.json<{ contentHash: string; content: string; bytes: number; files: Array<{ path: string; bytes: number; sha256: string }> }>(
+        'GET', `/admin/skills/${NAME}/versions/1`);
+      const sorted = [...files].sort((left, right) => (left.path < right.path ? -1 : 1));
+      expect(detail.files).toEqual(sorted.map((file) => ({ path: file.path, bytes: Buffer.byteLength(file.content), sha256: sha256(file.content) })));
+      // The version's hash is the documented one over exactly what was sent.
+      expect(detail.contentHash).toBe(hashPackage({ name: NAME, description: 'Design reference data.', body: detail.content, files }));
+      expect(detail.contentHash).toBe(imported.skill.versions[0]?.contentHash);
+      expect(await audited('skill_version_imported', `${NAME}@1`)).toMatchObject([{ detail: { contentHash: detail.contentHash, bytes, files: files.length } }]);
+    });
+
+    it('is listed and shown without its file contents, and gives up one file at a time', async () => {
+      const list = await admin.request('GET', '/admin/skills');
+      const listText = await list.text();
+      expect(listText.length).toBeLessThan(20_000);
+      expect(listText).not.toContain('Größe');
+
+      const detail = await admin.request('GET', `/admin/skills/${NAME}/versions/1`);
+      const detailText = await detail.text();
+      // Paths, sizes and hashes of 35 files and a short SKILL.md: kilobytes, not megabytes.
+      expect(detailText.length).toBeLessThan(20_000);
+      expect(detailText).not.toContain('Größe');
+      expect(detailText).not.toContain(FILE_MARKER);
+
+      const largest = files[0];
+      const one = await admin.json<{ path: string; content: string }>('GET', `/admin/skills/${NAME}/versions/1/file?path=${largest?.path ?? ''}`);
+      expect(sha256(one.content)).toBe(sha256(largest?.content ?? ''));
+      expect(await outcome(admin, 'GET', `/admin/skills/${NAME}/versions/1/file?path=data/none.csv`)).toBe('404 skill_file_not_found');
+      expect(await outcome(admin, 'GET', `/admin/skills/${NAME}/versions/2/file?path=data/fonts.csv`)).toBe('404 skill_version_not_found');
+    });
+
+    it('refuses one file over the per-file limit, a package over the total, and too many files, each with its code, and stores none of them', async () => {
+      const over = { path: 'data/over.csv', content: 'a'.repeat(1_048_577) };
+      expect(await refusedImport({ ...body, skillMd: skillMd('over-file', 'Body.'), files: [over] })).toBe('422 skill_too_large');
+      // Every file within its own limit, 4.2 MiB together.
+      const heavy = Array.from({ length: 5 }, (_, index) => ({ path: `data/part-${index}.csv`, content: 'a'.repeat(880 * 1024) }));
+      expect(await refusedImport({ skillMd: skillMd('over-total', 'Body.'), files: heavy, note: '' })).toBe('422 skill_too_large');
+      expect(await refusedImport({ skillMd: skillMd('over-count', 'Body.'), files: Array.from({ length: 65 }, (_, index) => ({ path: `f${index}.md`, content: 'x' })), note: '' })).toBe('422 skill_too_many_files');
+      expect(await refusedImport({ skillMd: skillMd('with-cache', 'Body.'), files: [{ path: 'scripts/__pycache__/core.cpython-313.pyc', content: 'x' }], note: '' })).toBe('422 skill_file_type');
+      const names = (await admin.json<SkillsView>('GET', '/admin/skills')).skills.map((skill) => skill.name);
+      expect(names).not.toEqual(expect.arrayContaining(['over-file', 'over-total', 'over-count', 'with-cache']));
+    });
+
+    it('reaches the agent of a turn complete, and is held back whole when one stored byte changes', async () => {
+      await admin.json<Skill>('PUT', `/admin/skills/${NAME}/active`, { version: 1 });
+      await admin.json<Skill>('PUT', `/admin/skills/${NAME}`, { enabled: true, alwaysOn: true, agents: ['claude-code'] });
+
+      const chat = await user.createChat();
+      const before = runner.runs.length;
+      await readStream(await user.send(chat.id, 'hello'));
+      await until(async () => (await api.database.query(`select 1 from turns where chat_id = $1 and status in ('running', 'awaiting_answer')`, [chat.id])).rowCount === 0);
+      expect(runner.runs.length).toBe(before + 1);
+      const given = runner.runs[before]?.runtime.skills.find((skill) => skill.name === NAME);
+      expect(given).toMatchObject({ name: NAME, version: 1, description: 'Design reference data.' });
+      expect(given?.files).toHaveLength(files.length);
+      for (const file of files) expect(sha256(given?.files.find((candidate) => candidate.path === file.path)?.content ?? '')).toBe(sha256(file.content));
+
+      // The turn's record names the skill and its hash, and carries none of its megabytes.
+      const record = await api.database.query<{ runtime: { skills: Array<{ name: string; version: number; contentHash: string }> } }>(
+        'select runtime from turns where chat_id = $1', [chat.id]);
+      expect(record.rows[0]?.runtime.skills.find((skill) => skill.name === NAME)).toMatchObject({ version: 1, contentHash: given?.contentHash });
+      expect(JSON.stringify(record.rows[0]?.runtime).length).toBeLessThan(5_000);
+
+      const skills = api.app.get(SkillsService);
+      // An agent the skill is not approved for is decided without reading the package.
+      expect((await skills.resolveForTurn({ ...large, agentId: 'opencode' })).skills.some((skill) => skill.name === NAME)).toBe(false);
+
+      // One changed byte in the largest stored file, its own stored hash left as it was.
+      const original = await api.database.query<{ files: Array<{ path: string; content: string }> }>('select files from skill_versions where skill_name = $1 and version = 1', [NAME]);
+      const stored = original.rows[0]?.files ?? [];
+      const damaged = stored.map((file) => (file.path === 'data/icons-upstream.json' ? { ...file, content: file.content.replace('icon 7', 'icon 8') } : file));
+      expect(JSON.stringify(damaged)).not.toBe(JSON.stringify(stored));
+      await api.database.query('update skill_versions set files = $2::jsonb where skill_name = $1 and version = 1', [NAME, JSON.stringify(damaged)]);
+      const held = await skills.resolveForTurn(large);
+      expect(held.skills.some((skill) => skill.name === NAME)).toBe(false);
+      expect(held.rejected).toEqual([{ name: NAME, version: 1, reason: 'hash_mismatch' }]);
+      const heldBack = runner.runs.length;
+      await readStream(await user.send(chat.id, 'again'));
+      await until(() => Promise.resolve(runner.runs.length === heldBack + 1));
+      expect(runner.runs[heldBack]?.runtime.skills.some((skill) => skill.name === NAME)).toBe(false);
+      await until(async () => (await api.database.query(`select 1 from turns where chat_id = $1 and status in ('running', 'awaiting_answer')`, [chat.id])).rowCount === 0);
+
+      await api.database.query('update skill_versions set files = $2::jsonb where skill_name = $1 and version = 1', [NAME, JSON.stringify(stored)]);
+      expect((await skills.resolveForTurn(large)).rejected).toEqual([]);
+      await admin.json<Skill>('PUT', `/admin/skills/${NAME}`, { enabled: false });
+    });
   });
 });

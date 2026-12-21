@@ -12,6 +12,7 @@ const SONNET = 'claude-sonnet-5-5';
 const HAIKU = 'claude-haiku-5-5';
 const CLAUDE_SONNET = { agentId: 'claude-code', modelId: SONNET };
 const CLAUDE_HAIKU = { agentId: 'claude-code', modelId: HAIKU };
+const routed = (agentId: string, modelId: string): { agentId: string; providerId: string; modelId: string } => ({ agentId, providerId: 'anthropic', modelId });
 
 interface Route {
   enabled: boolean;
@@ -38,6 +39,7 @@ interface RoutingView {
   bounds: { maxTurnSeconds: number; outputTokens: { min: number; max: number }; maxFallbacks: number; maxRetries: number };
 }
 interface Attempt {
+  agentId: string;
   modelId: string;
   result: string;
   reason: string | null;
@@ -46,7 +48,9 @@ interface Attempt {
 interface Usage {
   id: string;
   status: string;
+  agentId: string;
   modelId: string;
+  requestedAgentId: string | null;
   requestedModelId: string | null;
   chargedMicroUsd: number | null;
   runtime: {
@@ -60,6 +64,11 @@ interface Usage {
     skillsOutcome: string;
     attempts: Attempt[];
   } | null;
+}
+interface Routed {
+  agentId: string;
+  providerId: string;
+  modelId: string;
 }
 interface Preview {
   requested: { agentId: string; modelId: string };
@@ -98,8 +107,8 @@ describe('model routing and fallback', () => {
   };
   const abandoned = async (turnId: string): Promise<number> =>
     Number((await api.database.query<{ abandoned: string }>('select abandoned_microusd as abandoned from turns where id = $1', [turnId])).rows[0]?.abandoned);
-  const routedAudits = async (turnId: string): Promise<Array<{ requested: string; effective: string }>> =>
-    (await api.database.query<{ detail: { requested: string; effective: string } }>(
+  const routedAudits = async (turnId: string): Promise<Array<{ requested: Routed; effective: Routed }>> =>
+    (await api.database.query<{ detail: { requested: Routed; effective: Routed } }>(
       `select detail from audit_log where action = 'turn_routed' and target = $1 order by id`,
       [turnId],
     )).rows.map((row) => row.detail);
@@ -210,7 +219,7 @@ describe('model routing and fallback', () => {
       providerRetries: 0,
       timeoutSeconds: 120,
       skillsOutcome: 'none',
-      attempts: [{ modelId: SONNET, result: 'used', reason: null }],
+      attempts: [{ agentId: 'claude-code', modelId: SONNET, result: 'used', reason: null }],
     });
     expect(turn.requestedModelId).toBeNull();
     // What is recorded names settings only: no credential and nothing of the message.
@@ -270,7 +279,7 @@ describe('model routing and fallback', () => {
     const earlier = await user.createChat('opencode', SONNET);
     await setRoute('chat', { allowedAgents: ['claude-code'], primary: CLAUDE_HAIKU });
     const offered = await user.json<Array<{ id: string; models: unknown[] }>>('GET', '/agents');
-    expect(offered.map((agent) => [agent.id, agent.models.length])).toEqual([['claude-code', 2], ['opencode', 0]]);
+    expect(offered.map((agent) => [agent.id, agent.models.length])).toEqual([['claude-code', 2], ['opencode', 0], ['codex', 0]]);
     expect(await user.json('GET', '/agents/default')).toEqual({ primary: CLAUDE_HAIKU });
     expect(await refusal(await user.request('POST', '/chats', { agentId: 'opencode', modelId: SONNET }))).toEqual([422, 'unsupported_selection']);
     // The playground has its own route and still allows it.
@@ -311,10 +320,10 @@ describe('model routing and fallback', () => {
     expect(runner.runs[0]?.selection.model.id).toBe(HAIKU);
     expect([turn.status, turn.modelId, turn.requestedModelId]).toEqual(['completed', HAIKU, SONNET]);
     expect(turn.runtime?.attempts).toEqual([
-      { modelId: SONNET, result: 'skipped', reason: 'disabled' },
-      { modelId: HAIKU, result: 'used', reason: null },
+      { agentId: 'claude-code', modelId: SONNET, result: 'skipped', reason: 'disabled' },
+      { agentId: 'claude-code', modelId: HAIKU, result: 'used', reason: null },
     ]);
-    expect(await routedAudits(turn.id)).toEqual([expect.objectContaining({ requested: SONNET, effective: HAIKU })]);
+    expect(await routedAudits(turn.id)).toEqual([expect.objectContaining({ requested: routed('claude-code', SONNET), effective: routed('claude-code', HAIKU) })]);
     expect(await abandoned(turn.id)).toBe(0);
     // The chat still names the model its user chose.
     expect((await user.json<{ chat: { modelId: string } }>('GET', `/chats/${chat.id}`)).chat.modelId).toBe(SONNET);
@@ -325,16 +334,68 @@ describe('model routing and fallback', () => {
     expect(runner.runs).toHaveLength(1);
   });
 
-  it('never crosses to another provider or agent, and never to one without a credential', async () => {
+  it('crosses to another agent when the chain says so: files moved, conversation handed over, message sent once', async () => {
     await setRoute('chat', { fallbacks: [{ agentId: 'opencode', modelId: 'gpt-5.4-mini' }, { agentId: 'opencode', modelId: HAIKU }], maxFallbacks: 3 });
-    const claude = await user.createChat();
-    await setEnabled(SONNET, false);
-    // OpenCode's models are in the chain, but a Claude Code chat never moves to another agent.
-    expect(await refusal(await user.send(claude.id, 'hello'))).toEqual([409, 'selection_unavailable']);
-    // OpenAI has no credential here: neither the requested model nor its fallback gets a turn.
+    const chat = await user.createChat();
+    expect((await run(user, chat.id, 'first')).text).toBe('turn 1: first');
+    const home = runner.runs[0]?.sandboxId;
+    expect(home).toBeUndefined();
+    runner.runs.length = 0;
+    runner.moves.length = 0;
+    runner.transcripts.length = 0;
+
+    const { text, types, turn } = await run(user, chat.id, `down:${SONNET}`);
+    expect(runner.runs.map((each) => [each.selection.agent.id, each.selection.model.id, each.relocate])).toEqual([
+      ['claude-code', SONNET, false],
+      ['opencode', HAIKU, true],
+    ]);
+    // The other agent starts its own session: nothing of Claude Code's is carried over.
+    expect(runner.runs[1]?.agentSession).toBeUndefined();
+    expect(text).toBe(`turn 1: down:${SONNET}`);
+    expect(types).toEqual(['start', 'text-start', 'text-delta', 'text-end', 'finish']);
+    // The workspace went to a new sandbox, and the one it left was removed.
+    expect(runner.moves).toEqual([{ from: runner.runs[0]?.sandboxId, to: expect.any(String) as string, providerId: 'anthropic' }]);
+    expect(runner.destroyed).toContain(runner.moves[0]?.from);
+    // The new session is told what was said before, and is given this message once, as its prompt.
+    expect(runner.transcripts[0]).toBeUndefined();
+    expect(runner.transcripts[1]).toContain('[User]\nfirst');
+    expect(runner.transcripts[1]).toContain('[Assistant]\nturn 1: first');
+    expect(runner.transcripts[1]).not.toContain('down:');
+    expect([turn.status, turn.agentId, turn.modelId, turn.requestedAgentId, turn.requestedModelId]).toEqual(['completed', 'opencode', HAIKU, 'claude-code', SONNET]);
+    // OpenAI has no credential here, so its link of the chain is passed over and named.
+    expect(turn.runtime?.attempts).toEqual([
+      { agentId: 'claude-code', modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
+      { agentId: 'opencode', modelId: 'gpt-5.4-mini', result: 'skipped', reason: 'not_configured' },
+      { agentId: 'opencode', modelId: HAIKU, result: 'used', reason: null },
+    ]);
+    expect(await routedAudits(turn.id)).toEqual([expect.objectContaining({ requested: routed('claude-code', SONNET), effective: routed('opencode', HAIKU) })]);
+    const stored = await user.json<{ chat: { agentId: string; modelId: string }; messages: Array<{ role: string; parts: Array<{ type: string; text?: string }> }> }>('GET', `/chats/${chat.id}`);
+    expect(stored.messages.filter((message) => message.role === 'user' && message.parts.some((part) => part.text === `down:${SONNET}`))).toHaveLength(1);
+    // The chat still names what its user chose, and the next turn goes back to it with the conversation.
+    expect(stored.chat).toMatchObject({ agentId: 'claude-code', modelId: SONNET });
+    runner.runs.length = 0;
+    runner.transcripts.length = 0;
+    const back = await run(user, chat.id, 'third');
+    expect(runner.runs.map((each) => [each.selection.agent.id, each.relocate, each.agentSession])).toEqual([['claude-code', true, undefined]]);
+    expect(runner.transcripts[0]).toContain(`turn 1: down:${SONNET}`);
+    expect(back.turn.requestedModelId).toBeNull();
+
+    // A requested provider without a credential gets no turn at all.
     const openai = await user.createChat('opencode', 'gpt-5.6');
+    await setRoute('chat', {});
     expect(await refusal(await user.send(openai.id, 'hello'))).toEqual([409, 'provider_not_configured']);
-    expect(runner.runs).toHaveLength(0);
+  });
+
+  it('does not move on when it cannot show that the failed attempt left the workspace alone', async () => {
+    await setRoute('chat', { fallbacks: [CLAUDE_HAIKU], maxRetries: 1 });
+    const chat = await user.createChat();
+    for (const script of ['dirty', 'unsure']) {
+      runner.runs.length = 0;
+      const { turn, types } = await run(user, chat.id, `${script}:${SONNET}`);
+      expect(runner.runs).toHaveLength(1);
+      expect([turn.status, turn.modelId, turn.requestedModelId]).toEqual(['failed', SONNET, null]);
+      expect(types).toEqual(['start', 'error']);
+    }
   });
 
   it('moves to the fallback when the provider answers with an outage before anything was produced', async () => {
@@ -347,13 +408,13 @@ describe('model routing and fallback', () => {
     expect(types).toEqual(['start', 'text-start', 'text-delta', 'text-end', 'finish']);
     expect([turn.status, turn.modelId, turn.requestedModelId]).toEqual(['completed', HAIKU, SONNET]);
     expect(turn.runtime?.attempts).toEqual([
-      { modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
-      { modelId: HAIKU, result: 'used', reason: null },
+      { agentId: 'claude-code', modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
+      { agentId: 'claude-code', modelId: HAIKU, result: 'used', reason: null },
     ]);
     // The attempt that was given up keeps its reservation as a charge of its own.
     expect(await abandoned(turn.id)).toBe(reservation);
     expect(await spent(`id = '${turn.id}'`)).toBe((turn.chargedMicroUsd ?? 0) + reservation);
-    expect(await routedAudits(turn.id)).toEqual([expect.objectContaining({ requested: SONNET, effective: HAIKU })]);
+    expect(await routedAudits(turn.id)).toEqual([expect.objectContaining({ requested: routed('claude-code', SONNET), effective: routed('claude-code', HAIKU) })]);
 
     // Without a chain the same outage ends the turn, with nothing run twice.
     await setRoute('chat', {});
@@ -362,7 +423,7 @@ describe('model routing and fallback', () => {
     expect(runner.runs).toHaveLength(1);
     expect([alone.turn.status, alone.turn.modelId, alone.turn.requestedModelId]).toEqual(['failed', SONNET, null]);
     expect(alone.types).toEqual(['start', 'error']);
-    expect(alone.turn.runtime?.attempts).toEqual([{ modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 }]);
+    expect(alone.turn.runtime?.attempts).toEqual([{ agentId: 'claude-code', modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 }]);
   });
 
   it('never runs a turn again after it produced output, was stopped, or failed for an unknown reason', async () => {
@@ -383,7 +444,7 @@ describe('model routing and fallback', () => {
     const crashed = await run(user, chat.id, 'crash');
     expect(runner.runs).toHaveLength(1);
     expect(crashed.turn.status).toBe('failed');
-    expect(crashed.turn.runtime?.attempts).toEqual([{ modelId: SONNET, result: 'used', reason: null }]);
+    expect(crashed.turn.runtime?.attempts).toEqual([{ agentId: 'claude-code', modelId: SONNET, result: 'used', reason: null }]);
 
     // A request the provider refused is not an outage: it is not sent to another model.
     runner.runs.length = 0;
@@ -419,8 +480,8 @@ describe('model routing and fallback', () => {
     expect(runner.runs.map((each) => each.selection.model.id)).toEqual([SONNET, SONNET]);
     expect([retried.turn.status, retried.turn.requestedModelId]).toEqual(['completed', null]);
     expect(retried.turn.runtime?.attempts).toEqual([
-      { modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
-      { modelId: SONNET, result: 'used', reason: null },
+      { agentId: 'claude-code', modelId: SONNET, result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
+      { agentId: 'claude-code', modelId: SONNET, result: 'used', reason: null },
     ]);
     expect(await abandoned(retried.turn.id)).toBe(reservation);
 
@@ -507,7 +568,7 @@ describe('model routing and fallback', () => {
     runner.runs.length = 0;
     const routed = await run(user, chat.id, 'hello');
     expect(runner.runs.map((each) => each.selection.model.id)).toEqual([HAIKU]);
-    expect(routed.turn.runtime?.attempts[0]).toEqual({ modelId: SONNET, result: 'skipped', reason: 'circuit_open' });
+    expect(routed.turn.runtime?.attempts[0]).toEqual({ agentId: 'claude-code', modelId: SONNET, result: 'skipped', reason: 'circuit_open' });
     await setRoute('chat', {});
 
     // After the cooldown one turn is let through. It meets another outage: set aside again.

@@ -123,7 +123,7 @@ export class OpenSandboxService {
   }
 
   /** The state of a sandbox and where its preview port is published. Undefined when it no longer exists. */
-  async inspect(sandboxId: string): Promise<{ state: string; previewUrl: string; expiresAt: Date | null } | undefined> {
+  async inspect(sandboxId: string): Promise<{ state: string; previewUrl: string; expiresAt: Date | null; createdAt: Date } | undefined> {
     let handle: Sandbox;
     try {
       handle = await Sandbox.connect({ connectionConfig: this.connection, sandboxId, skipHealthCheck: true });
@@ -133,12 +133,26 @@ export class OpenSandboxService {
     }
     try {
       const [info, endpoint] = await Promise.all([handle.getInfo(), handle.getEndpoint(PREVIEW_PORT)]);
-      return { state: info.status.state, previewUrl: `http://${endpoint.endpoint}/`, expiresAt: info.expiresAt };
+      return { state: info.status.state, previewUrl: `http://${endpoint.endpoint}/`, expiresAt: info.expiresAt, createdAt: info.createdAt };
     } catch (error) {
       if (error instanceof SandboxApiException && error.statusCode === 404) return undefined;
       throw error;
     } finally {
       await handle.close();
+    }
+  }
+
+  /** What a sandbox is using right now. Undefined when it is gone or cannot say. */
+  async usage(sandboxId: string): Promise<{ cpuPercent: number; memoryUsedMiB: number; memoryTotalMiB: number } | undefined> {
+    let handle: Sandbox | undefined;
+    try {
+      handle = await Sandbox.connect({ connectionConfig: this.connection, sandboxId, skipHealthCheck: true });
+      const metrics = await handle.getMetrics();
+      return { cpuPercent: metrics.cpuUsedPercentage, memoryUsedMiB: metrics.memoryUsedMiB, memoryTotalMiB: metrics.memoryTotalMiB };
+    } catch {
+      return undefined;
+    } finally {
+      await handle?.close().catch(() => undefined);
     }
   }
 

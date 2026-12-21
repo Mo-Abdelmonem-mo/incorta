@@ -36,6 +36,17 @@ export const ASK = 'SCRIPT-ASK';
 export const FAIL = 'SCRIPT-FAIL';
 /** Followed by `:<model id>`: that model answers with an outage, every time. */
 export const DOWN = 'SCRIPT-DOWN';
+/**
+ * `run('<command>')` in a prompt makes the model ask the agent's shell tool to run that command,
+ * once, and then say that it is done. The command travels as Base64 so that no quoting in the
+ * request can change it.
+ */
+export const RUN = 'SCRIPT-RUN:';
+export const run = (command: string): string => `${RUN}${Buffer.from(command).toString('base64')}.`;
+export const RUN_DONE = 'The command has finished.';
+/** The shell tool of each agent, and the name of its command argument. */
+const SHELL_TOOLS: Readonly<Record<string, string>> = { Bash: 'command', bash: 'command', exec_command: 'cmd' };
+
 /** A three-request conversation: thinking and a file write, then a background server, then text. */
 export const BUILD = 'SCRIPT-BUILD';
 export const BUILD_THINKING = 'The user wants a page. I will write index.html and serve it on port 8080.';
@@ -96,13 +107,19 @@ const isToolResult = (block: unknown): boolean => (block as { type?: unknown } |
  * from the request alone: the number of tool results that follow the prompt carrying the marker.
  * Requests that do not offer the Write and Bash tools are never answered with a tool call.
  */
+/**
+ * A message as text, without the earlier conversation the application puts in front of a new
+ * session's first message: a marker that an earlier message carried is not a marker of this one.
+ */
+const ownText = (message: unknown): string => JSON.stringify(message).replace(/<conversation_so_far>.*?<\/conversation_so_far>/gs, '');
+
 function buildStep(conversation: ReadonlyArray<unknown>, tools: unknown): number | undefined {
   const offered = new Set((Array.isArray(tools) ? tools : []).map((tool) => (tool as { name?: unknown } | null)?.name));
   if (!offered.has('Write') || !offered.has('Bash')) return undefined;
   const prompt = conversation.findLastIndex(
     (message) => (message as { role?: unknown } | null)?.role === 'user' && !blocksOf(message).some(isToolResult),
   );
-  if (prompt < 0 || !JSON.stringify(conversation[prompt]).includes(BUILD)) return undefined;
+  if (prompt < 0 || !ownText(conversation[prompt]).includes(BUILD)) return undefined;
   return conversation.slice(prompt + 1).flatMap(blocksOf).filter(isToolResult).length;
 }
 
@@ -150,6 +167,41 @@ function openaiText(model: string, text: string): string[] {
     ['response.output_item.done', { type: 'response.output_item.done', sequence_number: 6, output_index: 0, item: done }],
     ['response.completed', { type: 'response.completed', sequence_number: 7, response: { ...response, status: 'completed', output: [done], usage: { input_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens: 6, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 21 } } }],
   ]);
+}
+
+function openaiToolCall(model: string, name: string, input: unknown): string[] {
+  const response = { id: 'resp_scripted_call', object: 'response', created_at: 1_797_000_000, model, status: 'in_progress', output: [] };
+  const args = JSON.stringify(input);
+  const item = { id: 'fc_scripted', type: 'function_call', status: 'in_progress', call_id: 'call_scripted_run', name, arguments: '' };
+  const done = { ...item, status: 'completed', arguments: args };
+  return sse([
+    ['response.created', { type: 'response.created', sequence_number: 0, response }],
+    ['response.output_item.added', { type: 'response.output_item.added', sequence_number: 1, output_index: 0, item }],
+    ['response.function_call_arguments.delta', { type: 'response.function_call_arguments.delta', sequence_number: 2, item_id: item.id, output_index: 0, delta: args }],
+    ['response.function_call_arguments.done', { type: 'response.function_call_arguments.done', sequence_number: 3, item_id: item.id, output_index: 0, arguments: args }],
+    ['response.output_item.done', { type: 'response.output_item.done', sequence_number: 4, output_index: 0, item: done }],
+    ['response.completed', { type: 'response.completed', sequence_number: 5, response: { ...response, status: 'completed', output: [done], usage: { input_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens: 6, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 21 } } }],
+  ]);
+}
+
+/**
+ * What a request that carries a `run(...)` prompt is answered with: the shell call, or, once
+ * the request also carries that call's result, the closing text. Undefined when the request is
+ * not one: no marker in its last user message, or no shell tool on offer.
+ */
+function runStep(conversation: ReadonlyArray<unknown>, tools: unknown): { tool: string; input: Record<string, string> } | 'done' | undefined {
+  const offered = (Array.isArray(tools) ? tools : []).map((tool) => (tool as { name?: unknown } | null)?.name);
+  const tool = Object.keys(SHELL_TOOLS).find((name) => offered.includes(name));
+  const isResult = (item: unknown): boolean => {
+    const type = (item as { type?: unknown } | null)?.type;
+    return type === 'function_call_output' || blocksOf(item).some(isToolResult);
+  };
+  const prompt = conversation.findLastIndex((item) => (item as { role?: unknown } | null)?.role === 'user' && !isResult(item) && ownText(item).includes(RUN));
+  if (tool === undefined || prompt < 0) return undefined;
+  if (conversation.slice(prompt + 1).some(isResult)) return 'done';
+  const encoded = new RegExp(`${RUN}([A-Za-z0-9+/=]+)\\.`).exec(ownText(conversation[prompt]))?.[1];
+  if (encoded === undefined) return undefined;
+  return { tool, input: { [SHELL_TOOLS[tool] ?? 'command']: Buffer.from(encoded, 'base64').toString() } };
 }
 
 async function writeEvents(response: ServerResponse, events: string[], delayMs: number): Promise<void> {
@@ -269,7 +321,7 @@ export class ScriptedProvider {
     }
     // On a session's first turn the CLI ends the list with a system message, so "last" means
     // the last thing the user or a tool said.
-    const lastTurn = JSON.stringify(
+    const lastTurn = ownText(
       conversation.findLast((message) => (message as { role?: unknown } | null)?.role === 'user') ?? conversation.at(-1) ?? '',
     );
     const delayMs = lastTurn.includes(SLOW) ? 400 : 0;
@@ -283,6 +335,21 @@ export class ScriptedProvider {
       // A 400 on purpose: agents retry 5xx and overloaded answers several times before giving up.
       const body = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Scripted provider failure.' } });
       response.writeHead(400, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }).end(body);
+      return;
+    }
+    const running = runStep(conversation, json.tools);
+    if (running !== undefined) {
+      const openai = path.endsWith('/responses');
+      if (running === 'done') await writeEvents(response, openai ? openaiText(model, RUN_DONE) : anthropicText(model, RUN_DONE), delayMs);
+      else if (openai) await writeEvents(response, openaiToolCall(model, running.tool, running.input), delayMs);
+      else {
+        await writeEvents(response, sse([
+          ['message_start', { type: 'message_start', message: { id: 'msg_scripted_run', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }],
+          ...anthropicToolUse(0, 'toolu_scripted_run', running.tool, { ...running.input, description: 'Run the requested command' }),
+          ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 7 } }],
+          ['message_stop', { type: 'message_stop' }],
+        ]), delayMs);
+      }
       return;
     }
     if (path.endsWith('/responses')) {

@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../common/api-error.js';
 import {
   ALLOWED_EXTENSIONS,
+  formatLimit,
   hashPackage,
+  importExclusion,
   MAX_SKILL_BYTES,
   MAX_SKILL_FILE_BYTES,
   MAX_SKILL_FILES,
@@ -229,4 +231,63 @@ describe('the content hash', () => {
     const body = `# Page design\n\nUse a grid.\n\na.md\n${sha256('one')}\nb.md\n${sha256('two')}`;
     expect(hashPackage({ name: base.name, description: base.description, body, files: [] })).not.toBe(base.contentHash);
   });
+});
+
+describe('the limits', () => {
+  it('hold the largest approved package and little more', () => {
+    // 44 supporting files, the largest 823,933 bytes, 3,320,277 bytes in all.
+    expect([MAX_SKILL_FILES, MAX_SKILL_FILE_BYTES, MAX_SKILL_BYTES]).toEqual([64, 1_048_576, 4_194_304]);
+  });
+
+  it('are named in every refusal as they are, not as they once were', () => {
+    const message = (work: () => unknown): string => {
+      try {
+        work();
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return 'accepted';
+    };
+    const full = 'a'.repeat(MAX_SKILL_FILE_BYTES);
+    expect(message(() => validatePackage({ skillMd: SKILL_MD + full, files: [] }))).toBe('SKILL.md is larger than 1 MiB.');
+    expect(message(() => validatePackage({ skillMd: SKILL_MD, files: [file('data/a.csv', `${full}a`)] }))).toBe('data/a.csv is larger than 1 MiB.');
+    expect(message(() => validatePackage({ skillMd: SKILL_MD, files: ['a', 'b', 'c', 'd'].map((name) => file(`${name}.md`, full)) }))).toBe('The skill is larger than 4 MiB in total.');
+    expect(message(() => validatePackage({ skillMd: SKILL_MD, files: Array.from({ length: 65 }, (_, index) => file(`f${index}.md`)) }))).toBe('A skill may have at most 64 supporting files.');
+  });
+
+  it('are written in binary units', () => {
+    expect([formatLimit(262_144), formatLimit(1_048_576), formatLimit(4_194_304), formatLimit(1_572_864)]).toEqual(['256 KiB', '1 MiB', '4 MiB', '1.5 MiB']);
+  });
+
+  it('still refuse compiled and binary kinds of file', () => {
+    for (const path of ['scripts/__pycache__/core.cpython-313.pyc', 'core.pyc', 'core.pyo', 'lib.so', 'lib.dll', 'a.whl', 'font.woff2', 'data.sqlite', 'a.tar', 'a.bin']) {
+      expect(withFiles(file(path))).toBe('422 skill_file_type');
+    }
+  });
+});
+
+describe('what an import of a folder leaves out', () => {
+  it.each([
+    ['scripts/__pycache__/core.cpython-313.pyc', 'inside __pycache__'],
+    ['__pycache__/notes.md', 'inside __pycache__'],
+    ['scripts/core.pyc', 'compiled Python file'],
+    ['scripts/CORE.PYO', 'compiled Python file'],
+    ['scripts/tests/test_core.py', 'tests and fixtures'],
+    ['scripts/tests/fixtures/catalogs/google-api.json', 'tests and fixtures'],
+    ['fixtures/a.json', 'tests and fixtures'],
+    ['Test/a.md', 'tests and fixtures'],
+    ['src/__tests__/a.ts', 'tests and fixtures'],
+    ['.env', 'hidden file or folder'],
+    ['.git/config', 'hidden file or folder'],
+    ['data/.cache/a.csv', 'hidden file or folder'],
+  ])('leaves out %s', (path, reason) => {
+    expect(importExclusion(path)).toBe(reason);
+  });
+
+  it.each(['data/colors.csv', 'scripts/search.py', 'scripts/validate_data.py', 'data/tests.csv', 'test.md', 'fixtures.json', 'data/stacks/react.csv', 'docs/testing/guide.md', 'pycache/a.md'])(
+    'keeps %s',
+    (path) => {
+      expect(importExclusion(path)).toBeUndefined();
+    },
+  );
 });

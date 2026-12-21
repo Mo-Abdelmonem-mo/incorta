@@ -3,7 +3,8 @@ import type { UIMessage } from 'ai';
 import type { Principal } from '../auth/principal.js';
 import { ApiError } from '../common/api-error.js';
 import { Database } from '../database/database.js';
-import { PROFILE_IDS, SettingsService } from '../settings/settings.service.js';
+import type { AgentSelection } from '../agents/catalog.js';
+import { PROFILE_IDS, type Settings, SettingsService } from '../settings/settings.service.js';
 import { routeAllows } from '../turns/routing.js';
 
 export interface Chat {
@@ -48,11 +49,7 @@ export class ChatsService {
     playground?: { promptVersion: number | null },
   ): Promise<Chat> {
     const settings = await this.settings.read();
-    const selection = this.settings.offered(settings, input.agentId, input.modelId);
-    // What the operation's route does not allow is not offered, whatever the catalog says.
-    if (selection === undefined || !routeAllows(settings.routing.routes[playground === undefined ? 'chat' : 'playground'], selection)) {
-      throw new ApiError(422, 'unsupported_selection', 'This agent cannot run this model.');
-    }
+    const selection = this.offeredFor(settings, playground === undefined ? 'chat' : 'playground', input.agentId, input.modelId);
     const profileId = PROFILE_IDS.find((id) => id === input.profileId) ?? null;
     // A profile is a name for one pair: it cannot be attached to another.
     if (profileId !== null && (settings.profiles[profileId].agentId !== selection.agent.id || settings.profiles[profileId].modelId !== selection.model.id)) {
@@ -102,6 +99,36 @@ export class ChatsService {
     return this.one(rows);
   }
 
+  /**
+   * Changes the agent and model the chat's next turn runs with. Only the selection is written:
+   * the sandbox and the agent's session are left as they are, and the turn lifecycle compares
+   * them with the selection when the next turn starts and moves the workspace itself.
+   */
+  async switchSelection(principal: Principal, chatId: string, input: { agentId: string; modelId: string }): Promise<Chat> {
+    if (!UUID.test(chatId)) throw notFound();
+    return this.database.transaction(async (client) => {
+      // A turn's admission locks this row too, so no turn can start between the check and the update.
+      const { rows } = await client.query<Chat>(`select ${CHAT_COLUMNS} from chats where id = $1 and owner_id = $2 for update`, [
+        chatId,
+        principal.userId,
+      ]);
+      const chat = this.one(rows);
+      if (chat.agentId === input.agentId && chat.modelId === input.modelId) return chat;
+      const active = await client.query(`select 1 from turns where chat_id = $1 and status in ('running', 'awaiting_answer') limit 1`, [chatId]);
+      if (active.rows.length > 0) {
+        throw new ApiError(409, 'turn_in_progress', 'The agent and model cannot be changed while this chat is running a turn.');
+      }
+      const selection = this.offeredFor(await this.settings.read(client), chat.kind, input.agentId, input.modelId);
+      // A profile is a name for one pair, so it does not follow the chat to another.
+      const updated = await client.query<Chat>(
+        `update chats set agent_id = $2, provider_id = $3, model_id = $4, profile_id = null, updated_at = now()
+         where id = $1 returning ${CHAT_COLUMNS}`,
+        [chatId, selection.agent.id, selection.provider.id, selection.model.id],
+      );
+      return this.one(updated.rows);
+    });
+  }
+
   /** Deletes the chat and its messages. Returns the sandbox the caller must now destroy, if any. */
   async delete(principal: Principal, chatId: string): Promise<{ sandboxId: string | null }> {
     if (!UUID.test(chatId)) throw notFound();
@@ -119,6 +146,16 @@ export class ChatsService {
       [chatId],
     );
     return rows.map(({ metadata, ...message }) => (metadata == null ? message : { ...message, metadata }));
+  }
+
+  /** The selection, if it is offered right now for this kind of chat. One rule for creating a chat and for changing one. */
+  private offeredFor(settings: Settings, kind: Chat['kind'], agentId: string, modelId: string): AgentSelection {
+    const selection = this.settings.offered(settings, agentId, modelId);
+    // What the operation's route does not allow is not offered, whatever the catalog says.
+    if (selection === undefined || !routeAllows(settings.routing.routes[kind], selection)) {
+      throw new ApiError(422, 'unsupported_selection', 'This agent cannot run this model.');
+    }
+    return selection;
   }
 
   private one<Row>(rows: Row[]): Row {

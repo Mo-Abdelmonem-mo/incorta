@@ -2,103 +2,54 @@
  * Imports a skill from a directory on the host as a new version, exactly as the control
  * center's import would: the same checks, the same storage, the same audit record.
  *
- *   pnpm --filter @incorta/api skills:import <directory> [--note "..."] [--only-skill-md]
+ *   pnpm --filter @incorta/api skills:import <directory> [--note "..."] [--only-skill-md] [--exclude <path>]... [--dry-run]
  *
  * It reads regular text files and nothing else. A symbolic link, a junction, a device or a file
- * that is not UTF-8 stops the import; nothing found in the directory is ever run. The new
- * version is not given to any agent until an administrator activates it in the control center.
+ * that is not UTF-8 stops the import; nothing found in the directory is ever run. Python caches,
+ * compiled files, test folders with their fixtures and hidden entries are left out and listed by
+ * name and size. The new version is not given to any agent until an administrator activates it
+ * in the control center.
+ *
+ * With --dry-run the package is read and checked and its manifest is printed: every path with
+ * its size and SHA-256, the totals and the content hash the version would have. Nothing is
+ * stored, and neither the environment file nor the database is opened.
  */
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadAppConfig } from '../src/config/app-config.js';
-import { Database } from '../src/database/database.js';
-import { MAX_SKILL_BYTES, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, type SkillFileInput, validatePackage } from '../src/skills/skill-package.js';
-import { SkillsService } from '../src/skills/skills.service.js';
+import { readSkillDirectory } from '../src/skills/skill-directory.js';
+import { formatLimit, MAX_SKILL_BYTES, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, validatePackage } from '../src/skills/skill-package.js';
 
-const USAGE = 'Usage: pnpm --filter @incorta/api skills:import <directory> [--note "..."] [--only-skill-md]';
-const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(['__pycache__']);
+const USAGE = 'Usage: pnpm --filter @incorta/api skills:import <directory> [--note "..."] [--only-skill-md] [--exclude <path>]... [--dry-run]';
 
 interface Options {
   directory: string;
   note: string;
   onlySkillMd: boolean;
+  exclude: string[];
+  dryRun: boolean;
 }
 
 function readOptions(args: ReadonlyArray<string>): Options | undefined {
   let directory: string | undefined;
   let note = '';
   let onlySkillMd = false;
+  let dryRun = false;
+  const exclude: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? '';
     if (arg === '--only-skill-md') onlySkillMd = true;
-    else if (arg === '--note') {
+    else if (arg === '--dry-run') dryRun = true;
+    else if (arg === '--note' || arg === '--exclude') {
       const value = args[index + 1];
       if (value === undefined) return undefined;
-      note = value;
+      if (arg === '--note') note = value;
+      // As a path inside a skill is written: forward slashes, no slash at either end.
+      else exclude.push(value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''));
       index += 1;
     } else if (arg.startsWith('--') || directory !== undefined) return undefined;
     else directory = arg;
   }
-  return directory === undefined ? undefined : { directory, note, onlySkillMd };
-}
-
-/** Bytes as text, or a refusal: a file that is not UTF-8 is not something a skill may contain. */
-function decode(bytes: Uint8Array, shown: string): string {
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    throw new Error(`${shown} is not UTF-8 text. Nothing was imported.`);
-  }
-}
-
-/**
- * Reads one regular file. `lstat` does not follow links, so a link is seen as a link and
- * refused; the resolved location is compared as well, so a link or junction anywhere above
- * the file cannot lead the read out of the directory that was named.
- */
-async function readText(root: string, segments: ReadonlyArray<string>): Promise<string> {
-  const shown = segments.join('/');
-  const path = join(root, ...segments);
-  const stats = await lstat(path);
-  if (!stats.isFile()) throw new Error(`${shown} is not a regular file. Nothing was imported.`);
-  if (stats.size > MAX_SKILL_FILE_BYTES) throw new Error(`${shown} is larger than 256 KiB. Nothing was imported.`);
-  if ((await realpath(path)) !== join(root, ...segments)) throw new Error(`${shown} is reached through a link or under another name. Nothing was imported.`);
-  return decode(await readFile(path), shown);
-}
-
-/** Collects the supporting files below the root, in a fixed order, with `/` between path segments on every host. */
-async function collect(root: string, segments: ReadonlyArray<string>, files: SkillFileInput[], budget: { bytes: number }): Promise<void> {
-  const names = (await readdir(join(root, ...segments))).sort();
-  for (const name of names) {
-    const below = [...segments, name];
-    const shown = below.join('/');
-    const stats = await lstat(join(root, ...below));
-    if (stats.isSymbolicLink()) throw new Error(`${shown} is a symbolic link. Links are never followed; nothing was imported.`);
-    if (name.startsWith('.')) {
-      console.log(`Skipped ${shown}: hidden files are not part of a skill.`);
-      continue;
-    }
-    if (stats.isDirectory()) {
-      if (SKIPPED_DIRECTORIES.has(name)) console.log(`Skipped ${shown}: caches are not part of a skill.`);
-      else await collect(root, below, files, budget);
-      continue;
-    }
-    if (!stats.isFile()) throw new Error(`${shown} is not a regular file or a directory. Nothing was imported.`);
-    if (segments.length === 0 && name === 'SKILL.md') continue;
-    // Stop reading as soon as the package cannot be accepted any more.
-    if (files.length >= MAX_SKILL_FILES) throw new Error(`The directory has more than ${MAX_SKILL_FILES} supporting files. Nothing was imported.`);
-    const content = await readText(root, below);
-    budget.bytes += Buffer.byteLength(content, 'utf8');
-    if (budget.bytes > MAX_SKILL_BYTES) throw new Error('The skill is larger than 1 MiB in total. Nothing was imported.');
-    files.push({ path: shown, content });
-  }
-}
-
-try {
-  process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url)));
-} catch {
-  // The variables may already be in the environment.
+  return directory === undefined ? undefined : { directory, note, onlySkillMd, exclude, dryRun };
 }
 
 const options = readOptions(process.argv.slice(2));
@@ -107,35 +58,53 @@ if (options === undefined) {
   process.exit(1);
 }
 
-let database: Database | undefined;
+let close: (() => Promise<void>) | undefined;
 try {
   // pnpm runs the command in the package's directory; a relative path is meant from where it was typed.
   const named = resolve(process.env['INIT_CWD'] ?? process.cwd(), options.directory);
-  const rootStats = await lstat(named);
-  if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) throw new Error('The path given is not a directory. Nothing was imported.');
-  const root = await realpath(named);
-
-  const skillMd = await readText(root, ['SKILL.md']);
-  const files: SkillFileInput[] = [];
-  if (!options.onlySkillMd) await collect(root, [], files, { bytes: Buffer.byteLength(skillMd, 'utf8') });
+  const { skillMd, files, excluded } = await readSkillDirectory(named, { onlySkillMd: options.onlySkillMd, exclude: options.exclude });
+  for (const entry of excluded) {
+    console.log(`Left out ${entry.path} (${entry.files} file${entry.files === 1 ? '' : 's'}, ${entry.bytes} bytes): ${entry.reason}.`);
+  }
   // Checked before the database is touched, so a refused package needs no connection at all.
-  validatePackage({ skillMd, files });
+  const skill = validatePackage({ skillMd, files });
 
-  database = new Database(loadAppConfig());
-  await database.migrate();
-  const { skill, version } = await new SkillsService(database).importVersionAs(null, { skillMd, files, note: options.note });
-  const stored = skill.versions.find((candidate) => candidate.version === version);
-  console.log(`Imported ${skill.name} version ${version}.`);
-  console.log(`  content hash  ${stored?.contentHash ?? 'unknown'}`);
-  console.log(`  size          ${stored?.bytes ?? 0} bytes: SKILL.md and ${stored?.fileCount ?? 0} supporting files`);
-  console.log(
-    skill.activeVersion === version && skill.enabled
-      ? '  It is the active version.'
-      : `  Not in use yet: activate version ${version}${skill.enabled ? '' : ' and enable the skill'} in the control center.`,
-  );
+  if (options.dryRun) {
+    console.log(`Dry run of ${skill.name}. Nothing is stored.`);
+    console.log(`  ${String(Buffer.byteLength(skillMd, 'utf8')).padStart(9)}  ${' '.repeat(64)}  SKILL.md`);
+    for (const file of skill.files) console.log(`  ${String(file.bytes).padStart(9)}  ${file.sha256}  ${file.path}`);
+    const largest = skill.files.reduce((most, file) => Math.max(most, file.bytes), Buffer.byteLength(skillMd, 'utf8'));
+    console.log(`  supporting files  ${skill.files.length} of at most ${MAX_SKILL_FILES}`);
+    console.log(`  largest file      ${largest} bytes of at most ${MAX_SKILL_FILE_BYTES} (${formatLimit(MAX_SKILL_FILE_BYTES)})`);
+    console.log(`  total             ${skill.bytes} bytes of at most ${MAX_SKILL_BYTES} (${formatLimit(MAX_SKILL_BYTES)})`);
+    console.log(`  content hash      ${skill.contentHash}`);
+  } else {
+    // Loaded only now: a dry run and a refused package read no environment file and open no connection.
+    try {
+      process.loadEnvFile(fileURLToPath(new URL('../../../.env', import.meta.url)));
+    } catch {
+      // The variables may already be in the environment.
+    }
+    const { loadAppConfig } = await import('../src/config/app-config.js');
+    const { Database } = await import('../src/database/database.js');
+    const { SkillsService } = await import('../src/skills/skills.service.js');
+    const database = new Database(loadAppConfig());
+    close = () => database.close();
+    await database.migrate();
+    const imported = await new SkillsService(database).importVersionAs(null, { skillMd, files, note: options.note });
+    const stored = imported.skill.versions.find((candidate) => candidate.version === imported.version);
+    console.log(`Imported ${imported.skill.name} version ${imported.version}.`);
+    console.log(`  content hash  ${stored?.contentHash ?? 'unknown'}`);
+    console.log(`  size          ${stored?.bytes ?? 0} bytes: SKILL.md and ${stored?.fileCount ?? 0} supporting files`);
+    console.log(
+      imported.skill.activeVersion === imported.version && imported.skill.enabled
+        ? '  It is the active version.'
+        : `  Not in use yet: activate version ${imported.version}${imported.skill.enabled ? '' : ' and enable the skill'} in the control center.`,
+    );
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'The skill was not imported.');
   process.exitCode = 1;
 } finally {
-  await database?.close();
+  await close?.();
 }

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resetTestData, startApi, type TestApi, testConfig, TEST_API_KEY, TestUser } from './support/backend.js';
+import { Sessions } from '../src/auth/principal.js';
+import { resetTestData, startApi, type TestApi, testConfig, TEST_API_KEY, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
 
 interface ChatView {
@@ -8,6 +9,8 @@ interface ChatView {
   agentId: string;
   providerId: string;
   modelId: string;
+  profileId: string | null;
+  updatedAt: string;
 }
 
 describe('sessions, agent selection and chats', () => {
@@ -15,11 +18,13 @@ describe('sessions, agent selection and chats', () => {
   let api: TestApi;
   let alice: TestUser;
   let bob: TestUser;
+  let runner: ScriptedRunner;
   const seen: string[] = [];
 
   beforeAll(async () => {
     await resetTestData(config);
-    api = await startApi(config, new ScriptedRunner());
+    runner = new ScriptedRunner();
+    api = await startApi(config, runner);
     alice = await TestUser.signIn(api.url);
     bob = await TestUser.signIn(api.url);
   });
@@ -55,12 +60,13 @@ describe('sessions, agent selection and chats', () => {
     const text = await response.text();
     seen.push(text);
     const agents = JSON.parse(text) as Array<{ id: string; models: Array<{ id: string; available: boolean }> }>;
-    expect(agents.map((agent) => agent.id)).toEqual(['claude-code', 'opencode']);
+    expect(agents.map((agent) => agent.id)).toEqual(['claude-code', 'opencode', 'codex']);
     const models = (id: string) => agents.find((agent) => agent.id === id)?.models ?? [];
     expect(models('claude-code').every((model) => model.id.startsWith('claude-') && model.available)).toBe(true);
     // The test configuration has an Anthropic credential and no OpenAI credential.
     expect(models('opencode').filter((model) => model.id.startsWith('gpt-')).every((model) => !model.available)).toBe(true);
     expect(models('opencode').some((model) => model.id.startsWith('claude-'))).toBe(true);
+    expect(models('codex').map((model) => model.id)).toEqual(['gpt-5.6', 'gpt-5.4-mini']);
   });
 
   it('creates a chat only for a combination the catalog allows', async () => {
@@ -70,7 +76,8 @@ describe('sessions, agent selection and chats', () => {
     const rejected = [
       { agentId: 'claude-code', modelId: 'gpt-5.6' },
       { agentId: 'claude-code', modelId: 'made-up-model' },
-      { agentId: 'codex', modelId: 'gpt-5.6' },
+      { agentId: 'codex', modelId: 'claude-sonnet-5-5' },
+      { agentId: 'made-up-agent', modelId: 'gpt-5.6' },
     ];
     for (const body of rejected) {
       const response = await alice.request('POST', '/chats', body);
@@ -93,13 +100,120 @@ describe('sessions, agent selection and chats', () => {
     expect(await alice.json<ChatView>('PATCH', `/chats/${chat.id}`, { title: 'Renamed' })).toMatchObject({ title: 'Renamed' });
     expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: '   ' })).status).toBe(400);
     expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: 'x'.repeat(201) })).status).toBe(400);
-    // The selection is fixed for the life of the chat.
-    await alice.request('PATCH', `/chats/${chat.id}`, { title: 'Still renamed', modelId: 'gpt-5.6' });
-    expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toMatchObject({ title: 'Still renamed', modelId: 'claude-sonnet-5-5' });
+    // A request renames or changes the selection, never half of each: this one changes nothing.
+    expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: 'Still renamed', modelId: 'gpt-5.6' })).status).toBe(400);
+    expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toMatchObject({ title: 'Renamed', modelId: 'claude-sonnet-5-5' });
 
     expect((await alice.request('DELETE', `/chats/${chat.id}`)).status).toBe(204);
     expect((await alice.request('GET', `/chats/${chat.id}`)).status).toBe(404);
     expect((await alice.request('DELETE', `/chats/${chat.id}`)).status).toBe(404);
+  });
+
+  it('lets the owner change the agent and model of a chat, and nothing else of it', async () => {
+    const profiles = await alice.json<Array<{ id: string; agentId: string; modelId: string }>>('GET', '/agents/profiles');
+    const profile = profiles[0];
+    if (profile === undefined) throw new Error('The test configuration offers no profile.');
+    const chat = await alice.json<ChatView>('POST', '/chats', { agentId: profile.agentId, modelId: profile.modelId, profileId: profile.id });
+    expect(chat.profileId).toBe(profile.id);
+    // A finished turn, so the chat has a sandbox and an agent session to leave alone.
+    await (await alice.send(chat.id, 'hello')).text();
+    const kept = `select sandbox_id, agent_session, sandbox_provider_id, session_agent_id, session_model_id, sandbox_state, sandbox_used_at, title, kind
+                  from chats where id = $1`;
+    const before = (await api.database.query(kept, [chat.id])).rows[0];
+    expect(before).toMatchObject({ sandbox_id: expect.any(String) as unknown });
+    expect(before?.['agent_session']).not.toBeNull();
+
+    // The same pair again changes nothing, the profile included.
+    const same = await alice.json<ChatView>('PATCH', `/chats/${chat.id}`, { agentId: profile.agentId, modelId: profile.modelId });
+    expect(same).toEqual({ ...chat, updatedAt: same.updatedAt });
+    expect(same.profileId).toBe(profile.id);
+
+    // Another agent on another provider. The provider follows from the model, never from the request.
+    const switched = await alice.json<ChatView>('PATCH', `/chats/${chat.id}`, { agentId: 'codex', modelId: 'gpt-5.6' });
+    expect(switched).toMatchObject({ id: chat.id, agentId: 'codex', providerId: 'openai', modelId: 'gpt-5.6', profileId: null });
+    expect(Object.keys(switched).sort()).toEqual(Object.keys(chat).sort());
+    expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toEqual(switched);
+    // The sandbox and the session are the turn lifecycle's to move on the next turn.
+    expect((await api.database.query(kept, [chat.id])).rows[0]).toEqual(before);
+
+    for (const body of [{ agentId: 'claude-code', modelId: 'gpt-5.6' }, { agentId: 'codex', modelId: 'made-up-model' }, { agentId: 'made-up-agent', modelId: 'gpt-5.6' }]) {
+      const response = await alice.request('PATCH', `/chats/${chat.id}`, body);
+      expect([body, response.status]).toEqual([body, 422]);
+      expect(await response.json()).toMatchObject({ code: 'unsupported_selection' });
+    }
+    for (const body of [{ agentId: 'codex' }, { modelId: 'gpt-5.6' }, { agentId: 'codex', modelId: 7 }, { agentId: 'codex', modelId: 'gpt-5.6', providerId: 'anthropic' }, {}]) {
+      expect([body, (await alice.request('PATCH', `/chats/${chat.id}`, body)).status]).toEqual([body, 400]);
+    }
+    expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toEqual(switched);
+
+    // Somebody else's chat does not exist for them, whatever they ask of it.
+    const foreign = await bob.request('PATCH', `/chats/${chat.id}`, { agentId: 'opencode', modelId: 'gpt-5.6' });
+    expect(foreign.status).toBe(404);
+    expect((await alice.request('PATCH', '/chats/not-a-uuid', { agentId: 'opencode', modelId: 'gpt-5.6' })).status).toBe(404);
+    expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toEqual(switched);
+  });
+
+  it('refuses to change a chat to a model that is switched off or outside the route, as creating one is refused', async () => {
+    await api.app.get(Sessions).createAdmin('chats-admin@example.test', 'a synthetic test password');
+    const admin = await TestUser.signInAs(api.url, 'chats-admin@example.test', 'a synthetic test password');
+    if (admin === undefined) throw new Error('The administrator could not sign in.');
+    const chat = await alice.createChat();
+    const haiku = { agentId: 'claude-code', modelId: 'claude-haiku-5-5' };
+    const refused = async (body: unknown): Promise<void> => {
+      const created = await alice.request('POST', '/chats', body);
+      const changed = await alice.request('PATCH', `/chats/${chat.id}`, body);
+      expect([created.status, changed.status]).toEqual([422, 422]);
+      expect(await changed.json()).toEqual(await created.json());
+    };
+
+    await admin.json('PUT', '/admin/access', { ...haiku, enabled: false });
+    try {
+      await refused(haiku);
+    } finally {
+      await admin.json('PUT', '/admin/access', { ...haiku, enabled: true });
+    }
+
+    const routing = await admin.json<{ routes: { chat: { allowedAgents: string[] } } }>('GET', '/admin/routing');
+    await admin.json('PUT', '/admin/routing/routes/chat', { ...routing.routes.chat, allowedAgents: ['claude-code'] });
+    try {
+      await refused({ agentId: 'codex', modelId: 'gpt-5.6' });
+    } finally {
+      await admin.json('PUT', '/admin/routing/routes/chat', routing.routes.chat);
+    }
+    expect(await alice.json<ChatView>('PATCH', `/chats/${chat.id}`, haiku)).toMatchObject(haiku);
+  });
+
+  it('does not change the agent or model while the chat is running a turn or waiting for an answer', async () => {
+    const chat = await alice.createChat();
+    const codex = { agentId: 'codex', modelId: 'gpt-5.6' };
+    const held = runner.holding;
+    const turn = await alice.send(chat.id, 'hold');
+    try {
+      await until(() => runner.holding === held + 1);
+      const response = await alice.request('PATCH', `/chats/${chat.id}`, codex);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'turn_in_progress' });
+      // Asking for what the chat already has changes nothing, so it is not refused.
+      expect((await alice.request('PATCH', `/chats/${chat.id}`, { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' })).status).toBe(200);
+      // A rename is still allowed.
+      expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: 'Renamed while running' })).status).toBe(200);
+    } finally {
+      runner.release();
+      await turn.text();
+    }
+    expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toMatchObject({ agentId: 'claude-code', modelId: 'claude-sonnet-5-5' });
+
+    const asking = await alice.send(chat.id, 'ask');
+    const turnId = asking.headers.get('x-turn-id') ?? '';
+    try {
+      await until(async () => (await alice.json<{ activeTurn: { status: string } | null }>('GET', `/chats/${chat.id}`)).activeTurn?.status === 'awaiting_answer');
+      expect((await alice.request('PATCH', `/chats/${chat.id}`, codex)).status).toBe(409);
+    } finally {
+      await alice.request('POST', `/chats/${chat.id}/turns/${turnId}/stop`);
+      await asking.text();
+    }
+    await until(async () => (await alice.json<{ activeTurn: unknown }>('GET', `/chats/${chat.id}`)).activeTurn === null);
+    expect(await alice.json<ChatView>('PATCH', `/chats/${chat.id}`, codex)).toMatchObject(codex);
   });
 
   it("hides one user's chats, turns and streams from another", async () => {
@@ -112,6 +226,7 @@ describe('sessions, agent selection and chats', () => {
     const attempts: Array<[string, string, unknown?]> = [
       ['GET', `/chats/${chat.id}`],
       ['PATCH', `/chats/${chat.id}`, { title: 'taken over' }],
+      ['PATCH', `/chats/${chat.id}`, { agentId: 'opencode', modelId: 'claude-sonnet-5-5' }],
       ['DELETE', `/chats/${chat.id}`],
       ['POST', `/chats/${chat.id}/turns`, { message: { id: 'm-bob', text: 'run this' } }],
       ['GET', `/chats/${chat.id}/stream`],

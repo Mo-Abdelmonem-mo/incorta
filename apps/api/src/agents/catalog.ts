@@ -7,7 +7,7 @@
  */
 
 export type ProviderId = 'anthropic' | 'openai';
-export type AgentId = 'claude-code' | 'opencode';
+export type AgentId = 'claude-code' | 'opencode' | 'codex';
 
 /** The only requests a provider credential may be attached to. */
 export interface BrokerPolicy {
@@ -85,6 +85,7 @@ export const PROVIDERS: Readonly<Record<ProviderId, ProviderDefinition>> = {
 export const AGENTS: Readonly<Record<AgentId, AgentDefinition>> = {
   'claude-code': { id: 'claude-code', label: 'Claude Code' },
   opencode: { id: 'opencode', label: 'OpenCode' },
+  codex: { id: 'codex', label: 'Codex' },
 };
 
 export const MODELS: ReadonlyArray<ModelDefinition> = [
@@ -106,14 +107,14 @@ export const MODELS: ReadonlyArray<ModelDefinition> = [
     id: 'gpt-5.6',
     label: 'GPT-5.6',
     provider: 'openai',
-    agents: ['opencode'],
+    agents: ['opencode', 'codex'],
     pricing: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
   },
   {
     id: 'gpt-5.4-mini',
     label: 'GPT-5.4 mini',
     provider: 'openai',
-    agents: ['opencode'],
+    agents: ['opencode', 'codex'],
     pricing: { input: 0.75, output: 4.5, cacheRead: 0.075, cacheWrite: 0 },
   },
 ];
@@ -136,6 +137,8 @@ export interface AgentCapabilities {
 export const CAPABILITIES: Readonly<Record<AgentId, AgentCapabilities>> = {
   'claude-code': { efforts: ['low', 'medium', 'high'], maxOutputTokens: true, providerRetries: true },
   opencode: { efforts: ['low', 'medium', 'high'], maxOutputTokens: false, providerRetries: false },
+  // Codex sends effort as `reasoning.effort`; its adapter has no setting for the other two.
+  codex: { efforts: ['low', 'medium', 'high'], maxOutputTokens: false, providerRetries: false },
 };
 
 export interface AgentSelection {

@@ -25,6 +25,12 @@ export class WorkspaceController {
     return this.workspace.sandbox(principal, chatId);
   }
 
+  /** Gives up the saved copy of a stopped chat's files. The owner's explicit choice, when it cannot be restored. */
+  @Delete('sandbox/saved')
+  discardSaved(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string): Promise<SandboxView> {
+    return this.workspace.discardSaved(principal, chatId);
+  }
+
   /** One directory of the workspace. The browser asks for deeper levels as they are opened. */
   @Get('files')
   list(

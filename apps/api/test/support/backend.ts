@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import type { UIMessageChunk } from 'ai';
 import pg from 'pg';
 import { createClient } from 'redis';
@@ -26,6 +26,8 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     REDIS_KEY_PREFIX: TEST_REDIS_PREFIX,
     ANTHROPIC_API_KEY: TEST_API_KEY,
     OPENAI_API_KEY: '',
+    // A synthetic key for encrypting stored provider credentials, whatever the host's own one is.
+    CREDENTIAL_MASTER_KEY: Buffer.from('canary-master-key-0123456789abcd', 'utf8').toString('base64'),
     ANTHROPIC_SPEND_LIMIT_USD: '500',
     OPENAI_SPEND_LIMIT_USD: '0',
     TURN_RESERVATION_USD: '0.5',
@@ -36,6 +38,10 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     // Every test is a new visitor from the same address; the limits have their own tests.
     RATE_LIMIT_TURNS_PER_MINUTE: '100000',
     RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: '100000',
+    // Any free port: the development application may be holding the usual one.
+    PREVIEW_GATEWAY_PORT: '0',
+    // Saved workspaces of tests stay apart from the development application's.
+    OBJECT_STORE_BUCKET: 'incorta-test',
     ...overrides,
   });
 }
@@ -53,7 +59,7 @@ export async function resetTestData(config: AppConfig): Promise<void> {
   const database = new Database(config);
   try {
     await database.migrate();
-    await database.query('truncate users, auth_sessions, chats, messages, turns, warm_sandboxes, skills, skill_versions cascade');
+    await database.query('truncate users, auth_sessions, chats, messages, turns, warm_sandboxes, skills, skill_versions, provider_configs, provider_credentials, workspace_snapshots, snapshot_removals cascade');
     // What an earlier test file changed in the control center must not decide how this one runs.
     await database.query('delete from settings');
   } finally {
@@ -100,15 +106,18 @@ export async function startApi(
   runner: AgentRunner,
   port = 0,
   destinations: ProviderDestinations = { mode: 'live' },
+  /** Further stand-ins a test file needs, applied after the ones every test gets. */
+  override: (builder: TestingModuleBuilder) => TestingModuleBuilder = (builder) => builder,
 ): Promise<TestApi> {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(APP_CONFIG)
-    .useValue(config)
-    .overrideProvider(PROVIDER_DESTINATIONS)
-    .useValue(destinations)
-    .overrideProvider(AGENT_RUNNER)
-    .useValue(runner)
-    .compile();
+  const moduleRef = await override(
+    Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(APP_CONFIG)
+      .useValue(config)
+      .overrideProvider(PROVIDER_DESTINATIONS)
+      .useValue(destinations)
+      .overrideProvider(AGENT_RUNNER)
+      .useValue(runner),
+  ).compile();
   const app = moduleRef.createNestApplication();
   const logs: string[] = [];
   const capture = (...parts: unknown[]): void => {

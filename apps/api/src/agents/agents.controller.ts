@@ -1,6 +1,6 @@
 import { Controller, Get, Inject, UseGuards } from '@nestjs/common';
 import { PrincipalGuard } from '../auth/principal.js';
-import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { ProviderRegistry } from '../providers/provider-registry.js';
 import { PROFILE_IDS, type ProfileId, type Settings, SettingsService } from '../settings/settings.service.js';
 import { routeAllows } from '../turns/routing.js';
 import { type AgentSelection, AGENTS, MODELS, PROVIDERS } from './catalog.js';
@@ -24,7 +24,7 @@ interface ProfileOption {
 @UseGuards(PrincipalGuard)
 export class AgentsController {
   constructor(
-    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(ProviderRegistry) private readonly providers: ProviderRegistry,
     @Inject(SettingsService) private readonly settings: SettingsService,
   ) {}
 
@@ -42,7 +42,7 @@ export class AgentsController {
         id: model.id,
         label: model.label,
         provider: PROVIDERS[model.provider].label,
-        available: this.config.providers[model.provider].apiKey !== undefined,
+        available: this.providers.apiKey(model.provider) !== undefined,
       })),
     }));
   }
@@ -55,7 +55,7 @@ export class AgentsController {
       const { agentId, modelId, effort } = settings.profiles[id];
       const selection = this.offered(settings, agentId, modelId);
       if (selection === undefined) return [];
-      return [{ id, agentId, modelId, effort, available: this.config.providers[selection.provider.id].apiKey !== undefined }];
+      return [{ id, agentId, modelId, effort, available: this.providers.apiKey(selection.provider.id) !== undefined }];
     });
   }
 

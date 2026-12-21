@@ -17,6 +17,7 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHarnessSandboxTemplate } from '@ai-sdk/harness/agent';
 import { claudeCode } from '@ai-sdk/harness-claude-code';
+import { codex } from '@ai-sdk/harness-codex';
 import { openCode } from '@ai-sdk/harness-opencode';
 
 /** The sandbox user's home in sandbox/Dockerfile, and the directory the image build works in. */
@@ -61,7 +62,7 @@ const recorder = {
   },
 };
 
-const harnesses = [claudeCode, openCode];
+const harnesses = [claudeCode, openCode, codex];
 // The adapters' tool types are narrower than the template's parameter admits; only their recipes are read.
 const template = await createHarnessSandboxTemplate({ harnesses: harnesses as never });
 if (template === undefined) throw new Error('The pinned harness adapters expose no bootstrap recipe.');

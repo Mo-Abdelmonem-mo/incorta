@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplica
 import { PROVIDERS } from '../agents/catalog.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
+import { ProviderRegistry } from '../providers/provider-registry.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { PROVIDER_DESTINATIONS, type ProviderDestinations, resolveDestination } from '../turns/provider-destination.js';
 import type { OpenSandboxSession } from './opensandbox-session.js';
@@ -72,6 +73,8 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PROVIDER_DESTINATIONS) private readonly destinations: ProviderDestinations,
+    // The key in effect, stored or from the environment; none for a provider that is switched off.
+    @Inject(ProviderRegistry) private readonly providers: Pick<ProviderRegistry, 'apiKey'>,
   ) {
     this.target = config.sandbox.warmPerDestination;
     this.owner = createHash('sha256').update(config.databaseUrl).digest('hex').slice(0, 16);
@@ -174,7 +177,7 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
   private wanted(): SandboxAccess[] {
     const accesses: SandboxAccess[] = [];
     for (const provider of Object.values(PROVIDERS)) {
-      const apiKey = this.config.providers[provider.id].apiKey;
+      const apiKey = this.providers.apiKey(provider.id);
       if (apiKey === undefined) continue;
       try {
         const { credentialPolicy } = resolveDestination(this.destinations, provider, apiKey);

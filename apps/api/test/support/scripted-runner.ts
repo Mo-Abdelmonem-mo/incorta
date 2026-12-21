@@ -16,11 +16,22 @@ import { type AgentRunner, AgentRunFailed, type AgentTurnOutcome, type AgentTurn
  *   "flaky:N"   the provider answers 503 to the first N runs of this prompt, then replies
  *   "downafter" emits one word, then the provider answers 503
  *   "rejected"  the provider refuses the request with 400 before anything is produced
+ *   "dirty:A,B" like "down", but the workspace was found changed after the failed attempt
+ *   "unsure:A,B" like "down", but the workspace was not compared at all
+ *
+ * A sandbox is modelled as an id that carries the provider it was made for: a run that is told
+ * to relocate gets a new id, and `moves` records from which sandbox to which.
  */
 export class ScriptedRunner implements AgentRunner {
   readonly runs: AgentTurnRequest[] = [];
   readonly revoked: string[] = [];
   readonly destroyed: string[] = [];
+  /** Workspace moves, as the real runner would make them: old sandbox, new sandbox, new provider. */
+  readonly moves: Array<{ from: string; to: string; providerId: string }> = [];
+  /** What each run was handed as the conversation so far, when it started a new session. */
+  readonly transcripts: Array<string | undefined> = [];
+  /** Sandboxes restored from a saved workspace. */
+  readonly restored: string[] = [];
   /** Number of "hold" turns that have emitted their first word and are now waiting. */
   holding = 0;
   private gate = Promise.withResolvers<undefined>();
@@ -43,8 +54,19 @@ export class ScriptedRunner implements AgentRunner {
   async run(request: AgentTurnRequest): Promise<AgentTurnOutcome> {
     this.runs.push(request);
     const turnNumber = (typeof request.agentSession === 'number' ? request.agentSession : 0) + 1;
-    if (request.sandboxId === undefined) await request.onSandbox(`sandbox-${crypto.randomUUID()}`);
-    request.onSandboxReady(request.sandboxId === undefined);
+    if (request.sandboxId === undefined || request.relocate) {
+      const created = `sandbox-${crypto.randomUUID()}`;
+      if (request.sandboxId === undefined) {
+        if ((await request.restore()) !== undefined) this.restored.push(created);
+      } else {
+        this.moves.push({ from: request.sandboxId, to: created, providerId: request.selection.provider.id });
+      }
+      await request.onSandbox(created);
+      if (request.sandboxId !== undefined) this.destroyed.push(request.sandboxId);
+    }
+    request.onSandboxReady(request.sandboxId === undefined || request.relocate);
+    // As the real runner: only a session that starts now is given the conversation so far.
+    this.transcripts.push(request.agentSession === undefined ? await request.transcript() : undefined);
 
     const say = async (id: string, words: string[], pauseMs = 0): Promise<void> => {
       await request.emit({ type: 'text-start', id });
@@ -93,10 +115,10 @@ export class ScriptedRunner implements AgentRunner {
       await say('t1', ['stuck ']);
       this.holding += 1;
       await new Promise<never>(() => undefined);
-    } else if (script === 'down' && (argument ?? '').split(',').includes(request.selection.model.id)) {
-      throw new AgentRunFailed('provider_unavailable', 503, request.agentSession);
+    } else if ((script === 'down' || script === 'dirty' || script === 'unsure') && (argument ?? '').split(',').some((name) => name === request.selection.model.id || name === `${request.selection.agent.id}/${request.selection.model.id}`)) {
+      throw new AgentRunFailed('provider_unavailable', 503, turnNumber, script === 'unsure' ? undefined : script === 'down' && request.verifyUnchanged);
     } else if (script === 'flaky' && this.runs.filter((run) => run.prompt === request.prompt).length <= Number(argument)) {
-      throw new AgentRunFailed('provider_unavailable', 503, request.agentSession);
+      throw new AgentRunFailed('provider_unavailable', 503, turnNumber, request.verifyUnchanged);
     } else if (script === 'downafter') {
       await say('t1', ['partial ']);
       throw new AgentRunFailed('provider_unavailable', 529, request.agentSession);

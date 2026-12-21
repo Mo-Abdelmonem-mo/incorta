@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin/admin.controller.js';
 import { RoutingController } from './admin/routing.controller.js';
+import { SandboxesController } from './admin/sandboxes.controller.js';
 import { UsersController } from './admin/users.controller.js';
 import { UsersService } from './admin/users.service.js';
 import { AdminService } from './admin/admin.service.js';
@@ -14,8 +15,16 @@ import { APP_CONFIG, loadAppConfig } from './config/app-config.js';
 import { Database } from './database/database.js';
 import { HealthController } from './health/health.controller.js';
 import { HealthService } from './health/health.service.js';
+import { PreviewController } from './preview/preview.controller.js';
+import { PreviewGateway } from './preview/preview-gateway.js';
+import { PreviewTargets } from './preview/preview-targets.js';
+import { ProviderRegistry } from './providers/provider-registry.js';
+import { ProvidersController } from './providers/providers.controller.js';
+import { ProvidersService } from './providers/providers.service.js';
 import { OpenSandboxService } from './sandbox/opensandbox.service.js';
+import { SandboxLifecycle } from './sandbox/sandbox-lifecycle.js';
 import { SandboxPool } from './sandbox/sandbox-pool.js';
+import { SnapshotStore } from './sandbox/snapshot-store.js';
 import { SettingsService } from './settings/settings.service.js';
 import { SkillsController } from './skills/skills.controller.js';
 import { SkillsService } from './skills/skills.service.js';
@@ -33,13 +42,15 @@ import { WorkspaceService } from './workspace/workspace.service.js';
 // Dependencies are injected by explicit token (`@Inject`) throughout, so the code does not
 // rely on emitted decorator metadata and behaves the same under tsc, tsx and Vitest.
 @Module({
-  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController, AdminController, UsersController, RoutingController, SkillsController],
+  controllers: [HealthController, SessionController, AgentsController, ChatsController, TurnsController, WorkspaceController, PreviewController, AdminController, UsersController, RoutingController, SkillsController, ProvidersController, SandboxesController],
   providers: [
     { provide: APP_CONFIG, useFactory: () => loadAppConfig() },
     Database,
     HealthService,
     OpenSandboxService,
     SandboxPool,
+    SnapshotStore,
+    SandboxLifecycle,
     RateLimiter,
     Sessions,
     PrincipalGuard,
@@ -48,11 +59,15 @@ import { WorkspaceService } from './workspace/workspace.service.js';
     AdminService,
     UsersService,
     SkillsService,
+    ProviderRegistry,
+    ProvidersService,
     Availability,
     ChatsService,
     TurnEvents,
     TurnsService,
     WorkspaceService,
+    PreviewTargets,
+    PreviewGateway,
     AttachmentsService,
     // The application always talks to the providers themselves. Only tests name stand-ins.
     { provide: PROVIDER_DESTINATIONS, useValue: { mode: 'live' } satisfies ProviderDestinations },

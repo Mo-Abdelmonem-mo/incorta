@@ -125,7 +125,8 @@ export const categoriesSchema = z
 
 /** Files as a version stores them. Read back through this, so a damaged row is noticed and not trusted. */
 const storedFiles = z.array(z.object({ path: z.string(), content: z.string(), sha256: z.string(), bytes: z.number() }));
-type StoredFiles = z.infer<typeof storedFiles>;
+/** The same files without their contents, as the database is asked for them when only the listing is wanted. */
+const listedFiles = z.array(z.object({ path: z.string(), bytes: z.number(), sha256: z.string() }));
 
 const SKILL_COLUMNS = `name, enabled, active_version as "activeVersion", agents, always_on as "alwaysOn", categories, updated_at as "updatedAt"`;
 type SkillRow = Omit<SkillView, 'versions'>;
@@ -235,7 +236,7 @@ export class SkillsService {
   async activate(actor: Principal, name: string, version: number): Promise<SkillView> {
     return this.locked(async (client) => {
       const current = await this.row(client, name);
-      const found = Number.isInteger(version) && version > 0 && version <= MAX_VERSION
+      const found = this.isVersion(version)
         ? await client.query('select 1 from skill_versions where skill_name = $1 and version = $2', [name, version])
         : undefined;
       if (found?.rowCount !== 1) throw new ApiError(404, 'skill_version_not_found', 'That version of the skill does not exist.');
@@ -251,26 +252,38 @@ export class SkillsService {
     });
   }
 
+  /** One version with the paths, sizes and hashes of its files. Their contents stay in the database. */
   async version(name: string, version: number): Promise<SkillVersionDetail> {
-    const stored = await this.storedVersion(name, version);
-    return {
-      name,
-      version,
-      description: stored.description,
-      content: stored.content,
-      contentHash: stored.contentHash,
-      bytes: stored.bytes,
-      note: stored.note,
-      createdAt: stored.createdAt,
-      files: stored.files.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })),
-    };
+    await this.row(this.database, name);
+    const found = this.isVersion(version)
+      ? await this.database.query<Omit<SkillVersionDetail, 'name' | 'version' | 'files'> & { files: unknown }>(
+          // A version can hold megabytes of files; only what is shown is taken out of them.
+          `select description, content, content_hash as "contentHash", bytes, note, created_at as "createdAt",
+                  coalesce((select jsonb_agg(jsonb_build_object('path', file->'path', 'bytes', file->'bytes', 'sha256', file->'sha256') order by position)
+                            from jsonb_array_elements(files) with ordinality as listed (file, position)), '[]'::jsonb) as files
+           from skill_versions where skill_name = $1 and version = $2`,
+          [name, version],
+        )
+      : undefined;
+    const row = found?.rows[0];
+    if (row === undefined) throw new ApiError(404, 'skill_version_not_found', 'That version of the skill does not exist.');
+    return { name, version, ...row, files: listedFiles.parse(row.files) };
   }
 
-  /** One supporting file of a version, for an administrator to read. */
+  /** One supporting file of a version, for an administrator to read. Only that file leaves the database. */
   async versionFile(name: string, version: number, path: string): Promise<{ path: string; content: string }> {
-    const file = (await this.storedVersion(name, version)).files.find((candidate) => candidate.path === path);
-    if (file === undefined) throw new ApiError(404, 'skill_file_not_found', 'That version has no such file.');
-    return { path: file.path, content: file.content };
+    await this.row(this.database, name);
+    const found = this.isVersion(version)
+      ? await this.database.query<{ content: string | null }>(
+          `select (select file->>'content' from jsonb_array_elements(files) as stored (file) where file->>'path' = $3 limit 1) as content
+           from skill_versions where skill_name = $1 and version = $2`,
+          [name, version, path],
+        )
+      : undefined;
+    const row = found?.rows[0];
+    if (row === undefined) throw new ApiError(404, 'skill_version_not_found', 'That version of the skill does not exist.');
+    if (row.content === null) throw new ApiError(404, 'skill_file_not_found', 'That version has no such file.');
+    return { path, content: row.content };
   }
 
   /** Replaces the whole list of categories. One that a skill still uses cannot be left out. */
@@ -441,20 +454,7 @@ export class SkillsService {
     }));
   }
 
-  private async storedVersion(
-    name: string,
-    version: number,
-  ): Promise<{ description: string; content: string; contentHash: string; bytes: number; note: string; createdAt: string; files: StoredFiles }> {
-    await this.row(this.database, name);
-    const found = Number.isInteger(version) && version > 0 && version <= MAX_VERSION
-      ? await this.database.query<{ description: string; content: string; contentHash: string; bytes: number; note: string; createdAt: string; files: unknown }>(
-          `select description, content, content_hash as "contentHash", bytes, note, created_at as "createdAt", files
-           from skill_versions where skill_name = $1 and version = $2`,
-          [name, version],
-        )
-      : undefined;
-    const row = found?.rows[0];
-    if (row === undefined) throw new ApiError(404, 'skill_version_not_found', 'That version of the skill does not exist.');
-    return { ...row, files: storedFiles.parse(row.files) };
+  private isVersion(version: number): boolean {
+    return Number.isInteger(version) && version > 0 && version <= MAX_VERSION;
   }
 }

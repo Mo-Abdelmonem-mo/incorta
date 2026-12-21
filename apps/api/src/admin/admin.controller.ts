@@ -12,7 +12,9 @@ import {
   AdminService,
   type AuditRecord,
   type CatalogView,
+  type ChatUsagePage,
   type LimitsView,
+  type SeriesView,
   type Overview,
   type TurnRecord,
 } from './admin.service.js';
@@ -35,7 +37,12 @@ const auditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(100),
   before: z.coerce.number().int().positive().optional(),
 });
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const chatUsageQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+const seriesQuery = z.object({ window: z.enum(['days', 'hours']).default('days') });
+const UUID =/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The control center. Both guards run on every route: a session is required, and its account
@@ -175,6 +182,19 @@ export class AdminController {
   @Get('playground')
   playgroundRuns(@CurrentPrincipal() actor: Principal): Promise<TurnRecord[]> {
     return this.admin.playgroundRuns(actor.userId);
+  }
+
+  /** Usage totals per chat, most recently active first. Ids and numbers only. */
+  @Get('usage/chats')
+  chatUsage(@Query() query: unknown): Promise<ChatUsagePage> {
+    const { limit, offset } = parseInput(chatUsageQuery, query);
+    return this.admin.chatUsage(limit, offset);
+  }
+
+  /** What the Overview's charts draw: the last 14 days by day, or the last 24 hours by hour. */
+  @Get('series')
+  series(@Query() query: unknown): Promise<SeriesView> {
+    return this.admin.series(parseInput(seriesQuery, query).window);
   }
 
   @Get('audit')

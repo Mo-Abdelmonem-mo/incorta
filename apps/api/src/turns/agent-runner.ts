@@ -46,6 +46,22 @@ export interface AgentTurnRequest {
   /** The chat's sandbox and agent session from earlier turns; undefined on the first turn. */
   sandboxId: string | undefined;
   agentSession: unknown;
+  /**
+   * True when the chat's sandbox cannot run this attempt as it is: it reaches another provider,
+   * or its agent session belongs to another agent or model, or that session must not be
+   * continued. The files are then copied into a new sandbox made for this attempt's provider,
+   * the old sandbox is removed, and a new agent session starts.
+   */
+  relocate: boolean;
+  /**
+   * The conversation so far, as text, for an agent session that starts without a memory of it.
+   * Asked for only when a new session starts in a chat that already has messages.
+   */
+  transcript(): Promise<string | undefined>;
+  /** The chat's saved workspace, asked for only when it has no sandbox. Throws when one is recorded but cannot be used. */
+  restore(): Promise<{ archive: Uint8Array; sha256: string } | undefined>;
+  /** True when the caller would try elsewhere after an outage: the workspace is then compared before and after. */
+  verifyUnchanged: boolean;
   abortSignal: AbortSignal;
   /** Delivers one piece of the assistant message. A rejection means the turn must stop. */
   emit(chunk: UIMessageChunk): Promise<void>;
@@ -92,25 +108,47 @@ export class AgentRunFailed extends Error {
     readonly providerStatus: number | undefined,
     /** State to rejoin the agent process that is still in the sandbox, when it could be detached. */
     readonly agentSession: unknown,
+    /**
+     * True only when the workspace was compared before and after the attempt and nothing in it
+     * differs. Undefined when it was not compared: that is not evidence of anything.
+     */
+    readonly workspaceUnchanged?: boolean,
   ) {
     super(providerStatus === undefined ? kind : `${kind} (${providerStatus})`);
     this.name = 'AgentRunFailed';
   }
 }
 
+/** The chat's files could not be moved to a new sandbox or restored. The sandbox or saved copy they were in is untouched. */
+export class WorkspaceUnavailable extends Error {
+  constructor(readonly problem: string) {
+    super(problem);
+    this.name = 'WorkspaceUnavailable';
+  }
+}
+
 /**
  * Reads the provider status out of what the pinned adapters throw. Claude Code throws the
- * CLI's text, `API Error: <status> ...`; OpenCode throws `{ name: 'APIError', data: { statusCode } }`.
+ * CLI's text, `API Error: <status> ...`; OpenCode throws `{ name: 'APIError', data: { statusCode } }`;
+ * Codex gives the CLI's text, `unexpected status <status> <reason>: ...`, as a string or as a message.
  * Anything that is not exactly one of these has no status and is never treated as an outage.
  */
+function codexStatus(text: string): number | undefined {
+  const match = /^unexpected status (\d{3}) /.exec(text);
+  return match === null ? undefined : Number(match[1]);
+}
+
 export function classifyAgentError(error: unknown): { kind: AgentFailureKind; providerStatus: number | undefined } {
   let status: number | undefined;
   if (typeof error === 'string') {
     const match = /^API Error: (\d{3})\b/.exec(error);
     if (match !== null) status = Number(match[1]);
+    else status = codexStatus(error);
   } else if (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'APIError') {
     const code = (error as { data?: { statusCode?: unknown } }).data?.statusCode;
     if (typeof code === 'number' && Number.isInteger(code)) status = code;
+  } else if (typeof error === 'object' && error !== null && typeof (error as { message?: unknown }).message === 'string') {
+    status = codexStatus((error as { message: string }).message);
   }
   if (status === undefined) return { kind: 'unknown', providerStatus: undefined };
   return { kind: UNAVAILABLE_STATUSES.has(status) ? 'provider_unavailable' : 'provider_rejected', providerStatus: status };

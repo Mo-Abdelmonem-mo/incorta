@@ -50,16 +50,14 @@ describe('routing rules', () => {
     expect(routeProblem(route({ fallbacks: [HAIKU], primary: SONNET }))).toBeUndefined();
   });
 
-  it('offers only fallbacks of the same agent and provider, never the requested model, up to the limit', () => {
-    const chain = [SONNET, HAIKU, { agentId: 'opencode', modelId: 'claude-haiku-5-5' }, { agentId: 'opencode', modelId: 'gpt-5.4-mini' }];
+  it('offers the chain in order across agents and providers, never the requested pair, up to the limit', () => {
+    const chain = [SONNET, HAIKU, { agentId: 'opencode', modelId: 'claude-haiku-5-5' }, { agentId: 'codex', modelId: 'gpt-5.4-mini' }];
     const ids = (agentId: string, modelId: string, maxFallbacks = 3): string[] =>
       fallbacksFor(route({ fallbacks: chain, maxFallbacks }), selection(agentId, modelId)).map((each) => `${each.agent.id}/${each.model.id}`);
-    expect(ids('claude-code', 'claude-sonnet-5-5')).toEqual(['claude-code/claude-haiku-5-5']);
-    expect(ids('claude-code', 'claude-haiku-5-5')).toEqual(['claude-code/claude-sonnet-5-5']);
-    // Another agent's fallback is never borrowed, and another provider's never crossed to.
-    expect(ids('opencode', 'claude-sonnet-5-5')).toEqual(['opencode/claude-haiku-5-5']);
-    expect(ids('opencode', 'gpt-5.6')).toEqual(['opencode/gpt-5.4-mini']);
-    expect(ids('opencode', 'gpt-5.4-mini')).toEqual([]);
+    expect(ids('claude-code', 'claude-sonnet-5-5')).toEqual(['claude-code/claude-haiku-5-5', 'opencode/claude-haiku-5-5', 'codex/gpt-5.4-mini']);
+    // The requested pair is left out; the same model on another agent is a different pair.
+    expect(ids('opencode', 'claude-haiku-5-5')).toEqual(['claude-code/claude-sonnet-5-5', 'claude-code/claude-haiku-5-5', 'codex/gpt-5.4-mini']);
+    expect(ids('codex', 'gpt-5.4-mini', 1)).toEqual(['claude-code/claude-sonnet-5-5']);
     expect(ids('claude-code', 'claude-sonnet-5-5', 0)).toEqual([]);
   });
 
@@ -75,6 +73,10 @@ describe('agent failure classification', () => {
   it('reads an outage status from what each adapter throws', () => {
     expect(classifyAgentError('API Error: 503 Scripted outage.')).toEqual({ kind: 'provider_unavailable', providerStatus: 503 });
     expect(classifyAgentError('API Error: 429 slow down')).toEqual({ kind: 'provider_unavailable', providerStatus: 429 });
+    // Codex, as text and as an error's message.
+    expect(classifyAgentError('unexpected status 503 Service Unavailable: Scripted outage., url: http://provider/v1/responses')).toEqual({ kind: 'provider_unavailable', providerStatus: 503 });
+    expect(classifyAgentError(new Error('unexpected status 400 Bad Request: no'))).toEqual({ kind: 'provider_rejected', providerStatus: 400 });
+    expect(classifyAgentError(new Error('the model said: unexpected status 503 '))).toEqual({ kind: 'unknown', providerStatus: undefined });
     expect(classifyAgentError({ name: 'APIError', data: { statusCode: 529, isRetryable: true } })).toEqual({ kind: 'provider_unavailable', providerStatus: 529 });
   });
 

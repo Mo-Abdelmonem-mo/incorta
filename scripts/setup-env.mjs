@@ -58,6 +58,8 @@ const lines = readFileSync(examplePath, 'utf8')
     }
     if (exampleValue !== PLACEHOLDER) return line;
     generated.push(key);
+    // The key that encrypts stored provider credentials: AES-256 takes exactly 32 bytes, read as Base64.
+    if (key === 'CREDENTIAL_MASTER_KEY') return `${key}=${randomBytes(32).toString('base64')}`;
     return `${key}=${randomBytes(24).toString('hex')}`;
   });
 

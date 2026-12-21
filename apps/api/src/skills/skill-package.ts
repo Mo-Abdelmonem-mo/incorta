@@ -10,10 +10,16 @@ import { ApiError } from '../common/api-error.js';
  * the API; the agent adapter later materializes the files as regular files inside the sandbox.
  */
 
+// Sized for a skill that brings its own reference data and the scripts that search it: the
+// largest approved package has 44 supporting files, one of them about 0.8 MiB, and is about
+// 3.2 MiB in all. The limits leave a little room above that and no more, because a version is
+// read from the database and written into a sandbox as a whole.
 export const MAX_SKILL_FILES = 64;
-export const MAX_SKILL_FILE_BYTES = 262_144;
-/** SKILL.md and every file together, as UTF-8 bytes. */
-export const MAX_SKILL_BYTES = 1_048_576;
+/** One file, SKILL.md included: 1 MiB. */
+export const MAX_SKILL_FILE_BYTES = 1_048_576;
+/** SKILL.md and every file together, as UTF-8 bytes: 4 MiB. */
+export const MAX_SKILL_BYTES = 4_194_304;
+/** Text only. Compiled and binary kinds (.pyc, images, archives) are never accepted. */
 export const ALLOWED_EXTENSIONS: ReadonlyArray<string> = [
   '.md', '.txt', '.csv', '.json', '.yaml', '.yml', '.toml', '.py', '.sh', '.js', '.mjs', '.ts', '.html', '.css',
 ];
@@ -67,6 +73,33 @@ export interface SkillMd {
   name: string;
   description: string;
   body: string;
+}
+
+/** A limit in the words of a message: "256 KiB", "1 MiB", "1.5 MiB". */
+export function formatLimit(bytes: number): string {
+  const unit = bytes >= 1_048_576 ? { size: 1_048_576, name: 'MiB' } : { size: 1024, name: 'KiB' };
+  return `${Number((bytes / unit.size).toFixed(1))} ${unit.name}`;
+}
+
+/** Directories whose contents belong to a package's own development, not to what an agent is given. */
+const TEST_DIRECTORIES: ReadonlyArray<string> = ['test', 'tests', '__tests__', 'fixtures'];
+
+/**
+ * Why a file found in a skill's folder is left out of an import, or undefined when it is part
+ * of the skill. The host command and the control center both leave these out before anything
+ * is checked, so the same folder gives the same version whichever way it is imported. It is a
+ * convenience for importing a folder as it lies on disk, not a check: `validatePackage` still
+ * refuses whatever it is sent that a skill may not contain.
+ */
+export function importExclusion(path: string): string | undefined {
+  const segments = path.split('/');
+  const directories = segments.slice(0, -1);
+  const name = (segments[segments.length - 1] ?? '').toLowerCase();
+  if (segments.some((segment) => segment.startsWith('.'))) return 'hidden file or folder';
+  if (directories.includes('__pycache__')) return 'inside __pycache__';
+  if (name.endsWith('.pyc') || name.endsWith('.pyo')) return 'compiled Python file';
+  if (directories.some((directory) => TEST_DIRECTORIES.includes(directory.toLowerCase()))) return 'tests and fixtures';
+  return undefined;
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -201,7 +234,7 @@ export function hashPackage(input: {
 export function validatePackage(input: SkillPackageInput): SkillPackage {
   if (!isText(input.skillMd)) refuse('skill_not_text', 'SKILL.md is not plain text.');
   let bytes = byteLength(input.skillMd);
-  if (bytes > MAX_SKILL_FILE_BYTES) refuse('skill_too_large', 'SKILL.md is larger than 256 KiB.');
+  if (bytes > MAX_SKILL_FILE_BYTES) refuse('skill_too_large', `SKILL.md is larger than ${formatLimit(MAX_SKILL_FILE_BYTES)}.`);
   const { name, description, body } = parseSkillMd(input.skillMd);
   if (input.files.length > MAX_SKILL_FILES) refuse('skill_too_many_files', `A skill may have at most ${MAX_SKILL_FILES} supporting files.`);
 
@@ -217,7 +250,7 @@ export function validatePackage(input: SkillPackageInput): SkillPackage {
     if (!hasAllowedExtension(file.path)) refuse('skill_file_type', `${file.path} is not a kind of file a skill may contain.`);
     if (!isText(file.content)) refuse('skill_not_text', `${file.path} is not plain text.`);
     const size = byteLength(file.content);
-    if (size > MAX_SKILL_FILE_BYTES) refuse('skill_too_large', `${file.path} is larger than 256 KiB.`);
+    if (size > MAX_SKILL_FILE_BYTES) refuse('skill_too_large', `${file.path} is larger than ${formatLimit(MAX_SKILL_FILE_BYTES)}.`);
     bytes += size;
     const hash = sha256(file.content);
     if (file.sha256 !== undefined && (!SHA256.test(file.sha256) || file.sha256 !== hash)) {
@@ -225,7 +258,7 @@ export function validatePackage(input: SkillPackageInput): SkillPackage {
     }
     files.push({ path: file.path, content: file.content, sha256: hash, bytes: size });
   }
-  if (bytes > MAX_SKILL_BYTES) refuse('skill_too_large', 'The skill is larger than 1 MiB in total.');
+  if (bytes > MAX_SKILL_BYTES) refuse('skill_too_large', `The skill is larger than ${formatLimit(MAX_SKILL_BYTES)} in total.`);
 
   files.sort(byPath);
   return { name, description, content: body, files, contentHash: hashPackage({ name, description, body, files }), bytes };

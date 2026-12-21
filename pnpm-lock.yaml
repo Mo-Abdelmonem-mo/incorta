@@ -35,6 +35,9 @@ importers:
       '@ai-sdk/harness-claude-code':
         specifier: 1.0.215
         version: 1.0.215(zod@4.6.7)
+      '@ai-sdk/harness-codex':
+        specifier: 1.0.213
+        version: 1.0.213(zod@4.6.7)
       '@ai-sdk/harness-opencode':
         specifier: 1.0.214
         version: 1.0.214(zod@4.6.7)
@@ -195,6 +198,12 @@ packages:
 
   '@ai-sdk/harness-claude-code@1.0.215':
     resolution: {integrity: sha512-uNv4CgY7rm61WYk2UNSR0z5Zg2FvNL7HAHGZjClDpUpZJllO2v+aaDkIHwIoNMJyDne3AEH1xgNgBWlzhpTImw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/harness-codex@1.0.213':
+    resolution: {integrity: sha512-/Iws1YTyq9iOQc7MGopYHYK1colAILSXDR+HrpasujakuzlO+x5iLHEzdATYJgltl47bJNak/lk6xW0lcGCQoQ==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -3222,6 +3231,17 @@ snapshots:
       zod: 4.6.7
 
   '@ai-sdk/harness-claude-code@1.0.215(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/harness': 1.0.211(ws@8.23.4)(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.41
+      '@ai-sdk/provider-utils': 5.0.93(zod@4.6.7)
+      ws: 8.23.4
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
+  '@ai-sdk/harness-codex@1.0.213(zod@4.6.7)':
     dependencies:
       '@ai-sdk/harness': 1.0.211(ws@8.23.4)(zod@4.6.7)
       '@ai-sdk/provider': 4.0.41

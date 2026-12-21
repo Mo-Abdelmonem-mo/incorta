@@ -47,7 +47,8 @@ try {
 } finally {
   await accounts.close();
 }
-const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS, NO_POOL), port);
+// The application's own provider calls (a connection test, a model list) go to the stand-in too.
+const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS, NO_POOL), port, STAND_INS);
 console.log(`Browser-test API listening on ${api.url}`);
 
 let stopping = false;

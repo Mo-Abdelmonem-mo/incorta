@@ -1,11 +1,14 @@
 # Runtime image for agent sandboxes.
-# The agent bridges (Claude Code, OpenCode) are installed at build time so a sandbox
+# The agent bridges (Claude Code, OpenCode, Codex) are installed at build time so a sandbox
 # needs no package-registry access when a chat starts. No credential is used or stored here.
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git procps ripgrep \
+ && apt-get install -y --no-install-recommends ca-certificates git procps ripgrep python3 \
  && rm -rf /var/lib/apt/lists/* \
+ # Python is here for skills whose supporting scripts need it (standard library only, no pip).
+ # It is Debian 13's own interpreter; the build stops if that is ever another series.
+ && python3 -c "import sys, csv, json, re, math, argparse, pathlib, collections; assert sys.version_info[:2] == (3, 13), sys.version" \
  && npm install --global pnpm@10.34.10 \
  && npm cache clean --force \
  && mkdir -p /workspace \
@@ -34,8 +37,9 @@ WORKDIR /home/node/.ai-sdk-harness
 COPY --chown=node:node .bootstrap/ ./
 RUN sh ./prepare.sh \
  && rm ./prepare.sh \
- && ls .harness-bootstrap/claude-code/.bootstrap-*.ok .harness-bootstrap/opencode/.bootstrap-*.ok \
+ && ls .harness-bootstrap/claude-code/.bootstrap-*.ok .harness-bootstrap/opencode/.bootstrap-*.ok .harness-bootstrap/codex/.bootstrap-*.ok \
  && .harness-bootstrap/claude-code/node_modules/.bin/claude --version \
- && .harness-bootstrap/opencode/node_modules/.bin/opencode --version
+ && .harness-bootstrap/opencode/node_modules/.bin/opencode --version \
+ && .harness-bootstrap/codex/node_modules/.bin/codex --version
 
 WORKDIR /workspace

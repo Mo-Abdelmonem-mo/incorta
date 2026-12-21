@@ -15,6 +15,8 @@ const createSchema = z.object({
   profileId: z.string().max(40).nullable().optional(),
 });
 const renameSchema = z.object({ title });
+// Strict, so a body that mixes a title with half a selection is refused rather than half applied.
+const updateSchema = z.union([renameSchema.strict(), z.object({ agentId: z.string().max(100), modelId: z.string().max(100) }).strict()]);
 
 @Controller('chats')
 @UseGuards(PrincipalGuard)
@@ -50,9 +52,11 @@ export class ChatsController {
     return { chat, messages, activeTurn: activeTurn ?? null };
   }
 
+  /** Renames the chat, or changes the agent and model its next turn runs with. One of the two per request. */
   @Patch(':chatId')
-  rename(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string, @Body() body: unknown): Promise<Chat> {
-    return this.chats.rename(principal, chatId, parseInput(renameSchema, body).title);
+  update(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string, @Body() body: unknown): Promise<Chat> {
+    const input = parseInput(updateSchema, body);
+    return 'title' in input ? this.chats.rename(principal, chatId, input.title) : this.chats.switchSelection(principal, chatId, input);
   }
 
   /**

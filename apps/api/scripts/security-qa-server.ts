@@ -35,6 +35,10 @@ try {
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: '',
   OPENAI_API_KEY: '',
+  // No stored provider credential either: without the master key nothing can be stored, so a
+  // scan that holds the administrator account cannot make this API call a provider.
+  CREDENTIAL_MASTER_KEY: '',
+  OBJECT_STORE_SECRET_KEY: '',
   ANTHROPIC_SPEND_LIMIT_USD: '0',
   OPENAI_SPEND_LIMIT_USD: '0',
   WARM_SANDBOXES: '0',

@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import { resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
@@ -19,8 +20,24 @@ interface FileView {
 }
 interface SandboxView {
   status: string;
-  previewUrl: string | null;
   previewLive: boolean;
+}
+
+/** One request to the preview gateway. Node does not resolve `*.preview.localhost`, so the address is loopback and the host name a header. */
+function throughGateway(previewUrl: string): Promise<{ status: number; body: string }> {
+  const url = new URL(previewUrl);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: '127.0.0.1', port: url.port, path: '/', setHost: false, headers: { host: url.host }, agent: false });
+    request.on('error', reject);
+    request.on('response', (response) => {
+      const parts: Buffer[] = [];
+      response.on('data', (part: Buffer) => parts.push(part));
+      response.on('end', () => {
+        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts).toString('utf8') });
+      });
+    });
+    request.end();
+  });
 }
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -150,13 +167,28 @@ describe('workspace files and preview of a real sandbox', () => {
   it('reports the sandbox as ready and says when a server is answering on the preview port', async () => {
     const idle = await alice.json<SandboxView>('GET', `/chats/${chatId}/sandbox`);
     expect(idle).toMatchObject({ status: 'ready', previewLive: false });
-    expect(idle.previewUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    // The answer no longer says where the sandbox's port is published.
+    expect(JSON.stringify(idle)).not.toContain('127.0.0.1');
+    // The port is published on loopback only. That, and not the gateway, is what keeps other
+    // machines from it: the sandbox server has no access token for a published port.
+    const published = new URL((await sandboxes.inspect(sandbox.id))?.previewUrl ?? '');
+    expect(published.hostname).toBe(config.preview.upstreamHost);
+    expect(published.hostname).toMatch(/^127\./);
+    expect(Number(published.port)).toBeGreaterThanOrEqual(40000);
+    expect(Number(published.port)).toBeLessThanOrEqual(40999);
+
+    const preview = await alice.json<{ url: string }>('POST', `/chats/${chatId}/preview-session`);
+    expect(new URL(preview.url).hostname).toMatch(/^[0-9a-f]{40}\.preview\.localhost$/);
+    // Nothing is listening yet: the owner gets the gateway's own page.
+    expect((await throughGateway(preview.url)).status).toBeGreaterThanOrEqual(502);
 
     await sh(sandbox, `nohup node -e "require('http').createServer((q,s)=>s.end('preview ok')).listen(8080)" >/dev/null 2>&1 </dev/null &`);
     await until(async () => (await alice.json<SandboxView>('GET', `/chats/${chatId}/sandbox`)).previewLive, 20_000);
     // The preview is on its own origin: the application's host name is localhost, the preview's is not.
-    expect(await (await fetch(idle.previewUrl ?? '')).text()).toBe('preview ok');
-    expect(new URL(idle.previewUrl ?? '').hostname).not.toBe('localhost');
+    expect(await throughGateway(preview.url)).toEqual({ status: 200, body: 'preview ok' });
+    expect(new URL(preview.url).hostname).not.toBe('localhost');
+    // Another user cannot get an address for this chat.
+    expect((await mallory.request('POST', `/chats/${chatId}/preview-session`)).status).toBe(404);
   });
 
   it('reports a sandbox that no longer exists as absent, and file access as not ready', async () => {

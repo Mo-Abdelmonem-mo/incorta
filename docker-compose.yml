@@ -1,4 +1,4 @@
-# Local infrastructure: PostgreSQL, Redis and the OpenSandbox lifecycle server (Docker runtime).
+# Local infrastructure: PostgreSQL, Redis, object storage and the OpenSandbox lifecycle server (Docker runtime).
 # Every published port binds to 127.0.0.1. Host ports are overridable in .env.
 name: incorta
 
@@ -107,6 +107,25 @@ services:
       timeout: 3s
       retries: 10
 
+  # S3-compatible object storage for workspace snapshots of stopped sandboxes: MinIO, in the
+  # maintained Chainguard build (MinIO no longer publishes images of its own). Only the API
+  # process talks to it; no sandbox can reach it and it holds no credential of any provider.
+  objectstore:
+    image: cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
+    command: ["server", "/data", "--address", ":9000"]
+    environment:
+      MINIO_ROOT_USER: incorta
+      MINIO_ROOT_PASSWORD: ${OBJECT_STORE_SECRET_KEY:?Run `pnpm setup:env` to create .env}
+      MINIO_BROWSER: "off"
+    ports:
+      - "127.0.0.1:${OBJECT_STORE_PORT:-59000}:9000"
+    volumes:
+      - objectstore-data:/data
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 256
+
   opensandbox:
     image: opensandbox/server:release-1.3.1@sha256:2e529fbadc4ac4758303a08020bb4661b98f2d594b758fa895d30d7b2aaa2985
     extra_hosts:
@@ -138,4 +157,5 @@ networks:
 
 volumes:
   postgres-data:
+  objectstore-data:
   opensandbox-state:

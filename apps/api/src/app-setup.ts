@@ -8,6 +8,9 @@ const ATTACHMENT_UPLOAD = /^\/api\/chats\/[^/]+\/attachments\/?$/;
 /** A skill import carries its files as text in one JSON body: twice the largest skill, for the encoding. */
 const SKILL_IMPORT_BODY_BYTES = 2 * MAX_SKILL_BYTES;
 const SKILL_IMPORT = /^\/api\/admin\/skills\/import\/?$/;
+// Routes match whatever the case of the path, so this does too.
+const PROVIDER_CREDENTIAL = /^\/api\/admin\/providers\/[^/]+\/credential\/?$/i;
+const PROVIDER_CREDENTIAL_BODY_BYTES = 4096;
 
 /**
  * Reads an upload as bytes, whatever type it claims. A body beyond the limit is refused as
@@ -67,6 +70,13 @@ export function configureHttp(app: INestApplication): void {
     // Every other route keeps the framework's small JSON limit; only this one may carry a whole skill.
     else if (request.method === 'POST' && SKILL_IMPORT.test(request.path)) {
       readUpload(request, response, next, SKILL_IMPORT_BODY_BYTES, { code: 'skill_too_large', message: 'The skill is larger than is allowed.' }, (body) =>
+        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as unknown,
+      );
+    }
+    // The framework's parser repeats the start of a body it cannot parse in its error. This body
+    // holds a provider credential, so it is parsed here, where a failure says nothing about it.
+    else if (request.method === 'PUT' && PROVIDER_CREDENTIAL.test(request.path)) {
+      readUpload(request, response, next, PROVIDER_CREDENTIAL_BODY_BYTES, { code: 'invalid_input', message: 'The request is larger than is allowed.' }, (body) =>
         JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as unknown,
       );
     } else next();

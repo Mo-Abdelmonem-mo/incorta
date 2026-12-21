@@ -31,6 +31,12 @@ const envSchema = z.object({
   // Sandboxes kept ready per provider that has a key, so a chat's first turn need not create
   // one. 0 switches the pool off. Each idle sandbox is two containers.
   WARM_SANDBOXES: z.coerce.number().int().min(0).max(4).default(2),
+  // Object storage for workspace snapshots. Without a secret there is none, and sandboxes are left to their own expiry.
+  OBJECT_STORE_PORT: port.default(59000),
+  OBJECT_STORE_SECRET_KEY: optionalSecret,
+  OBJECT_STORE_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/).default('incorta-workspaces'),
+  IDLE_SANDBOX_SECONDS: z.coerce.number().int().min(0).max(86_400).default(900),
+  WORKSPACE_SNAPSHOT_MAX_MB: z.coerce.number().int().min(1).max(2048).default(256),
   // Where sandboxes reach the read-only package mirror. A port can only be allowed on an
   // address, never on a name, so this must be `http://<IPv4 address>:<port>`. Empty: no mirror.
   PACKAGE_REGISTRY_URL: z
@@ -42,6 +48,11 @@ const envSchema = z.object({
   PACKAGE_REGISTRY_SECRET: optionalSecret,
   ANTHROPIC_API_KEY: optionalSecret,
   OPENAI_API_KEY: optionalSecret,
+  // Encrypts provider keys an administrator stores. Base64 of exactly 32 bytes; kept on the
+  // host only. Unset: nothing can be stored, and the environment keys above work as before.
+  CREDENTIAL_MASTER_KEY: optionalSecret.refine(
+    (value) => value === undefined || (/^[A-Za-z0-9+/]{43}=$/.test(value) && Buffer.from(value, 'base64').length === 32),
+  ),
   // No limit configured means no spending is allowed.
   ANTHROPIC_SPEND_LIMIT_USD: usd.default(0),
   OPENAI_SPEND_LIMIT_USD: usd.default(0),
@@ -52,6 +63,21 @@ const envSchema = z.object({
   RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: z.coerce.number().int().positive().default(5),
   RATE_LIMIT_TURNS_PER_MINUTE: z.coerce.number().int().positive().default(20),
   RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(240),
+  // The preview gateway listens on its own port and is reached under its own host names
+  // (`<capability>.<PREVIEW_BASE_DOMAIN>`), never under the app's origin. 0 takes any free port.
+  PREVIEW_GATEWAY_PORT: z.coerce.number().int().min(0).max(65535).default(3002),
+  PREVIEW_BASE_DOMAIN: z
+    .string()
+    .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/)
+    .max(180)
+    .default('preview.localhost'),
+  // The address sandbox ports are published on (the same variable the sandbox server reads).
+  // The gateway connects to nothing else, and only a loopback or private address is accepted.
+  OPENSANDBOX_ENDPOINT_HOST: z
+    .string()
+    .optional()
+    .transform((value) => (value === undefined || value.trim() === '' ? '127.0.0.1' : value.trim()))
+    .refine((value) => /^(127\.\d{1,3}|10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/.test(value)),
 });
 
 export interface ProviderSettings {
@@ -71,6 +97,8 @@ export interface AppConfig {
   redisUrl: string;
   redisKeyPrefix: string;
   openSandbox: { domain: string; apiKey: string };
+  /** S3-compatible storage for workspace snapshots. Undefined: snapshots and idle stop are off. */
+  objectStore: { endpoint: string; accessKey: string; secretKey: string; bucket: string } | undefined;
   sandbox: {
     image: string;
     /** Hard limits applied to every sandbox container. */
@@ -78,10 +106,16 @@ export interface AppConfig {
     timeoutSeconds: number;
     /** Sandboxes kept ready per provider destination; 0 means none. */
     warmPerDestination: number;
+    /** Seconds after its last use at which a chat's sandbox is saved and stopped. 0: never. */
+    idleStopSeconds: number;
+    /** Bounds on a workspace that is saved or moved between sandboxes. */
+    archive: { maxArchiveBytes: number; maxUnpackedBytes: number; maxEntries: number };
     /** The read-only package mirror sandboxes may reach, and nothing else at that address. */
     packageRegistry: { url: string; address: string; port: number; tokenSecret: string } | undefined;
   };
   providers: Record<ProviderId, ProviderSettings>;
+  /** The 32-byte key that encrypts stored provider credentials. Undefined: none can be stored. Never logged or returned. */
+  credentialMasterKey: Buffer | undefined;
   turns: {
     /** Held against the provider budget for each running turn, and charged when usage is unknown. */
     reservationMicroUsd: number;
@@ -99,6 +133,15 @@ export interface AppConfig {
     turnsPerMinute: number;
     /** Control-center requests, per administrator. */
     adminRequestsPerMinute: number;
+  };
+  /** The authenticated gateway in front of sandbox previews. */
+  preview: {
+    /** Port of the gateway's own listener on loopback; 0 means any free port. */
+    port: number;
+    /** A preview is served at `<capability>.<baseDomain>`. */
+    baseDomain: string;
+    /** The one address the gateway may connect to: where sandbox ports are published. */
+    upstreamHost: string;
   };
 }
 
@@ -132,11 +175,21 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       domain: `127.0.0.1:${values.OPENSANDBOX_PORT}`,
       apiKey: values.OPENSANDBOX_API_KEY,
     },
+    objectStore:
+      values.OBJECT_STORE_SECRET_KEY === undefined
+        ? undefined
+        : { endpoint: `http://127.0.0.1:${values.OBJECT_STORE_PORT}`, accessKey: 'incorta', secretKey: values.OBJECT_STORE_SECRET_KEY, bucket: values.OBJECT_STORE_BUCKET },
     sandbox: {
       image: values.SANDBOX_IMAGE,
       resource: { cpu: '1', memory: '2Gi' },
       timeoutSeconds: 60 * 60,
       warmPerDestination: values.WARM_SANDBOXES,
+      idleStopSeconds: values.IDLE_SANDBOX_SECONDS,
+      archive: {
+        maxArchiveBytes: values.WORKSPACE_SNAPSHOT_MAX_MB * 1024 * 1024,
+        maxUnpackedBytes: values.WORKSPACE_SNAPSHOT_MAX_MB * 1024 * 1024,
+        maxEntries: 200_000,
+      },
       packageRegistry:
         registry === undefined || registrySecret === undefined
           ? undefined
@@ -152,6 +205,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         spendLimitMicroUsd: toMicroUsd(values.OPENAI_SPEND_LIMIT_USD),
       },
     },
+    credentialMasterKey: values.CREDENTIAL_MASTER_KEY === undefined ? undefined : Buffer.from(values.CREDENTIAL_MASTER_KEY, 'base64'),
     turns: {
       reservationMicroUsd: toMicroUsd(values.TURN_RESERVATION_USD),
       maxSeconds: values.MAX_TURN_SECONDS,
@@ -162,6 +216,11 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       signInsPerQuarterHour: values.RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR,
       turnsPerMinute: values.RATE_LIMIT_TURNS_PER_MINUTE,
       adminRequestsPerMinute: values.RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE,
+    },
+    preview: {
+      port: values.PREVIEW_GATEWAY_PORT,
+      baseDomain: values.PREVIEW_BASE_DOMAIN,
+      upstreamHost: values.OPENSANDBOX_ENDPOINT_HOST,
     },
   };
 }

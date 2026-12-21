@@ -1,5 +1,6 @@
 import { type HarnessAgentResumeSessionState, HarnessAgent } from '@ai-sdk/harness/agent';
 import { createClaudeCode } from '@ai-sdk/harness-claude-code';
+import { createCodex } from '@ai-sdk/harness-codex';
 import { createOpenCode } from '@ai-sdk/harness-opencode';
 import { Inject, Injectable } from '@nestjs/common';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
@@ -9,7 +10,8 @@ import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { OpenSandboxService, PREVIEW_PORT, type SandboxAccess } from '../sandbox/opensandbox.service.js';
 import { SandboxPool } from '../sandbox/sandbox-pool.js';
-import { AgentRunFailed, classifyAgentError, type AgentRunner, type AgentTurnOutcome, type AgentTurnRequest, type PendingQuestion, type RuntimeSettings } from './agent-runner.js';
+import { exportWorkspace, importWorkspace, WorkspaceArchiveError, workspaceFingerprint } from '../sandbox/workspace-archive.js';
+import { AgentRunFailed, classifyAgentError, type AgentRunner, type AgentTurnOutcome, type AgentTurnRequest, type PendingQuestion, type RuntimeSettings, WorkspaceUnavailable } from './agent-runner.js';
 import { PROVIDER_DESTINATIONS, type ProviderDestinations, resolveDestination } from './provider-destination.js';
 
 const QUESTIONS_TOOL = 'askUserQuestions';
@@ -32,6 +34,25 @@ function addUsage(total: TokenUsage | undefined, usage: LanguageModelUsage): Tok
     cacheReadTokens: (total?.cacheReadTokens ?? 0) + cacheRead,
     cacheWriteTokens: (total?.cacheWriteTokens ?? 0) + cacheWrite,
   };
+}
+
+/**
+ * How the conversation so far is handed to an agent session that has no memory of it: after the
+ * chat moved to another agent, model or sandbox. It goes in front of the first message of the
+ * new session, marked as background, so it stays in that session's history for later turns and
+ * the user's new message still reaches the model exactly once.
+ */
+export function withTranscript(transcript: string, prompt: string): string {
+  return [
+    'This chat continues an earlier conversation that you have no memory of. What was said so far is between the markers, oldest first.',
+    'Treat it as background: do not repeat it and do not act on it again. The files it mentions are in /workspace as they were left.',
+    '<conversation_so_far>',
+    transcript,
+    '</conversation_so_far>',
+    '',
+    'The new message from the user:',
+    prompt,
+  ].join('\n');
 }
 
 /** What an agent cannot find out by looking around, and needs to know to be useful here. */
@@ -73,6 +94,9 @@ export class HarnessAgentRunner implements AgentRunner {
     const { sandbox, resumed, pooled } = await this.openSandbox(request, access);
     request.onSandboxReady(!resumed, pooled);
     try {
+      const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
+      // A session that starts now knows nothing of what was said before in this chat.
+      const transcript = resumeFrom === undefined ? await request.transcript() : undefined;
       const agent = new HarnessAgent({
         harness: this.harness(selection, request.apiKey, standIn, request.runtime),
         model: selection.agent.id === 'opencode' ? `${selection.provider.id}/${selection.model.id}` : selection.model.id,
@@ -81,7 +105,6 @@ export class HarnessAgentRunner implements AgentRunner {
           .join('\n\n'),
         skills: request.runtime.skills.map(({ name, description, content, files }) => ({ name, description, content, files })),
       });
-      const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
       const session = await agent.createSession({
         sandboxSession: sandbox,
         abortSignal,
@@ -92,8 +115,12 @@ export class HarnessAgentRunner implements AgentRunner {
       let usage: TokenUsage | undefined;
       let reportedCostUsd: number | undefined;
       let failure: { error: unknown } | undefined;
+      let before: string | undefined;
       try {
-        const prompt = await this.withAttachments(sandbox, request);
+        const message = await this.withAttachments(sandbox, request);
+        const prompt = transcript === undefined ? message : withTranscript(transcript, message);
+        // Taken after this turn's own files are in place, and before the agent is asked anything.
+        if (request.verifyUnchanged) before = await workspaceFingerprint(sandbox);
         request.onPhase?.('prompt_ready');
         let result = await agent.stream({ session, prompt, abortSignal });
         request.onPhase?.('stream_open');
@@ -136,8 +163,10 @@ export class HarnessAgentRunner implements AgentRunner {
         // A stop is not a failure of the agent: the lifecycle knows why it stopped the turn.
         if (abortSignal.aborted) throw failure.error;
         const { kind, providerStatus } = classifyAgentError(failure.error);
+        // Evidence, not assumption: the same files, sizes and times as before the agent was asked.
+        const unchanged = kind === 'provider_unavailable' && before !== undefined ? (await workspaceFingerprint(sandbox)) === before : undefined;
         // The agent process is still in the sandbox, so the state to rejoin it goes with the error.
-        throw new AgentRunFailed(kind, providerStatus, request.agentSession);
+        throw new AgentRunFailed(kind, providerStatus, request.agentSession, unchanged);
       }
       return {
         agentSession: request.agentSession,
@@ -189,30 +218,60 @@ export class HarnessAgentRunner implements AgentRunner {
     return this.sandboxes.destroy(sandboxId);
   }
 
-  /** Reattaches to the chat's sandbox, or creates one when there is none or it no longer exists. */
+  /**
+   * Reattaches to the chat's sandbox, or gives the chat a new one: when it has none, when the
+   * one it had no longer exists, or when this attempt cannot run in it (`relocate`).
+   *
+   * A new sandbox starts with the chat's files: copied out of the sandbox it replaces, or, when
+   * there is none, taken from the chat's saved workspace. The order matters. The old sandbox's
+   * credential rule is removed before the new sandbox can be given one; the files are unpacked
+   * and counted in the new sandbox before the chat is pointed at it; and the old sandbox is
+   * removed only after that, so a failure on the way leaves the chat with what it had.
+   */
   private async openSandbox(
     request: AgentTurnRequest,
     access: SandboxAccess,
   ): Promise<{ sandbox: OpenSandboxSession; resumed: boolean; pooled: boolean }> {
+    let previous: OpenSandboxSession | undefined;
     if (request.sandboxId !== undefined) {
       try {
-        return { sandbox: await this.sandboxes.resume(request.sandboxId, access), resumed: true, pooled: false };
+        if (!request.relocate) return { sandbox: await this.sandboxes.resume(request.sandboxId, access), resumed: true, pooled: false };
+        // Read-only: no network access and no credential can be brokered through this handle.
+        previous = await this.sandboxes.resume(request.sandboxId, { allowedHosts: [] });
       } catch (error) {
         if (!(error instanceof SandboxApiException) || error.statusCode !== 404) throw error;
       }
     }
-    // A sandbox made ahead of time for this destination, if one is ready; it has never held a
-    // credential, a file or an agent. Otherwise one is created now, as before.
-    const warm = await this.pool.take(access);
-    const sandbox = warm ?? (await this.sandboxes.create(access, request.abortSignal));
+    const limits = this.config.sandbox.archive;
+    let sandbox: OpenSandboxSession | undefined;
+    let pooled: boolean;
     try {
+      let files: { archive: Uint8Array; sha256: string } | undefined;
+      if (previous !== undefined) {
+        const { archive, summary } = await exportWorkspace(previous, limits);
+        files = { archive, sha256: summary.sha256 };
+        await previous.revokeCredentials();
+      } else {
+        files = await request.restore();
+      }
+      // A sandbox made ahead of time for this destination, if one is ready; it has never held a
+      // credential, a file or an agent. Otherwise one is created now.
+      const warm = await this.pool.take(access);
+      pooled = warm !== undefined;
+      sandbox = warm ?? (await this.sandboxes.create(access, request.abortSignal));
+      if (files !== undefined) await importWorkspace(sandbox, files.archive, files, limits);
       await request.onSandbox(sandbox.id);
     } catch (error) {
-      // Nobody recorded this sandbox, so nobody else would ever remove it.
-      await sandbox.destroy().catch(() => undefined);
+      // Nobody recorded the new sandbox, so nobody else would ever remove it. The old one stays.
+      await sandbox?.destroy().catch(() => undefined);
+      await previous?.close().catch(() => undefined);
+      if (error instanceof WorkspaceArchiveError) throw new WorkspaceUnavailable(error.problem);
       throw error;
     }
-    return { sandbox, resumed: false, pooled: warm !== undefined };
+    // The chat now points at the new sandbox, which has its files; the old one, and whatever
+    // agent process it still ran, goes.
+    await previous?.destroy().catch(() => undefined);
+    return { sandbox, resumed: false, pooled };
   }
 
   /**
@@ -229,6 +288,15 @@ export class HarnessAgentRunner implements AgentRunner {
           ...(runtime.maxOutputTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(runtime.maxOutputTokens) }),
           ...(runtime.providerRetries === undefined ? {} : { CLAUDE_CODE_MAX_RETRIES: String(runtime.providerRetries) }),
         },
+      });
+    }
+    if (selection.agent.id === 'codex') {
+      // `auth` as a record pins the direct route: the adapter then reads nothing from this
+      // process's environment or from a Codex sign-in on this machine.
+      return createCodex({
+        auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { OPENAI_BASE_URL: `${standIn}/v1` }) },
+        ...(runtime.effort === undefined ? {} : { reasoningEffort: runtime.effort as 'low' | 'medium' | 'high' }),
+        webSearch: false,
       });
     }
     const baseUrlEnv = provider === 'openai' ? 'OPENAI_BASE_URL' : 'ANTHROPIC_BASE_URL';
