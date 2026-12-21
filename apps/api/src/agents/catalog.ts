@@ -50,11 +50,12 @@ export interface AgentDefinition {
 
 /**
  * Identifies the price table a cost was computed with, so stored costs stay explainable
- * after prices change. Prices are the list prices in the model catalog bundled with the
- * pinned OpenCode 1.19.6 build, read on 2026-12-20; where that catalog lists a
- * higher long-context tier, the higher tier is used so a cost is never understated.
+ * after prices change. Prices are the providers' published list prices, read on 2026-12-21
+ * (5-minute cache writes). Claude Haiku 5.5 is cheaper for requests of up to 100K prompt
+ * tokens (0.10 / 0.50 / 0.01 / 0.125); a turn's usage arrives as one total, not per request,
+ * so the higher tier is used and a Haiku estimate is an upper bound, never an understatement.
  */
-export const PRICING_VERSION = '2026-12-20';
+export const PRICING_VERSION = '2026-12-21';
 
 export const PROVIDERS: Readonly<Record<ProviderId, ProviderDefinition>> = {
   anthropic: {
@@ -106,7 +107,7 @@ export const MODELS: ReadonlyArray<ModelDefinition> = [
     label: 'GPT-5.6',
     provider: 'openai',
     agents: ['opencode'],
-    pricing: { input: 8, output: 30, cacheRead: 0.8, cacheWrite: 10 },
+    pricing: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
   },
   {
     id: 'gpt-5.4-mini',
