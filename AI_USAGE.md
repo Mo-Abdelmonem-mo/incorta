@@ -206,6 +206,10 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   have shadowed. One wrote the Skills and Model Routing screens and the profile controls from
   the client types; it could not run a browser, so Claude Code wrote and ran the browser and
   accessibility tests against them. Neither made a commit or ran a suite that needs services.
+- Found by the advisor's review of the finished work, before the push: a second attempt was
+  checked against the provider limit but not against the operation's own budget, and a turn
+  that ended before reaching an agent could keep a half-open breaker's one attempt. Both were
+  fixed with tests.
 - Found by tests, not by reading: a half-open breaker kept its one attempt when the admission
   it let through was then refused for another reason; the scripted agent parsed one of the new
   prompts wrongly; a browser test waited on a button whose accessible name has a space the

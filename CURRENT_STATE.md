@@ -216,15 +216,15 @@ database from before the change is in the ignored local folder.
   (`127.0.0.1:<port>`), which the session cookie never reaches. Its address is given only to
   the chat's owner, but anyone who can reach that port on the machine can load it. This is the
   existing limitation of risk 11 and choice 10, not closed here.
-- Revoking sessions does not stop a turn the user already started (at most the turn deadline);
-  disabling does.
+- Revoking sessions did not stop a turn the user had already started. **Changed in Batch A:**
+  revoking, and resetting a password, now stop the account's running turns (below).
 - No self-service password reset, no e-mail, no single sign-on, no second factor, no password
   expiry and no forced change of a handed-out password.
 - An administrator who knows a handed-out password could sign in as that user until the user
   changes it. Each reset and creation is in the audit log.
 - Rate limits are per API process and start again when it restarts (unchanged).
 - The Users screen is a fifth control-center screen. The reference names four; the owner's
-  brief for this milestone asked for it.
+  brief for this milestone asked for it. (Batch A added two more: seven in all.)
 
 ## Changed and verified in Batch A (skills, model routing, effort, fallback)
 
@@ -274,7 +274,7 @@ No classification, summarisation or other auxiliary model call was added.
 | Fallback before execution | Requested model switched off, or set aside by the breaker: the first usable fallback of the same agent and provider runs the turn | Backend |
 | Fallback during an outage | The provider answers 408, 429, 500, 502, 503, 504 or 529 and the turn has produced nothing: the same model again (0 to 2 times) or the next fallback (0 to 3), in the same sandbox | Backend; integration with the real Claude Code CLI; browser through the Playground |
 | Never after side effects | After the first piece of output, a stop, a refused request (4xx) or a failure of unknown cause the turn ends, keeps its partial reply, and nothing is run again | Backend "never runs a turn again after…"; integration "does not treat a refused request as an outage", both agents |
-| Budget across attempts | Each attempt holds its own reservation; an attempt the provider limit has no room for is not made; an operation's budget counts that operation only | Backend "holds a reservation for every attempt" |
+| Budget across attempts | Each attempt holds its own reservation; an attempt that the provider limit or the operation's own budget has no room for is not made; an operation's budget counts that operation only | Backend "holds a reservation for every attempt" |
 | Circuit breaker with recovery | Per model, in memory: open after N outage answers in a row, one turn let through after the cooldown, closed when it works, open again when it does not. Manual reset, audited | Unit (6); backend "sets a model aside…" |
 | No bypass | A fallback is checked like the requested model: switched off, not allowed for the operation, without a credential or with an open breaker means it is skipped. Another agent or another provider is never used | Backend "never crosses to another provider or agent" |
 | Requested versus effective model | In the turn record, the audit log (`turn_routed`) and under the answer | Backend; browser |
@@ -297,6 +297,12 @@ this repository. Its paths assume `~/.claude/skills`, so it is not offered to Op
 - Outage detection reads the status out of what the two pinned adapters throw. A new adapter
   version that words its error differently would be treated as an unknown failure: no fallback,
   which is the safe side.
+- **The fallback model sees the user's message twice.** The agent's session keeps the message
+  of the attempt that failed, and the next attempt sends it again in the same session. No tool
+  ran and no file changed in between (that is the condition for a fallback), but the request
+  to the second model is slightly larger and the conversation holds the message twice. Observed
+  with Claude Code and pinned in the integration test; a later turn that follows a failed one
+  behaves the same way.
 - An OpenCode turn meets an outage only after its own retries, about 85 seconds in the test.
 - The attempt that is given up is charged its full reservation; the provider may have charged
   nothing for it. The accounting errs high.

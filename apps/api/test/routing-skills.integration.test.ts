@@ -199,6 +199,9 @@ describe('skills, effort and fallback through the harness, with a scripted provi
       await setRoute({ effort: 'low' });
       expect((await run(openai, 'And again.')).bodies.at(-1)?.reasoning?.effort).toBe('low');
       expect((await run(anthropic, 'And again.')).bodies.at(-1)?.output_config?.effort).toBe('low');
+      await setRoute({ effort: 'medium' });
+      expect((await run(anthropic, 'Once more.')).bodies.at(-1)?.output_config?.effort).toBe('medium');
+      expect((await run(openai, 'Once more.')).bodies.at(-1)?.reasoning?.effort).toBe('medium');
 
       // OpenCode has no setting for the size of the answer: asking for one is refused, not dropped.
       const refused = await admin.request('PUT', '/admin/routing/routes/chat', { ...defaultRoute, maxOutputTokens: 2048 });
@@ -223,6 +226,9 @@ describe('skills, effort and fallback through the harness, with a scripted provi
       // turn and once for its own session title, where it would otherwise go on for minutes.
       expect(bodies.filter((body) => body.model === SONNET).length).toBeLessThanOrEqual(2);
       expect(bodies.at(-1)?.model).toBe(HAIKU);
+      // A known limit, pinned here so a change is noticed: the agent's session keeps the message
+      // of the attempt that failed, so the fallback model is sent the user's message twice.
+      expect(JSON.stringify(bodies.at(-1)).split('Say hello.').length - 1).toBe(2);
       const abandoned = await api.database.query<{ abandoned: string }>('select abandoned_microusd as abandoned from turns where id = $1', [turn.id]);
       expect(Number(abandoned.rows[0]?.abandoned)).toBe(config.turns.reservationMicroUsd);
 

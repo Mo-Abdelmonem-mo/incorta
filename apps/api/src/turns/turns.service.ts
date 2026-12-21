@@ -478,6 +478,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       // Nothing has been sent to the agent, so nothing is charged.
       await this.finish(turn, chatId, [], new TurnEnded('failed', 'stream_unavailable'), undefined, { waitingMs: 0 }, 0);
       this.active.delete(turn.id);
+      if (admitted !== undefined) this.availability.release(admitted);
       throw new ApiError(503, 'stream_unavailable', 'The live stream is unavailable. Nothing was run.');
     }
     // An emergency stop that ran while this turn was being admitted could not see it in the
@@ -503,6 +504,9 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     let sandboxId: string | undefined;
     // Set when the agent ignored a stop for longer than the grace period.
     const runner = { abandoned: false };
+    // The model whose breaker let the current attempt through. Whatever way the turn ends, a
+    // half-open breaker's one attempt is given back, so the model is not left refused for good.
+    let attemptKey = availabilityKey(plan.selection.provider.id, plan.selection.model.id);
 
     // The deadline counts working time only. While the turn waits for an answer its clock is
     // stopped and a separate, fixed limit on the wait applies instead.
@@ -590,6 +594,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       let selection = plan.selection;
       for (;;) {
         const key = availabilityKey(selection.provider.id, selection.model.id);
+        attemptKey = key;
         const apiKey = this.config.providers[selection.provider.id].apiKey;
         // Admission chose a configured provider; the configuration does not change while the API runs.
         if (apiKey === undefined) throw new Error('The provider is not configured.');
@@ -671,6 +676,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       }
     } finally {
       clearTimeout(deadline);
+      // Does nothing after a success or a counted failure; matters when the turn ended before or between attempts.
+      this.availability.release(attemptKey);
     }
 
     if (runner.abandoned && sandboxId !== undefined) await this.discardSandbox(chatId, sandboxId);
@@ -710,15 +717,20 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       ];
       const { chosen, skipped } = this.choose(settings, route, candidates, plan.runtime, true);
       if (chosen === undefined) return undefined;
-      const totals = await client.query<{ spent: string; reserved: string }>(
+      const totals = await client.query<{ spent: string; operationSpent: string; reserved: string }>(
         `select coalesce(sum(${CHARGE}) filter (where provider_id = $1), 0) as spent,
+                coalesce(sum(${CHARGE}) filter (where operation = $3), 0) as "operationSpent",
                 coalesce(max(reserved_microusd) filter (where id = $2), 0) as reserved
          from turns`,
-        [chosen.provider.id, turnId],
+        [chosen.provider.id, turnId, plan.runtime.operation],
       );
       const reserved = Number(totals.rows[0]?.reserved ?? 0);
-      // The turn's own reservation is already in the sum; the new attempt needs a second one.
-      if (Number(totals.rows[0]?.spent ?? 0) + reserved > settings.limits.spendLimitMicroUsd[chosen.provider.id]) {
+      // The turn's own reservation is already in the sums; the new attempt needs a second one,
+      // within the provider's limit and within the operation's own budget.
+      if (
+        Number(totals.rows[0]?.spent ?? 0) + reserved > settings.limits.spendLimitMicroUsd[chosen.provider.id] ||
+        (route.budgetMicroUsd !== null && Number(totals.rows[0]?.operationSpent ?? 0) + reserved > route.budgetMicroUsd)
+      ) {
         this.availability.release(availabilityKey(chosen.provider.id, chosen.model.id));
         return undefined;
       }

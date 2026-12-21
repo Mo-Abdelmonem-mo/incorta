@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sessions } from '../src/auth/principal.js';
 import { Availability } from '../src/turns/availability.js';
+import { TurnEvents } from '../src/turns/turn-events.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, textOf, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
 
@@ -468,7 +469,12 @@ describe('model routing and fallback', () => {
       await admin.json('PUT', '/admin/limits', limits);
     }
 
-    // An operation's own budget counts that operation only.
+    // An operation's own budget counts that operation only, and bounds a second attempt too.
+    await setRoute('chat', { fallbacks: [CLAUDE_HAIKU], budgetMicroUsd: (await spent(`operation = 'chat'`)) + reservation });
+    runner.runs.length = 0;
+    const overBudget = await run(user, chat.id, `down:${SONNET}`);
+    expect(runner.runs).toHaveLength(1);
+    expect([overBudget.turn.status, await abandoned(overBudget.turn.id)]).toEqual(['failed', 0]);
     await setRoute('chat', { budgetMicroUsd: (await spent(`operation = 'chat'`)) + reservation });
     expect((await run(user, chat.id, 'within budget')).turn.status).toBe('completed');
     expect(await refusal(await user.send(chat.id, 'over budget'))).toEqual([403, 'operation_budget_reached']);
@@ -513,8 +519,16 @@ describe('model routing and fallback', () => {
     expect(runner.runs).toHaveLength(1);
     expect(await state()).toBe('open');
 
-    // After the next cooldown the one attempt works and the model is back.
+    // The one attempt is given back when the turn it was for never reaches an agent: here the
+    // live stream cannot be opened. The model is not left refused until someone resets it.
     availability.now = () => Date.now() + 62_000;
+    const events = api.app.get(TurnEvents);
+    const opening = vi.spyOn(events, 'open').mockRejectedValueOnce(new Error('scripted stream failure'));
+    expect(await refusal(await user.send(chat.id, 'no stream'))).toEqual([503, 'stream_unavailable']);
+    opening.mockRestore();
+    expect(await state()).toBe('half_open');
+
+    // After the next cooldown the one attempt works and the model is back.
     expect((await run(user, chat.id, 'hello')).turn.status).toBe('completed');
     expect(await state()).toBe('closed');
     expect((await run(user, chat.id, 'hello again')).turn.modelId).toBe(SONNET);
