@@ -1,22 +1,23 @@
 # Current state
 
-Updated 21 December 2026, Milestone 07 (sign-in for everyone, user management). **One live validation
+Updated 21 December 2026, Batch A (skills, model routing, effort, fallback) on top of Milestone 07. **One live validation
 run was made with a real Anthropic key** in Milestone 05: 13 turns with Claude Code and
 OpenCode on Claude Haiku 5.5, estimated at USD 0.053 from reported tokens. The provider's own
 charge is not known here. OpenAI has not been run live. **No paid request was made in
 Milestone 06**: everything it measured used the scripted local stand-in, and is labelled so.
 Its speed-ups are therefore proven for the product's own share of a turn, not for a model.
-**No paid request was made in Milestone 07 either**, and no security scan was started.
+**No paid request was made in Milestone 07 or in Batch A either**, and no security scan was
+started. Skills, effort settings and fallback are verified against the scripted stand-in only.
 
 ## How to read the test names
 
 | Suite | What is real | What is scripted |
 |---|---|---|
-| `pnpm test` (66 API, 81 web) | Pure logic and component logic | n/a |
-| `pnpm test:backend` (86) | API, PostgreSQL, Redis | The agent |
-| `pnpm test:integration` (58) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
+| `pnpm test` (197 API, 116 web) | Pure logic and component logic | n/a |
+| `pnpm test:backend` (120) | API, PostgreSQL, Redis | The agent |
+| `pnpm test:integration` (66) | API, PostgreSQL, Redis, OpenSandbox, sandbox image, Claude Code and OpenCode CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
 | `pnpm test:tls` (9) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
-| `pnpm test:browser` (20) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
+| `pnpm test:browser` (22) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
 
 All five pass locally on the final tree. CI runs lint, typecheck, build, the first two suites,
 a dependency audit and the secret scan; it does not run sandboxes or a browser.
@@ -224,6 +225,89 @@ database from before the change is in the ignored local folder.
 - Rate limits are per API process and start again when it restarts (unchanged).
 - The Users screen is a fifth control-center screen. The reference names four; the owner's
   brief for this milestone asked for it.
+
+## Changed and verified in Batch A (skills, model routing, effort, fallback)
+
+Everything in this section was verified with the **scripted provider**. No request went to
+Anthropic or OpenAI, so nothing here says what a live provider does with these settings.
+
+**Inventory of AI operations, taken before any route was made.** This application starts a
+model request in exactly two places, and both are agent turns: a user's chat turn and an
+administrator's playground turn. Those are the two routed operations. Everything else is
+either not a model request or not ours to route:
+
+| Activity | Who makes the request | Routed? |
+|---|---|---|
+| Chat turn, playground turn | This application, through the agent | Yes: the two operations |
+| Planning, coding, tool use, debugging inside a turn | The agent, on the turn's one model | No. The pinned adapters take one model per turn |
+| Claude Code's session title (one extra request on a session's first turn, same model; observed) | The agent | No. It cannot be switched off or given another model through the adapter |
+| OpenCode's title request | Switched off (Milestone 06) | n/a |
+| Chat title in the sidebar | Nobody: cut from the first message | n/a, deterministic |
+| Choosing skills for a turn | Nobody: keyword rules | n/a, deterministic |
+
+No classification, summarisation or other auxiliary model call was added.
+
+**What each adapter can really be told** (observed in the provider request, pinned versions):
+
+| Setting | Claude Code 1.0.215 | OpenCode 1.0.214 |
+|---|---|---|
+| Skills | Harness `skills` → `~/.claude/skills/<name>/` | Harness `skills` → `~/.agents/skills/<name>/` |
+| Effort low, medium, high | `effort` → `output_config.effort` | `reasoningVariant` → `reasoning.effort` (OpenAI), `output_config.effort` (Anthropic) |
+| Largest answer | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` → `max_tokens` | No setting: **refused**, not dropped |
+| The agent's own repeats of a failed request | `CLAUDE_CODE_MAX_RETRIES` | No setting: **refused**. It repeats about 5 times over about 85 s |
+| A second model inside one turn | No | No |
+
+| Requirement | What was built | Verified by |
+|---|---|---|
+| Versioned skills registry, administrators only | Tables `skills`, `skill_versions`, `skill_categories` (migration `0007`). Import, list, view a version and its files, enable, disable, compatible agents, rules, categories. A version is never edited; the same content again is refused | Backend `skills` (18 tests): 401 and 403 on every route, nothing stored for either |
+| Import validation | `SKILL.md` front matter (name, description), at most 64 files, 256 KiB each, 1 MiB in all, a fixed list of text file types, UTF-8 only, relative paths without `..`, drive letters, hidden characters or duplicates that differ only in case or encoding, SHA-256 per file and per package, a declared hash that does not match is refused. The host command refuses symlinks and junctions | 115 unit tests; backend "refuses a package that breaks a rule"; an HTTP body beyond the limit is cut off with 413 |
+| Version history and rollback | "Use this version" puts any stored version in use; going back is choosing an older one | Backend; integration (below); browser |
+| Activation rules, no user choice | Per skill: every turn, or the categories whose keywords appear in the message as whole words; a skill given once stays for the chat. No model is asked. An administrator can try the rules on a sample message | Unit; backend; browser "Try the rules" |
+| Real provisioning in the sandbox | The harness's `skills` setting writes the active versions into the sandbox as the sandbox user before the agent starts | Integration: file content read back from inside real sandboxes for Claude Code and OpenCode; a newer version replaces the files, a rollback puts the old ones back, disabling removes the folder, an agent the skill is not approved for never gets it |
+| Recorded versions and outcome | Each turn records the skills it was given (name, version, hash, reason) and whether the adapter reached the point where they are written | Backend; integration (`provisioned`); shown under the answer |
+| Tampered content | A stored version whose content no longer has its hash is held back and reported, never handed to an agent | Backend "holds back a version" |
+| Central routing configuration | Per operation: on or off, the pair a new chat starts with, ordered fallbacks, allowed providers and agents, effort, largest answer, the agent's repeats, longest turn (never above the host limit), a budget, an instructions version. Every change is audited | Backend `model routing and fallback` (16 tests); browser |
+| The user's choice is kept | The chat keeps the agent and model its user chose. What the route does not allow is not offered for new chats; an older chat on a pair no longer allowed gets no turn (409) rather than another model | Backend "limits what a user may choose" |
+| Profiles with real parameters | Fast: Haiku, low effort. Balanced: Sonnet, medium. Quality: GPT-5.6, high. Economy: GPT-5.4 mini, low. A chat started from a profile runs with its effort and, for Claude Code, its answer size, while the profile still names that pair | Backend; integration: `output_config.effort`, `reasoning.effort` and `max_tokens` read from the provider request for Claude Code, OpenCode with OpenAI and OpenCode with Anthropic |
+| Unsupported parameters | Refused with 422 when a route or profile is saved, and with 409 when a turn would start with a stored setting its agent cannot pass on | Unit; backend (two tests); integration; browser (saving is switched off and says why) |
+| Effective settings in the turn record | Operation, profile, effort, answer size, repeats, longest turn, instructions version, skills, every attempt with its reason. No credential and no message text (asserted) | Backend |
+| Fallback before execution | Requested model switched off, or set aside by the breaker: the first usable fallback of the same agent and provider runs the turn | Backend |
+| Fallback during an outage | The provider answers 408, 429, 500, 502, 503, 504 or 529 and the turn has produced nothing: the same model again (0 to 2 times) or the next fallback (0 to 3), in the same sandbox | Backend; integration with the real Claude Code CLI; browser through the Playground |
+| Never after side effects | After the first piece of output, a stop, a refused request (4xx) or a failure of unknown cause the turn ends, keeps its partial reply, and nothing is run again | Backend "never runs a turn again after…"; integration "does not treat a refused request as an outage", both agents |
+| Budget across attempts | Each attempt holds its own reservation; an attempt the provider limit has no room for is not made; an operation's budget counts that operation only | Backend "holds a reservation for every attempt" |
+| Circuit breaker with recovery | Per model, in memory: open after N outage answers in a row, one turn let through after the cooldown, closed when it works, open again when it does not. Manual reset, audited | Unit (6); backend "sets a model aside…" |
+| No bypass | A fallback is checked like the requested model: switched off, not allowed for the operation, without a credential or with an open breaker means it is skipped. Another agent or another provider is never used | Backend "never crosses to another provider or agent" |
+| Requested versus effective model | In the turn record, the audit log (`turn_routed`) and under the answer | Backend; browser |
+| Session revocation stops running turns | Revoking an account's sessions, and resetting its password, now also stop that account's running turns (kept as cancelled, `stopped_by_admin`, partial reply kept); other accounts' turns go on | Backend "revokes a user's sessions and resets a password…": two users with running turns, only the revoked one's turn is stopped. The same call after a password reset is not separately tested |
+| Screenshot without a password | The Users screenshot is retaken with the issued password covered | `docs/screenshots/27-admin-users.png`. The earlier picture, which showed a disposable password of the test database, is still in Git history: history was not rewritten |
+| Existing defect fixed | A first turn that failed left the agent's bridge on its port, so the chat's next turn could not start. The turn now keeps the handle to rejoin it | Integration "leaves the chat able to take the next message" |
+
+**UI UX Pro Max.** Imported into the development database as the first approved skill, enabled
+for Claude Code under the category "Interface and design". Its licence is MIT (© 2024 Next
+Level Builder). Only its `SKILL.md` is imported: the full package is 68 files and 3.6 MB,
+beyond the registry's limits, and its search scripts need Python, which the sandbox image
+does not have (the text itself says to work from its rule list in that case). It is not in
+this repository. Its paths assume `~/.claude/skills`, so it is not offered to OpenCode.
+
+**Limits of this batch, stated plainly.**
+
+- **Nothing here was run against a live provider.** That a real model honours `effort` or a
+  smaller `max_tokens`, and how a real outage looks to each agent, is not verified.
+- Fallback never crosses providers or agents, so it does not help when a whole provider is down.
+- Outage detection reads the status out of what the two pinned adapters throw. A new adapter
+  version that words its error differently would be treated as an unknown failure: no fallback,
+  which is the safe side.
+- An OpenCode turn meets an outage only after its own retries, about 85 seconds in the test.
+- The attempt that is given up is charged its full reservation; the provider may have charged
+  nothing for it. The accounting errs high.
+- The breaker and its counts are per API process and forgotten on restart.
+- Skills are text. No binary assets, and nothing checks what a skill's instructions tell an
+  agent to do: approving a skill is an administrator's judgement. Skill scripts, if an agent
+  runs them, run inside the sandbox with the sandbox's limits.
+- A skill's files are written on every turn that gets it; a turn that fails before the agent
+  starts records `not_reached`.
+- **The preview is still not behind the sign-in** (risk 11). Release blocker for the
+  infrastructure batch. No temporary proxy was added.
 
 ## Measurements
 
@@ -493,10 +577,20 @@ Milestone 06:
 - The Debian 13 sidecar candidate with a live provider request, and on arm64 (its lock file
   is x86-64 only). It passed the real-sandbox and HTTPS suites with the stand-in on this machine.
 - A security scan through Security QA (registered, disabled, never run).
+- **Effort, answer size, skills and fallback with a real provider.** The request fields were
+  read at the scripted stand-in. Whether a real model behaves differently with them, whether an
+  agent actually follows a provisioned skill, and what a real outage looks like, is not known.
+- UI UX Pro Max inside a sandbox in a real turn: it was imported and its rules resolve; no turn
+  was run with it, because that would be a paid request. The fixture skills of the tests were.
+- The dry run of the live checklist was not repeated in this batch (it needs the development
+  app stopped); its flows are covered by the browser suite, which passed.
 - Two API processes sharing one pool (they could fill it to twice the target).
 
 ## Not built
 
+- Fallback across providers or agents; a breaker shared between API processes; binary skill
+  assets; Python in the sandbox image; an approval workflow for skills beyond "an administrator
+  imports and activates".
 - Self-service registration and password reset, e-mail, single sign-on, a second factor, more than the two roles.
 - Stopping idle sandboxes and restoring them from storage. Starting an agent before the first message.
 - A list of sandboxes with delete in the control center (stop and emergency stop are built).
@@ -514,5 +608,7 @@ Milestone 06:
 5. Owner: approve (or not) a small live re-measurement of first-token time on a warm sandbox.
 6. Owner: enable Security QA and start a scan against the isolated target, if wanted.
 7. Rotate the local infrastructure secrets before any hosted deployment (risk 17).
-8. User accounts and administrator-managed skills (later milestones, not started).
-9. Record the video; final check from a clean clone on 22 December.
+8. Infrastructure batch: put the preview behind the session (release blocker, risk 11), Codex
+   and snapshots, as the owner schedules them.
+9. Owner: approve (or not) a small live check of effort, answer size and a skill in a real turn.
+10. Record the video; final check from a clean clone on 22 December.

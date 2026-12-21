@@ -111,6 +111,8 @@ here, a regular user in the workspace. Create the first administrator on the hos
 |---|---|
 | Overview | Turns, tokens and latency per model and per day; spending against each limit; running turns with a stop button |
 | Agents & Models | Providers and their credential references (present or missing, never a value), which agent may run which model, the four profiles, and versioned instructions with restore |
+| Model Routing | For the two operations that make a model request (a chat turn, a playground turn): on or off, allowed agents and providers, the pair a new chat starts with, an ordered fallback chain, effort, largest answer, the agent's own repeats, longest turn, a budget and an instructions version. Model availability with its circuit breaker, and a dry run that shows what a turn would run on |
+| Skills | Import a `SKILL.md` with supporting text files as a new version, put a version in use (which is also the rollback), enable or disable, choose compatible agents and the rules that give the skill to a turn, edit the keyword categories, and try the rules on a sample message |
 | Playground | Try an agent, model and prompt version, and compare runs by outcome, time, tokens and cost |
 | Users | Create regular users (the server makes the password and shows it once), see each account's status, creation date, last sign-in, sessions, chats, turns and charge, disable or enable it, reset its password, sign it out everywhere. Administrator accounts are shown and cannot be changed here |
 | Limits & Security | Spending and execution limits, pause, emergency stop, and the audit log |
@@ -120,6 +122,53 @@ here, a regular user in the workspace. Create the first administrator on the hos
 Three money figures are kept apart everywhere: the cost **estimated** from the tokens an agent
 reported, the cost the **agent reported** itself, and what is **charged against the limit**
 (never less than the reservation). None is a provider invoice.
+
+### Routing, effort and fallback
+
+The user still chooses the agent and model of every chat. An administrator decides what may be
+chosen and with which settings; nothing is overridden silently, and a turn that ran on another
+model says so under its answer ("Answered by … because … could not be used").
+
+- **Settings reach the provider only where the agent's adapter has a setting for them.** Claude
+  Code: effort, largest answer and its own repeats. OpenCode: effort only. A setting an allowed
+  agent cannot pass on is refused when the route or profile is saved and again when a turn
+  starts; it is never dropped. The four profiles carry an effort and, for Claude Code, an answer
+  size; a chat started from a profile runs with them.
+- **Fallback is off until an administrator lists a chain**, and only another model of the same
+  agent and the same provider qualifies. It is used before anything is sent (the requested model
+  is switched off, or set aside by the circuit breaker), or when the provider answers with an
+  outage status (408, 429, 5xx, 529) and the turn has produced nothing yet. After the first piece
+  of output, a stop, a refused request or a failure of unknown cause, the turn ends, keeps its
+  partial reply and workspace, and the user decides whether to send again.
+- **Every attempt holds its own reservation**, and an attempt is not made when the limit has no
+  room for it. Retries of the same model (0 to 2) and fallbacks (0 to 3) are bounded per turn.
+- **The circuit breaker is per model and in memory.** After a number of outage answers in a row
+  a model is not tried for a while, then one turn is let through.
+
+Verified with the scripted provider only: no live provider request was made for this.
+
+### Skills
+
+A skill is approved text: `SKILL.md` plus supporting text files (64 files, 256 KiB each, 1 MiB
+in all; no symlinks, no binary files, paths checked, every file hashed). Versions are never
+edited. Which skills a turn gets is decided by rules on the words of the message (keyword
+categories, "every turn", or "given earlier in this chat"), without asking a model, and users do
+not choose. The harness's own `skills` setting writes the active versions into the chat's
+sandbox before the agent starts (`~/.claude/skills` for Claude Code, `~/.agents/skills` for
+OpenCode) and removes the ones no longer given. Nothing of a skill runs on the host, and a
+skill has no key, network access or budget of its own: its scripts, if an agent runs them, run
+inside the sandbox under the same limits as everything else there.
+
+```bash
+# from a folder on the host; symlinks are refused
+pnpm --filter @incorta/api skills:import <folder> [--only-skill-md]
+```
+
+The first approved skill in the development database is
+[UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (MIT, © 2024 Next
+Level Builder), imported as its `SKILL.md` only: its data files exceed the limits above and its
+search scripts need Python, which the sandbox image does not have. It is not copied into this
+repository.
 
 ## Architecture
 

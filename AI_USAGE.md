@@ -184,6 +184,38 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   service was used to check the new sign-in page and the regular-user context; the Security QA
   service was not used.
 
+## Batch A (skills, model routing, effort, fallback)
+
+- Claude Code wrote the migration, the routing rules, the circuit breaker, the turn
+  lifecycle's fallback, the runner changes, the tests and these documents, and made the commits.
+  No paid model request was made and no security scan was started.
+- **Measured before designed.** A throwaway test against real sandboxes and the scripted
+  provider established what the pinned adapters really do: where each writes skills, which
+  request field carries effort, that only Claude Code can limit the answer and its own repeats,
+  what each throws on a 503 and a 400, how long each retries by itself, and that a failed first
+  turn left a process holding the bridge port (an existing defect, fixed here). The capability
+  table in the code lists only what that test observed. The test was deleted afterwards; what
+  it found is asserted by `routing-skills.integration.test.ts`.
+- An advisor model reviewed the design before code was written. Followed: fallback only within
+  one agent and provider, only before any output, off by default; make the shared contracts
+  and the migration first and give subagents only leaf work.
+- Three subagents were used. One read the licence of UI UX Pro Max on its public repository
+  (MIT). One wrote the skills registry under `apps/api/src/skills`, its tests and the host
+  import command from a written contract; it ran no database test, so Claude Code ran them,
+  added the HTTP size-limit test it had left out, and reserved three names its routes would
+  have shadowed. One wrote the Skills and Model Routing screens and the profile controls from
+  the client types; it could not run a browser, so Claude Code wrote and ran the browser and
+  accessibility tests against them. Neither made a commit or ran a suite that needs services.
+- Found by tests, not by reading: a half-open breaker kept its one attempt when the admission
+  it let through was then refused for another reason; the scripted agent parsed one of the new
+  prompts wrongly; a browser test waited on a button whose accessible name has a space the
+  visible text has not.
+- Skills: the installed `ui-ux-pro-max` skill was loaded in an earlier session and its rule
+  list applied by hand to the two new screens (labels, error placement, colour never alone,
+  confirmation before far-reaching actions); its scripts were not run. It is also the first
+  skill imported into the product's own registry (its `SKILL.md` only). No other packaged
+  skill was run. The Security QA service was not used.
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of

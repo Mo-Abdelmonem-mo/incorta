@@ -11,7 +11,7 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
    SDK lacks. In 1.0 the bridge runs in the sandbox and the API connects over an authenticated
    WebSocket. Cost: one major behind; the adapter is about 300 lines.
 2. **Claude Code on Anthropic; OpenCode on OpenAI or Anthropic.** One typed catalog says which
-   agent runs which model and what it costs. No automatic provider switch or retry. No Codex.
+   agent runs which model and what it costs. The user picks both per chat. No Codex.
 3. **Agent bridges baked into the sandbox image, by the harness's own template API.** Its
    files, commands and "already prepared" markers go into the image, so a first turn installs
    nothing (it reinstalled for 4 to 7 s before). Cost: a 1.5 GB image, a rebuild to upgrade.
@@ -54,8 +54,8 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
     host only: no route changes a role or touches an administrator, which rules out lockout
     and escalation with one rule. Chats from the anonymous period are kept, unreachable, and
     never given to another account. Cost: no self-service reset, no e-mail, no SSO.
-15. **The control center is five screens in the same app** (Users added in Milestone 07, by
-    the owner's brief, to the four the reference names) and shows turn records, never
+15. **The control center is seven screens in the same app** (Users, Skills and Model Routing
+    added by the owner's briefs to the four the reference names) and shows turn records, never
     message content. Three money figures stay apart: estimated, agent-reported, charged.
 16. **Attachments live in PostgreSQL** and are copied into the workspace at turn start. Works
     for every agent; images are not also sent to the model as image input.
@@ -73,6 +73,21 @@ it serves, and the browser. Whatever an agent produces is untrusted input to the
     chat's session and a stored key. Two upstream waits are shortened by their own settings.
 20. **Plain SQL migrations and `pg`, no ORM.** OpenCode's title request is off; its five
     automatic retries cannot be switched off and are bounded by the deadline and reservation.
+
+21. **Fallback is off until an administrator lists one, and never replays work** (replaces
+    "no automatic switch"). Only another model of the same agent and provider qualifies: a
+    sandbox reaches one provider and a session is not portable. It is used before anything is
+    sent, or when the provider answers with an outage status and the turn has produced nothing.
+    After any output, stop, refusal or unknown failure the turn ends with its partial reply.
+    Each attempt holds its own reservation; requested and effective model are recorded. The
+    per-model breaker is in memory. Cost: no cross-provider rescue.
+22. **Two routed operations, because there are two:** a chat turn and a playground turn. What
+    an agent does inside a turn uses that one model. Effort, answer size and the agent's own
+    repeats are passed only where the adapter has a setting; elsewhere they are refused, never
+    dropped (OpenCode: effort only).
+23. **Skills are versioned, hashed text an administrator approves; rules pick them, not a
+    model.** Activating an older version is the rollback. The harness's own `skills` setting
+    writes them into the sandbox as its user; nothing of a skill runs on the host.
 
 **Cut.** Codex; stopping idle sandboxes and restoring them from object storage;
 more than one API process; self-service accounts; charts; a per-chat cost total and cache
