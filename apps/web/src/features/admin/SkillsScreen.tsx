@@ -28,6 +28,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { useFocusInvalid } from '@/lib/focus-invalid';
 import { formatCount, formatDateTime, MISSING } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { DataTable, FieldNote, NUM, PageHeader, PickField, ResourceView, Section, Tag, TD, TH, useAdminFailure, useRefreshable } from './parts';
@@ -727,7 +728,7 @@ function VersionDialog({ name, version, onClose }: { name: string; version: numb
       }}
       open={version !== null}
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl" showCloseButton={false}>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>
             {name}, version {version}
@@ -813,6 +814,7 @@ function CategoriesSection({ view, onChanged }: { view: SkillsView; onChanged: (
   const [problems, setProblems] = useState<Record<number, string>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
+  const { formRef, focusInvalid } = useFocusInvalid();
 
   const change = (key: number, patch: Partial<CategoryRow>): void => {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -827,6 +829,7 @@ function CategoriesSection({ view, onChanged }: { view: SkillsView; onChanged: (
     setProblems(read.problems);
     if (Object.keys(read.problems).length > 0) {
       setMessage({ text: 'Nothing was saved. Check the marked categories.', error: true });
+      focusInvalid();
       return;
     }
     setSaving(true);
@@ -851,7 +854,7 @@ function CategoriesSection({ view, onChanged }: { view: SkillsView; onChanged: (
       description="A category applies to a message when one of its keywords appears in it as a whole word. Upper and lower case are the same. A skill that has the category ticked is then given to the turn. A category that a skill still uses cannot be removed."
       title="Task categories"
     >
-      <form className="grid gap-3" noValidate onSubmit={submit}>
+      <form className="grid gap-3" noValidate onSubmit={submit} ref={formRef}>
         {rows.length === 0 && <p className="text-muted-foreground text-sm">No category yet.</p>}
         {rows.map((row, index) => (
           <CategoryFields
@@ -903,7 +906,12 @@ function CategoryFields({ row, problem, disabled, onChange, onRemove }: Category
   const id = useId();
   const name = row.label.trim() === '' ? 'New category' : row.label.trim();
   return (
-    <fieldset aria-describedby={problem === undefined ? undefined : `${id}-problem`} className="min-w-0 rounded-lg border p-3" disabled={disabled}>
+    <fieldset
+      aria-describedby={problem === undefined ? undefined : `${id}-problem`}
+      className="min-w-0 rounded-lg border p-3"
+      data-invalid={problem === undefined ? undefined : 'true'}
+      disabled={disabled}
+    >
       <legend className="px-1 font-semibold text-heading text-sm">{name}</legend>
       <div className="grid gap-3 md:grid-cols-[minmax(0,12rem)_minmax(0,14rem)_minmax(0,1fr)_auto] md:items-start">
         <TextField
@@ -996,7 +1004,7 @@ function TrySection({ view }: { view: SkillsView }) {
             A message a user might send
           </label>
           <Textarea
-            className="min-h-24 bg-paper text-sm"
+            className="min-h-24 bg-paper text-base md:text-sm"
             id={promptId}
             maxLength={8000}
             onChange={(event) => {

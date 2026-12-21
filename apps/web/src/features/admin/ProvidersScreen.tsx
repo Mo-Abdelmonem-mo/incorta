@@ -48,8 +48,8 @@ export function credentialInUseText(provider: Pick<ProviderStatus, 'state' | 'cr
 
 const PROBLEMS: Readonly<Record<NonNullable<ProviderStatus['credential']['problem']>, string>> = {
   undecryptable:
-    'A stored credential exists but could not be decrypted with this server\u2019s key, so it is not used. Store the credential again, or restore the key it was stored with.',
-  master_key_missing: 'A stored credential exists, but this server has no key to decrypt it, so it is not used.',
+    'A stored credential exists but could not be decrypted with this server\u2019s key. Turns for this provider do not start, and the key from the server environment is not used in its place. Store the credential again, restore the key it was stored with, or revoke it.',
+  master_key_missing: 'A stored credential exists, but this server has no key to decrypt it. Turns for this provider do not start, and the key from the server environment is not used in its place. Restore the server\u2019s key, or revoke the stored credential.',
 };
 
 export const credentialProblemText = (problem: ProviderStatus['credential']['problem']): string | null => (problem === null ? null : PROBLEMS[problem]);
@@ -211,7 +211,7 @@ export function ProviderCard({ provider, storageAvailable, onChanged }: Provider
   };
 
   const problem = credentialProblemText(credential.problem);
-  const hasKey = state !== 'removed' && (credential.stored !== null || credential.environmentPresent);
+  const hasKey = state !== 'removed' && (credential.stored !== null || (credential.problem === null && credential.environmentPresent));
   const spec = confirming === null ? null : CONFIRMATIONS[confirming];
 
   return (
@@ -367,7 +367,7 @@ export function ProviderCard({ provider, storageAvailable, onChanged }: Provider
       {state !== 'removed' && (
         <CredentialForm
           disabled={busy !== null}
-          hasStored={credential.stored !== null}
+          hasStored={credential.stored !== null || credential.problem !== null}
           label={label}
           onRevoke={() => {
             setConfirmError(null);
@@ -518,7 +518,7 @@ function CredentialForm({ providerId, label, hasStored, storageAvailable, disabl
           aria-describedby={`${inputId}-hint${problem === undefined ? '' : ` ${inputId}-error`}`}
           aria-invalid={problem !== undefined}
           autoCapitalize="none"
-          autoComplete="off"
+          autoComplete="new-password"
           autoCorrect="off"
           className="min-w-0 flex-1 basis-56 bg-paper"
           disabled={!storageAvailable || saving}

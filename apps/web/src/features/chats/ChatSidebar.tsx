@@ -91,7 +91,7 @@ export function ChatSidebar({ chats, agents, openChatId, openChatState, principa
                       onOpen(chat.id);
                     }}
                   >
-                    <span className={cn('block truncate text-sm', isOpen ? 'font-bold text-heading' : 'font-semibold text-foreground')}>
+                    <span className={cn('block truncate text-sm', isOpen ? 'font-bold text-heading' : 'font-semibold text-foreground')} title={chat.title}>
                       {chat.title}
                     </span>
                     <span className="mt-0.5 flex items-center gap-2 text-muted-foreground text-xs">

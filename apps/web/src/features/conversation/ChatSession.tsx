@@ -128,6 +128,7 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
           <Suggestions aria-label="Suggested prompts" className="w-full flex-wrap justify-center">
             {PROMPT_SUGGESTIONS.map((suggestion) => (
               <Suggestion
+                className="h-auto max-w-full whitespace-normal py-1.5 text-left"
                 key={suggestion}
                 onClick={(text) => {
                   loadDraft({ text, attachments: [] });

@@ -61,15 +61,31 @@ test('builds a page: reasoning, tool calls, files, viewer and live preview', asy
   const preview = page.frameLocator('iframe[title="Application preview"]');
   await expect(preview.getByRole('heading', { name: 'Built by the scripted provider' })).toBeVisible();
   const frame = page.locator('iframe[title="Application preview"]');
-  expect(await frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
+  // It has an origin of its own (a development server's modules and hot reload need one), on another site than the app.
+  expect(await frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-popups');
   // It is loaded through the preview gateway, under a host name only this user's session was given.
   const previewSrc = (await frame.getAttribute('src')) ?? '';
   expect(previewSrc).toMatch(PREVIEW_ORIGIN);
   // The sandbox's own published port is nowhere in the page: not in the frame, a link or the text.
   expect(await page.content()).not.toContain('127.0.0.1:4');
   expect(await page.getByRole('link', { name: 'Open preview in a new tab' }).getAttribute('href')).toBe(previewSrc);
-  // The agent's page asks the app's API for the user's chats, with credentials.
   const previewFrame = page.frames().find((candidate) => PREVIEW_ORIGIN.test(candidate.url()));
+  // With an origin of its own it still cannot touch the app around it, plant a cookie on the app's
+  // host, or leave a service worker behind.
+  const reach = await previewFrame?.evaluate(async () => {
+    let parent = 'readable';
+    try {
+      window.parent.document.querySelector('body');
+    } catch {
+      parent = 'refused';
+    }
+    document.cookie = 'probe=1; Domain=localhost; Path=/';
+    const worker = await navigator.serviceWorker.register('/sw.js').then(() => 'registered', () => 'refused');
+    return { parent, worker };
+  });
+  expect(reach).toEqual({ parent: 'refused', worker: 'refused' });
+  expect((await page.context().cookies()).map((cookie) => cookie.name)).not.toContain('probe');
+  // The agent's page asks the app's API for the user's chats, with credentials.
   const appOrigin = new URL(page.url()).origin;
   const stolen = await previewFrame?.evaluate(
     (url) => fetch(url, { credentials: 'include' }).then(async (response) => `answered ${String(response.status)} ${await response.text()}`, () => 'refused'),

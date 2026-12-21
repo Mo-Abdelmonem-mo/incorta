@@ -83,7 +83,7 @@ function TreeEntry({ entry, depth, ...tree }: TreeProps & { entry: WorkspaceEntr
         >
           <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <Folder aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{entry.name}</span>
+          <span className="truncate" title={entry.name}>{entry.name}</span>
         </button>
         {expanded && <DirectoryListing depth={depth + 1} path={entry.path} {...tree} />}
       </>
@@ -96,7 +96,7 @@ function TreeEntry({ entry, depth, ...tree }: TreeProps & { entry: WorkspaceEntr
       <p className={cn(ROW, 'text-muted-foreground')} style={indent(depth)}>
         <span aria-hidden className="size-3.5 shrink-0" />
         <Link2Icon aria-hidden className="size-4 shrink-0" />
-        <span className="truncate">{entry.name}</span>
+        <span className="truncate" title={entry.name}>{entry.name}</span>
         <span className="shrink-0 text-xs">(link)</span>
       </p>
     );
@@ -115,7 +115,7 @@ function TreeEntry({ entry, depth, ...tree }: TreeProps & { entry: WorkspaceEntr
     >
       <span aria-hidden className="size-3.5 shrink-0" />
       <FileIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="truncate">{entry.name}</span>
+      <span className="truncate" title={entry.name}>{entry.name}</span>
     </button>
   );
 }

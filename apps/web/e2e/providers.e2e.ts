@@ -40,7 +40,7 @@ test('an administrator stores a provider credential, sees only its fingerprint, 
     // A value that is not shaped like a key is refused next to the field, and nothing is sent.
     const field = openai.getByLabel('Credential for OpenAI');
     await expect(field).toHaveAttribute('type', 'password');
-    await expect(field).toHaveAttribute('autocomplete', 'off');
+    await expect(field).toHaveAttribute('autocomplete', 'new-password');
     await field.fill('too short');
     await openai.getByRole('button', { name: 'Store credential of OpenAI' }).click();
     await expect(openai.getByRole('alert')).toContainText('no spaces');

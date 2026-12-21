@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { imageDataUrl } from './FileViewer';
-import { isSafePreviewUrl } from './preview-url';
+import { isSafePreviewUrl, PREVIEW_FRAME_SANDBOX } from './preview-url';
 
 const APP = 'http://localhost:5173';
 const CAPABILITY = '0123456789abcdef0123456789abcdef01234567';
@@ -50,6 +50,36 @@ describe('isSafePreviewUrl', () => {
     const appHost = `${CAPABILITY}.preview.localhost`;
     expect(isSafePreviewUrl(`http://${appHost}:5173/`, `http://${appHost}:5173`)).toBe(false);
     expect(isSafePreviewUrl(`http://${appHost}:3002/`, `http://${appHost}:5173`)).toBe(false);
+  });
+});
+
+describe('isSafePreviewUrl, now that the frame keeps its origin', () => {
+  it("refuses a preview under the app's host name, or a preview domain the app's host is under", () => {
+    // Under the app's host: the same site, and a cookie set for the app's domain would reach the app.
+    expect(isSafePreviewUrl(`https://${CAPABILITY}.app.example.com/`, 'https://app.example.com')).toBe(false);
+    expect(isSafePreviewUrl(`https://${CAPABILITY}.preview.app.example.com/`, 'https://app.example.com')).toBe(false);
+    expect(isSafePreviewUrl(`https://${CAPABILITY}.preview.example.com/`, 'https://example.com')).toBe(false);
+    // The app's host is the preview domain, or under it.
+    expect(isSafePreviewUrl(`https://${CAPABILITY}.example.com/`, 'https://example.com')).toBe(false);
+    expect(isSafePreviewUrl(`https://${CAPABILITY}.example.com/`, 'https://app.example.com')).toBe(false);
+    expect(isSafePreviewUrl(`http://${CAPABILITY}.localhost:3002/`, APP)).toBe(false);
+    expect(isSafePreviewUrl(`http://${CAPABILITY}.localhost:3002/`, 'http://app.localhost:5173')).toBe(false);
+  });
+
+  it('accepts a preview under localhost, which shares no site or cookie with what is under it, and under another domain', () => {
+    expect(isSafePreviewUrl(`http://${CAPABILITY}.preview.localhost:3002/`, 'http://localhost:5273')).toBe(true);
+    expect(isSafePreviewUrl(`https://${CAPABILITY}.acme-previews.co.uk/`, 'https://app.acme.co.uk')).toBe(true);
+    expect(isSafePreviewUrl(`https://${CAPABILITY}.previews.example.net/`, 'https://10.0.0.5')).toBe(true);
+  });
+});
+
+describe('the preview frame', () => {
+  it('keeps its own origin and gets nothing that reaches the window around it', () => {
+    const allowed = PREVIEW_FRAME_SANDBOX.split(' ');
+    expect([...allowed].sort()).toEqual(['allow-forms', 'allow-popups', 'allow-same-origin', 'allow-scripts']);
+    for (const never of ['allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-popups-to-escape-sandbox', 'allow-modals', 'allow-downloads', 'allow-pointer-lock']) {
+      expect(allowed).not.toContain(never);
+    }
   });
 });
 

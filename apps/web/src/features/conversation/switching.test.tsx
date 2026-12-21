@@ -275,7 +275,7 @@ describe('a sandbox that was stopped with its files saved', () => {
   it('says that files are being saved, and that a save which failed kept the sandbox', () => {
     const saving = view('ready', { state: 'saving', savedAt: null, error: null });
     expect(pill(saving)).toBe('saving');
-    expect(sandboxLifecycleNote(saving)).toBe('Saving files\u2026');
+    expect(sandboxLifecycleNote(saving)).toBe('Saving files...');
     const failed = view('ready', { state: 'running', savedAt: null, error: 'archive_failed' });
     expect(pill(failed)).toBe('ready');
     expect(sandboxLifecycleNote(failed)).toBe('The last save did not complete; the sandbox was kept.');

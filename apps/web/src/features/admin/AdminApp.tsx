@@ -97,7 +97,7 @@ export function AdminApp({ principal, screen, onSignedOut }: AdminAppProps) {
               Signing out failed. {signOutError}
             </p>
           )}
-          <nav aria-label="Control Center" className="mx-auto w-full max-w-7xl overflow-x-auto px-4">
+          <nav aria-label="Control Center" className="mx-auto w-full max-w-7xl overflow-x-auto px-4" data-slot="admin-nav">
             <ul className="flex gap-1">
               {ADMIN_SCREENS.map((candidate) => {
                 const current = candidate === screen;

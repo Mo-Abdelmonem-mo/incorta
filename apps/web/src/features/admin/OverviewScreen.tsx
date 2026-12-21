@@ -1,6 +1,15 @@
 import { CirclePauseIcon, OctagonXIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type CatalogView, getCatalog, getOverview, type LatencyStats, type Overview, stopTurnAsAdmin, type TurnRecord } from '@/api/admin';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { formatCount, formatDateTime, formatDuration, formatUsd, MISSING } from '@/lib/format';
 import { adminPath, isPlainClick, navigateTo } from '@/lib/router';
@@ -358,6 +367,8 @@ function LatencyTable({ latency }: { latency: LatencyStats }) {
 function ActiveTurns({ turns, catalog, onChanged }: { turns: TurnRecord[]; catalog: CatalogView | undefined; onChanged: () => void }) {
   const describe = useAdminFailure();
   const [stopping, setStopping] = useState<string | null>(null);
+  /** The turn the administrator is being asked about. */
+  const [asking, setAsking] = useState<TurnRecord | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
   const stop = (turn: TurnRecord): void => {
@@ -416,7 +427,7 @@ function ActiveTurns({ turns, catalog, onChanged }: { turns: TurnRecord[]; catal
                   aria-label={`Stop the turn started ${formatDateTime(turn.startedAt)}`}
                   disabled={stopping !== null}
                   onClick={() => {
-                    stop(turn);
+                    setAsking(turn);
                   }}
                   size="xs"
                   variant="outline"
@@ -432,6 +443,34 @@ function ActiveTurns({ turns, catalog, onChanged }: { turns: TurnRecord[]; catal
       <p aria-live="polite" className={cn('mt-2 min-h-5 text-sm', message?.error === true ? 'text-destructive' : 'text-muted-foreground')}>
         {message?.text}
       </p>
+      <AlertDialog
+        onOpenChange={(open) => {
+          if (!open) setAsking(null);
+        }}
+        open={asking !== null}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop this turn?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The turn{asking === null ? '' : ` started ${formatDateTime(asking.startedAt)}`} ends now and its partial answer is kept. A stopped turn
+              cannot be continued.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              onClick={() => {
+                if (asking !== null) stop(asking);
+                setAsking(null);
+              }}
+              variant="destructive"
+            >
+              Stop turn
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

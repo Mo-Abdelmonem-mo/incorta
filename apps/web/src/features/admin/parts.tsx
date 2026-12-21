@@ -223,11 +223,13 @@ interface PickFieldProps {
   /** The label is read out but not shown: the table or row around the field already names it. */
   labelHidden?: boolean;
   placeholder?: string;
+  /** What is wrong with the choice. Shown under the field and tied to it. */
+  error?: string | undefined;
   className?: string;
 }
 
 /** A labelled choice of one value from a short list. */
-export function PickField({ label, value, options, onChange, disabled = false, labelHidden = false, placeholder, className }: PickFieldProps) {
+export function PickField({ label, value, options, onChange, disabled = false, labelHidden = false, placeholder, error, className }: PickFieldProps) {
   const id = useId();
   return (
     <div className={cn('grid min-w-0 gap-1.5', className)}>
@@ -235,7 +237,7 @@ export function PickField({ label, value, options, onChange, disabled = false, l
         {label}
       </label>
       <Select disabled={disabled} onValueChange={onChange} value={value}>
-        <SelectTrigger className="w-full min-w-0 bg-paper" id={id}>
+        <SelectTrigger aria-describedby={error === undefined ? undefined : `${id}-error`} aria-invalid={error !== undefined} className="w-full min-w-0 bg-paper" id={id}>
           <SelectValue placeholder={placeholder ?? label} />
         </SelectTrigger>
         <SelectContent>
@@ -246,6 +248,11 @@ export function PickField({ label, value, options, onChange, disabled = false, l
           ))}
         </SelectContent>
       </Select>
+      {error !== undefined && (
+        <FieldNote error id={`${id}-error`}>
+          {error}
+        </FieldNote>
+      )}
     </div>
   );
 }

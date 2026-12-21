@@ -233,7 +233,7 @@ function Sandboxes({ view, onChanged }: { view: SandboxesView; onChanged: () => 
                 <td className={cn(TD, 'font-mono text-xs')} title={sandbox.chatId ?? undefined}>
                   {shortId(sandbox.chatId)}
                 </td>
-                <td className={cn(TD, 'whitespace-normal')}>
+                <td className={cn(TD, 'min-w-48 whitespace-normal')}>
                   {sandboxStatusText(sandbox)}
                   {sandbox.activeTurnId !== null && <Tag className="ml-2">Turn running</Tag>}
                   {sandbox.error !== null && (
@@ -302,6 +302,7 @@ function Sandboxes({ view, onChanged }: { view: SandboxesView; onChanged: () => 
                               setError(null);
                               setAsking({ action: 'delete', sandbox });
                             }}
+                            variant="destructive"
                           >
                             Delete without saving
                           </DropdownMenuItem>

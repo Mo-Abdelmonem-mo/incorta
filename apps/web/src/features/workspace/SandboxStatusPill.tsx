@@ -12,7 +12,7 @@ const PILLS: Readonly<Record<PillState, { label: string; tone: string; icon: Rea
   unavailable: { label: 'Sandbox status unavailable', tone: 'text-muted-foreground', icon: <CircleHelpIcon aria-hidden /> },
   expired: { label: 'Sandbox expired', tone: 'text-muted-foreground', icon: <CircleDashedIcon aria-hidden /> },
   stopped: { label: 'Sandbox stopped, files saved', tone: 'text-muted-foreground', icon: <CirclePauseIcon aria-hidden /> },
-  saving: { label: 'Saving files\u2026', tone: 'text-heading', icon: <LoaderCircleIcon aria-hidden className="motion-safe:animate-spin" /> },
+  saving: { label: 'Saving files...', tone: 'text-heading', icon: <LoaderCircleIcon aria-hidden className="motion-safe:animate-spin" /> },
   none: { label: 'No sandbox yet', tone: 'text-muted-foreground', icon: <CircleDashedIcon aria-hidden /> },
   starting: {
     label: 'Sandbox starting',
@@ -47,7 +47,7 @@ export function sandboxLifecycleNote(view: Pick<SandboxView, 'status' | 'lifecyc
   if (lifecycle.error !== null) {
     return lifecycle.state === 'stopped' ? SAVED_FILES_UNUSABLE : 'The last save did not complete; the sandbox was kept.';
   }
-  if (lifecycle.state === 'saving') return 'Saving files\u2026';
+  if (lifecycle.state === 'saving') return 'Saving files...';
   if (lifecycle.state === 'stopped' && view?.status === 'none') {
     return `Stopped to save resources. Files were saved${lifecycle.savedAt === null ? '' : ` ${formatDateTime(lifecycle.savedAt)}`} and come back with your next message.`;
   }

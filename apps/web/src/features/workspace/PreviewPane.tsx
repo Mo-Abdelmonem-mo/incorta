@@ -4,7 +4,7 @@ import { describeError } from '@/api/errors';
 import { EmptyState, ErrorState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { isSafePreviewUrl } from './preview-url';
+import { isSafePreviewUrl, PREVIEW_FRAME_SANDBOX } from './preview-url';
 import { usePreviewSession } from './use-preview-session';
 import type { SandboxState } from './use-sandbox';
 
@@ -36,9 +36,10 @@ const EXPIRED_COPY = {
  *
  * The page is untrusted. It is loaded from the preview gateway, under a host name of its own
  * that the server gives to the chat's owner for a few minutes at a time (never through this
- * app's origin, and never from the sandbox's port directly). It is framed without
- * `allow-same-origin`, so it runs in an opaque origin: it cannot read this app's cookies or
- * storage, cannot navigate this window, and gets no referrer.
+ * app's origin, and never from the sandbox's port directly). The frame keeps that origin, so
+ * a development server's modules and hot reload work in it; it is another site than this app,
+ * so the page cannot read this app's document, cookies or storage, cannot lift its own
+ * sandbox, cannot navigate this window, and gets no referrer. See `PREVIEW_FRAME_SANDBOX`.
  */
 export function PreviewPane({ chatId, sandbox, hasHistory }: { chatId: string; sandbox: SandboxState; hasHistory: boolean }) {
   const [reloads, setReloads] = useState(0);
@@ -111,7 +112,7 @@ export function PreviewPane({ chatId, sandbox, hasHistory }: { chatId: string; s
         className="min-h-0 w-full flex-1 border-0 bg-white"
         key={`${previewUrl}#${String(reloads)}`}
         referrerPolicy="no-referrer"
-        sandbox="allow-scripts allow-forms allow-popups"
+        sandbox={PREVIEW_FRAME_SANDBOX}
         src={previewUrl}
         title="Application preview"
       />

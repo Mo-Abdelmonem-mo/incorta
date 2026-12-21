@@ -55,7 +55,8 @@ test('the owner changes the agent of a chat, and the next answer comes from the 
   if (await closeWorkspace.isVisible()) await closeWorkspace.click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(note).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // The layout follows the new width a render later, so the check waits; an overflow that stays still fails it.
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expectNoAccessibilityViolations(page);
   await page.setViewportSize({ width: 1440, height: 900 });
 

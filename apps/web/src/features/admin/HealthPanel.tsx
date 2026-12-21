@@ -99,11 +99,11 @@ export function HealthPanel({ tick }: { tick: number }) {
                         {provider.label}
                       </th>
                       <td className={TD}>{providerStateText(provider.state)}</td>
-                      <td className={cn(TD, 'whitespace-normal')}>
+                      <td className={cn(TD, 'min-w-48 whitespace-normal')}>
                         {credentialInUseText(provider)}
                         {problem !== null && <span className="block text-destructive text-xs">{problem}</span>}
                       </td>
-                      <td className={cn(TD, 'whitespace-normal')}>
+                      <td className={cn(TD, 'min-w-48 whitespace-normal')}>
                         {provider.lastTest === null ? (
                           <span className="text-muted-foreground">Never tested</span>
                         ) : (
@@ -144,9 +144,9 @@ export function HealthPanel({ tick }: { tick: number }) {
                         {providers.providers.find((provider) => provider.id === model.providerId)?.label ?? model.providerId}
                       </span>
                     </th>
-                    <td className={cn(TD, 'whitespace-normal')}>{model.breaker}</td>
+                    <td className={cn(TD, 'min-w-48 whitespace-normal')}>{model.breaker}</td>
                     <td className={cn(TD, NUM)}>{formatCount(model.failures)}</td>
-                    <td className={cn(TD, 'whitespace-normal')}>{model.offered}</td>
+                    <td className={cn(TD, 'min-w-48 whitespace-normal')}>{model.offered}</td>
                   </tr>
                 ))}
               </tbody>

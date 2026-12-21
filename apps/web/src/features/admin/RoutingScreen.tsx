@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { attemptReasonText } from '@/features/chats/agents';
+import { useFocusInvalid } from '@/lib/focus-invalid';
 import { formatCount, formatSeconds, parseUsd, usdInputValue } from '@/lib/format';
 import { useResource } from '@/lib/use-resource';
 import { cn } from '@/lib/utils';
@@ -294,7 +295,7 @@ interface CheckGroupProps {
 export function CheckGroup({ legend, options, selected, onChange, error, disabled = false, empty }: CheckGroupProps) {
   const id = useId();
   return (
-    <fieldset aria-describedby={error === undefined ? undefined : `${id}-error`} className="min-w-0" disabled={disabled}>
+    <fieldset aria-describedby={error === undefined ? undefined : `${id}-error`} className="min-w-0" data-invalid={error === undefined ? undefined : 'true'} disabled={disabled}>
       <legend className="mb-1.5 font-semibold text-sm">{legend}</legend>
       {options.length === 0 && empty !== undefined ? (
         <p className="text-muted-foreground text-sm">{empty}</p>
@@ -495,6 +496,7 @@ function BreakerForm({ view, onChanged }: SectionProps) {
   const [problems, setProblems] = useState<Partial<Record<keyof Breaker, string>>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
+  const { formRef, focusInvalid } = useFocusInvalid();
 
   const submit = (event: SyntheticEvent): void => {
     event.preventDefault();
@@ -508,6 +510,7 @@ function BreakerForm({ view, onChanged }: SectionProps) {
     setProblems(found);
     if (failureThreshold === undefined || cooldownSeconds === undefined || Object.keys(found).length > 0) {
       setMessage({ text: 'Nothing was saved. Check the marked fields.', error: true });
+      focusInvalid();
       return;
     }
     setSaving(true);
@@ -529,7 +532,7 @@ function BreakerForm({ view, onChanged }: SectionProps) {
   };
 
   return (
-    <form className="mt-4 grid gap-4" noValidate onSubmit={submit}>
+    <form className="mt-4 grid gap-4" noValidate onSubmit={submit} ref={formRef}>
       <div className="grid gap-4 md:grid-cols-2">
         <TextField
           error={problems.failureThreshold}
@@ -572,6 +575,7 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
   const [problems, setProblems] = useState<Partial<Record<RouteField, string>>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
+  const { formRef, focusInvalid } = useFocusInvalid();
 
   const change = (patch: Partial<RouteForm>, ...fields: RouteField[]): void => {
     setForm((current) => ({ ...current, ...patch }));
@@ -637,6 +641,7 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
     setProblems(read.problems);
     if (Object.keys(read.problems).length > 0) {
       setMessage({ text: 'Nothing was saved. Check the marked fields.', error: true });
+      focusInvalid();
       return;
     }
     setSaving(true);
@@ -658,7 +663,7 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
 
   return (
     <Section description={operation.description} title={operation.label}>
-      <form className="grid gap-5" noValidate onSubmit={submit}>
+      <form className="grid gap-5" noValidate onSubmit={submit} ref={formRef}>
         <div className="flex flex-wrap items-center gap-2">
           <Switch
             checked={form.enabled}
@@ -712,10 +717,10 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
             onChange={(primary) => {
               change({ primary }, 'primary');
             }}
+            error={problems.primary}
             options={[{ value: FIRST_OFFERED, label: 'First one offered' }, ...pairs.map(pairOption)]}
             value={form.primary}
           />
-          {problems.primary !== undefined && <FieldNote error>{problems.primary}</FieldNote>}
           <FieldNote>What a new chat is set to until the user picks another agent or model.</FieldNote>
         </div>
 
@@ -724,7 +729,13 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
           {form.fallbacks.length === 0 ? (
             <p className="text-muted-foreground text-sm">No fallback. A turn whose model cannot be used does not start.</p>
           ) : (
-            <ol aria-label={`Fallback order for ${operation.label}`} className="grid gap-2">
+            // The error is about the entries, and "Add a fallback" below is disabled when the list is full: the list carries it.
+            <ol
+              aria-describedby={problems.fallbacks === undefined ? undefined : `${switchId}-fallbacks-error`}
+              aria-label={`Fallback order for ${operation.label}`}
+              className="grid gap-2"
+              data-invalid={problems.fallbacks === undefined ? undefined : 'true'}
+            >
               {form.fallbacks.map((entry, index) => {
                 const name = pairName(pairs, entry);
                 const providerId = pairs.find((pair) => pair.agentId === entry.agentId && pair.modelId === entry.modelId)?.providerId;
@@ -774,7 +785,11 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
               })}
             </ol>
           )}
-          {problems.fallbacks !== undefined && <FieldNote error>{problems.fallbacks}</FieldNote>}
+          {problems.fallbacks !== undefined && (
+            <FieldNote error id={`${switchId}-fallbacks-error`}>
+              {problems.fallbacks}
+            </FieldNote>
+          )}
           <PickField
             className="md:max-w-xl"
             disabled={fallbacksFull || addable.length === 0}
@@ -824,10 +839,10 @@ function OperationSection({ view, onChanged, operation, prompts, catalog }: Oper
               onChange={(effort) => {
                 change({ effort });
               }}
+              error={effortConflict}
               options={effortOptions}
               value={form.effort}
             />
-            {effortConflict !== undefined && <FieldNote error>{effortConflict}</FieldNote>}
             <FieldNote>{supportedBy((agent) => (form.effort === AGENT_DEFAULT ? agent.efforts.length > 0 : agent.efforts.includes(form.effort)))}</FieldNote>
           </div>
           <TextField

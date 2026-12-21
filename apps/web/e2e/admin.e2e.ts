@@ -413,6 +413,7 @@ test('stops running turns in an emergency, keeps new turns paused until resumed,
     await expect(conversation(page).locator('.is-assistant').last().getByText(REPLY).first()).toBeVisible();
     await openAdminScreen(admin, 'Overview');
     await active.getByRole('button', { name: /^Stop the turn started / }).click();
+    await admin.getByRole('alertdialog', { name: 'Stop this turn?' }).getByRole('button', { name: 'Stop turn' }).click();
     await expect(admin.getByText('The turn was stopped.', { exact: false })).toBeVisible();
     await expect(active).toContainText('No turn is running.');
     await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();

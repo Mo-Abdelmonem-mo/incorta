@@ -21,7 +21,7 @@ export function WorkspacePanel({ chatId, sandbox, turnKey, hasHistory, onClose }
     <aside aria-label="Workspace" className="h-full min-h-0 bg-background">
       <Tabs className="h-full min-h-0 gap-0" defaultValue="preview">
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
-          <TabsList>
+          <TabsList variant="line">
             <TabsTrigger value="preview">Preview</TabsTrigger>
             <TabsTrigger value="files">Files</TabsTrigger>
           </TabsList>

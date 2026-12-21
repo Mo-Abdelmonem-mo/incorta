@@ -1,5 +1,5 @@
 import { MenuIcon, PanelRightOpenIcon } from 'lucide-react';
-import { type ReactNode, useCallback, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { openChat } from '@/api/chats';
 import { describeError, errorCode } from '@/api/errors';
 import type { AgentOption } from '@/api/types';
@@ -33,7 +33,9 @@ export function ScreenHeader({ title, onOpenSidebar, children }: ScreenHeaderPro
           <MenuIcon aria-hidden />
         </Button>
       )}
-      <h1 className="min-w-0 flex-1 truncate font-bold text-[15px] text-heading">{title}</h1>
+      <h1 className="min-w-0 flex-1 truncate font-bold text-[15px] text-heading" title={title}>
+        {title}
+      </h1>
       {children}
     </header>
   );
@@ -57,6 +59,12 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
   const opened = useResource((signal) => openChat(chatId, signal), [chatId]);
   const isWide = useMediaQuery('(min-width: 1024px)');
   const [workspaceOpen, setWorkspaceOpen] = useState(isWide);
+  // Counts the user's own toggles of the panel. Each control unmounts when pressed, so focus is
+  // handed to the other side; nothing moves when the panel is merely open at first.
+  const [toggles, setToggles] = useState(0);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const panel = useRef<HTMLDivElement | null>(null);
+  const [discardError, setDiscardError] = useState<string | null>(null);
   const [turnState, setTurnState] = useState<TurnState>('idle');
   const [turnKey, setTurnKey] = useState(0);
   const [turnRan, setTurnRan] = useState(false);
@@ -88,6 +96,17 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
   const conversationHidden = workspaceOpen && !isWide;
   const lifecycleNote = sandboxLifecycleNote(sandbox.view);
 
+  useEffect(() => {
+    if (toggles === 0) return;
+    if (workspaceOpen) panel.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus();
+    else opener.current?.focus();
+    // Only a toggle moves focus, not a change of `workspaceOpen` for another reason.
+  }, [toggles]);
+  const toggleWorkspace = (open: boolean): void => {
+    setWorkspaceOpen(open);
+    setToggles((count) => count + 1);
+  };
+
   return (
     <div className="flex h-full min-w-0 flex-1">
       <section aria-label="Conversation" className={cn('flex h-full min-w-0 flex-1 flex-col bg-paper', conversationHidden && 'hidden')}>
@@ -99,8 +118,9 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
               aria-expanded={false}
               aria-label="Open workspace panel (preview and files)"
               onClick={() => {
-                setWorkspaceOpen(true);
+                toggleWorkspace(true);
               }}
+              ref={opener}
               size="icon-sm"
               variant="ghost"
             >
@@ -121,7 +141,11 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
               <Button
                 onClick={() => {
                   if (!window.confirm('Start this chat with an empty workspace? Its saved files will be given up. The conversation is kept.')) return;
-                  void discardSavedWorkspace(chatId).then(sandbox.refresh, sandbox.refresh);
+                  setDiscardError(null);
+                  void discardSavedWorkspace(chatId).then(refreshSandbox, (failure: unknown) => {
+                    setDiscardError(describeError(failure));
+                    refreshSandbox();
+                  });
                 }}
                 size="sm"
                 variant="outline"
@@ -130,6 +154,11 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
               </Button>
             )}
           </div>
+        )}
+        {opened.status === 'ready' && discardError !== null && savedFilesUnusable(sandbox.view) && (
+          <p className="border-b px-4 py-1.5 text-destructive text-xs" role="alert">
+            Starting with an empty workspace failed. {discardError}
+          </p>
         )}
         {opened.status === 'loading' && (
           <div aria-busy="true" aria-label="Loading conversation" className="mx-auto grid w-full max-w-3xl gap-4 p-6" role="status">
@@ -165,12 +194,12 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
         )}
       </section>
       {workspaceOpen && (
-        <div className={cn('h-full min-w-0', isWide ? 'w-[44%] max-w-3xl min-w-[22rem] shrink-0 border-l' : 'flex-1')}>
+        <div className={cn('h-full min-w-0', isWide ? 'w-[44%] max-w-3xl min-w-[22rem] shrink-0 border-l' : 'flex-1')} ref={panel}>
           <WorkspacePanel
             chatId={chatId}
             hasHistory={hasHistory}
             onClose={() => {
-              setWorkspaceOpen(false);
+              toggleWorkspace(false);
             }}
             sandbox={sandbox}
             turnKey={turnKey}

@@ -9,8 +9,8 @@
 
 /*
  * Incorta reference tokens (docs/design-reference/Incorta.css), mapped onto the variables
- * shadcn/ui and AI Elements read. Light theme only. `--caption` is decorative: it does not
- * reach 4.5:1 on white, so no text uses it.
+ * shadcn/ui and AI Elements read. Light theme only. `--caption` does not reach 4.5:1 on
+ * white, so no text uses it; it is the field boundary colour (`--input`).
  */
 :root {
   --action: #4854fe;
@@ -43,7 +43,8 @@
   --accent-foreground: var(--heading);
   --destructive: var(--danger);
   --border: var(--line);
-  --input: #c9cddb;
+  /* The only boundary of a field: 3.83:1 on white, 3.50:1 on the surface (WCAG 1.4.11). */
+  --input: var(--caption);
   --ring: var(--heading);
   --sidebar: var(--surface);
 }
@@ -125,6 +126,11 @@
   outline: 3px solid var(--ring);
   outline-offset: 2px;
   --tw-ring-shadow: 0 0 #0000;
+}
+
+/* This nav scrolls sideways, which clips an outline drawn outside its links. */
+[data-slot="admin-nav"] a:focus-visible {
+  outline-offset: -3px;
 }
 
 /* Borders, not shadows. */

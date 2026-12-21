@@ -20,6 +20,8 @@ const ACTIONABLE: Readonly<Record<string, string>> = {
   admin_required: 'This needs an administrator. Sign in again.',
   outside_host_limits: 'A value is looser than the host configuration allows. Nothing was saved.',
   turn_not_running: 'That turn is no longer running.',
+  continuation_required:
+    'The model provider stopped answering during this turn, and the agent may already have acted. Nothing was run again. Check the answer so far and the files, then send a message to continue.',
   chat_not_found: 'This chat does not exist or is not yours.',
 };
 

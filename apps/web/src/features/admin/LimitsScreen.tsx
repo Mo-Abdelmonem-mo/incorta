@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useFocusInvalid } from '@/lib/focus-invalid';
 import { formatSeconds, formatUsd, parseUsd, usdInputValue } from '@/lib/format';
 import { useResource } from '@/lib/use-resource';
 import { cn } from '@/lib/utils';
@@ -230,6 +231,7 @@ function LimitsForm({ view, onChanged }: ControlsProps) {
   const [problems, setProblems] = useState<Partial<Record<LimitField, string>>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const { formRef, focusInvalid } = useFocusInvalid();
 
   const change = (field: LimitField, value: string): void => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -245,6 +247,7 @@ function LimitsForm({ view, onChanged }: ControlsProps) {
     setProblems(found);
     if (read.limits === undefined || Object.keys(found).length > 0) {
       setMessage({ text: 'Nothing was saved. Check the marked fields.', error: true });
+      focusInvalid();
       return;
     }
     setSaving(true);
@@ -280,7 +283,7 @@ function LimitsForm({ view, onChanged }: ControlsProps) {
       description="These can be tightened here and loosened only in the host configuration. The host's value is shown beside each field. They apply to turns that start after saving."
       title="Limits"
     >
-      <form className="grid gap-4" noValidate onSubmit={submit}>
+      <form className="grid gap-4" noValidate onSubmit={submit} ref={formRef}>
         <div className="grid gap-4 md:grid-cols-2">
           {field('anthropic', 'Anthropic spending limit (USD)', `Host limit: at most ${formatUsd(bounds.spendLimitMicroUsd.anthropic)}. Total charged by reservation accounting, over all time.`, 'usd')}
           {field('openai', 'OpenAI spending limit (USD)', `Host limit: at most ${formatUsd(bounds.spendLimitMicroUsd.openai)}. Total charged by reservation accounting, over all time.`, 'usd')}

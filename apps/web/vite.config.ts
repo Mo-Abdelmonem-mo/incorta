@@ -18,6 +18,9 @@ export default defineConfig(({ mode }) => {
       // The development server would otherwise let any `*.localhost` page read its answers,
       // previews included. Nothing but this app's own pages needs to.
       cors: false,
+      // The app is never shown inside another page. A preview has an origin of its own and can
+      // point its frame anywhere; pointed at the app, the browser refuses to render it there.
+      headers: { 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY' },
       port: Number(env['WEB_PORT'] ?? 5173),
       strictPort: true,
       proxy: { '/api': `http://127.0.0.1:${env['API_PORT'] ?? '3001'}` },

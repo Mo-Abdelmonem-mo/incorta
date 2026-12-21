@@ -113,7 +113,7 @@ function ComposerForm({ initialDraft, placeholder, isBusy, isPending, blockedRea
           <PromptInputTextarea
             aria-describedby={note === null ? undefined : 'composer-note'}
             aria-label="Message"
-            className="text-[15px]"
+            className="text-base md:text-[15px]"
             onKeyDown={guardEnter}
             onPaste={pasteFiles}
             placeholder={placeholder}
@@ -172,7 +172,7 @@ function AttachmentChip({ attachment, onRemove }: { attachment: DraftAttachment;
       <span className="text-muted-foreground">{formatBytes(file.size)}</span>
       <button
         aria-label={`Remove ${file.name}`}
-        className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+        className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
         onClick={onRemove}
         type="button"
       >

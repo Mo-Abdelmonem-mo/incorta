@@ -117,7 +117,7 @@ describe('a provider on the screen', () => {
     expect(shown).toContain('Revoke stored credential');
     // The field never shows a value and asks the browser to keep out of it.
     expect(markup).toMatch(/<input[^>]*type="password"/);
-    expect(markup).toMatch(/<input[^>]*autoComplete="off"|<input[^>]*autocomplete="off"/);
+    expect(markup).toMatch(/<input[^>]*autoComplete="new-password"|<input[^>]*autocomplete="new-password"/);
     expect(markup).toMatch(/<input[^>]*value=""/);
     expect(markup).toMatch(/<label[^>]*for="[^"]+"[^>]*>New credential for Anthropic<\/label>/);
   });
@@ -149,9 +149,10 @@ describe('a provider on the screen', () => {
   });
 
   it('marks a stored credential that cannot be read as an alert', () => {
-    const markup = card({ ...anthropic, credential: { source: 'environment', environmentPresent: true, stored: null, problem: 'undecryptable' } });
+    const markup = card({ ...anthropic, credential: { source: 'none', environmentPresent: true, stored: null, problem: 'undecryptable' } });
     expect(markup).toMatch(/role="alert"[^>]*>A stored credential exists but could not be decrypted/);
-    expect(text(markup)).toContain('The key from the server environment');
+    expect(text(markup)).toContain('None. Turns for this provider do not start.');
+    expect(text(markup)).toContain('is not used in its place');
   });
 
   it('switches storing off when the server has no encryption key', () => {
