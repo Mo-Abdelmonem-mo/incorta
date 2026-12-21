@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PREVIEW_PORT } from '../src/sandbox/opensandbox.service.js';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
-import { countInSandbox, credentialRules, sandboxes, sh } from './support/sandbox.js';
+import { countInSandbox, credentialRules, NO_POOL, sandboxes, sh } from './support/sandbox.js';
 import {
   BUILD,
   BUILD_DONE,
@@ -60,7 +60,7 @@ describe('Claude Code reasoning and tool calls through the harness, with a scrip
   beforeAll(async () => {
     await provider.start();
     await resetTestData(config);
-    api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS));
+    api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS, NO_POOL));
     user = await TestUser.signIn(api.url);
   });
 

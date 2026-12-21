@@ -56,6 +56,8 @@ export interface TurnUsage {
   firstOutputMs: number | null;
   sandboxReadyMs: number | null;
   sandboxCreated: boolean | null;
+  sandboxPooled: boolean | null;
+  phaseMs: Record<string, number> | null;
 }
 
 export const TURN_USAGE_COLUMNS = `turns.id, turns.assistant_message_id as "assistantMessageId", turns.status,
@@ -66,7 +68,8 @@ export const TURN_USAGE_COLUMNS = `turns.id, turns.assistant_message_id as "assi
   turns.started_at as "startedAt", turns.finished_at as "finishedAt",
   (extract(epoch from turns.finished_at - turns.started_at) * 1000 - turns.waiting_ms)::float8 as "activeMs",
   turns.waiting_ms::float8 as "waitingMs", turns.first_output_ms as "firstOutputMs",
-  turns.sandbox_ready_ms as "sandboxReadyMs", turns.sandbox_created as "sandboxCreated"`;
+  turns.sandbox_ready_ms as "sandboxReadyMs", turns.sandbox_created as "sandboxCreated",
+  turns.sandbox_pooled as "sandboxPooled", turns.phase_ms as "phaseMs"`;
 
 const TURN_COLUMNS = `id, status, assistant_message_id as "assistantMessageId",
   pending_question as "pendingQuestion", error_code as "errorCode"`;
@@ -113,8 +116,11 @@ interface ActiveTurn {
 interface TurnTiming {
   sandboxReadyMs?: number;
   sandboxCreated?: boolean;
+  sandboxPooled?: boolean;
   firstOutputMs?: number;
   waitingMs: number;
+  /** Milliseconds from the start of the turn's run to each step, on a monotonic clock. */
+  phases?: Record<string, number>;
 }
 
 async function assembleMessage(chunks: ReadonlyArray<UIMessageChunk>): Promise<UIMessage | undefined> {
@@ -301,7 +307,11 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     input: Pick<AgentTurnRequest, 'selection' | 'apiKey' | 'prompt' | 'instructions'>,
   ): Promise<void> {
     const beganAt = Date.now();
-    const timing: TurnTiming = { waitingMs: 0 };
+    const beganAtMonotonic = performance.now();
+    const timing: TurnTiming = { waitingMs: 0, phases: {} };
+    const mark = (phase: string): void => {
+      if (timing.phases !== undefined && timing.phases[phase] === undefined) timing.phases[phase] = Math.round(performance.now() - beganAtMonotonic);
+    };
     const { abort, chatId } = entry;
     const chunks: UIMessageChunk[] = [];
     let persistedAt = Date.now();
@@ -356,8 +366,10 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         abort.signal.throwIfAborted();
       }
       chunks.push(chunk);
+      mark('first_event');
       if ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && timing.firstOutputMs === undefined) {
         timing.firstOutputMs = Date.now() - beganAt;
+        mark('first_output');
       }
       if (Date.now() - persistedAt >= PERSIST_INTERVAL_MS) {
         persistedAt = Date.now();
@@ -393,10 +405,13 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
           if (saved.rowCount !== 1) throw new Error('The chat no longer exists.');
           sandboxId = created;
         },
-        onSandboxReady: (created) => {
+        onSandboxReady: (created, pooled) => {
           timing.sandboxReadyMs = Date.now() - beganAt;
           timing.sandboxCreated = created;
+          timing.sandboxPooled = created && pooled === true;
+          mark('sandbox_ready');
         },
+        onPhase: mark,
         askUser: waitForAnswer,
       });
       running.catch(() => undefined);
@@ -504,7 +519,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       `update turns set status = $2, error_code = $3, pending_question = null, finished_at = now(),
          input_tokens = $4, output_tokens = $5, cache_read_tokens = $6, cache_write_tokens = $7,
          reported_cost_microusd = $8, charged_microusd = $9, pricing_version = $10, usage_cost_microusd = $11,
-         sandbox_ready_ms = $12, sandbox_created = $13, first_output_ms = $14, waiting_ms = $15
+         sandbox_ready_ms = $12, sandbox_created = $13, first_output_ms = $14, waiting_ms = $15,
+         sandbox_pooled = $16, phase_ms = $17
        where id = $1`,
       [
         turnId,
@@ -522,6 +538,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         timing.sandboxCreated ?? null,
         timing.firstOutputMs ?? null,
         Math.round(timing.waitingMs),
+        timing.sandboxPooled ?? null,
+        timing.phases === undefined || Object.keys(timing.phases).length === 0 ? null : JSON.stringify(timing.phases),
       ],
     );
     if (outcome !== undefined) {

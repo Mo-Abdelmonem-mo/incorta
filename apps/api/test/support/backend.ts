@@ -8,6 +8,7 @@ import { configureHttp } from '../../src/app-setup.js';
 import { APP_CONFIG, type AppConfig, loadAppConfig } from '../../src/config/app-config.js';
 import { Database } from '../../src/database/database.js';
 import { AGENT_RUNNER, type AgentRunner } from '../../src/turns/agent-runner.js';
+import { PROVIDER_DESTINATIONS, type ProviderDestinations } from '../../src/turns/provider-destination.js';
 import './env.js';
 
 /** Tests never touch the development database or its Redis keys. */
@@ -29,6 +30,8 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     TURN_RESERVATION_USD: '0.5',
     MAX_TURN_SECONDS: '600',
     MAX_ACTIVE_TURNS: '4',
+    // Sandboxes made ahead of time would outlive the test that caused them; the pool has its own tests.
+    WARM_SANDBOXES: '0',
     // Every test is a new visitor from the same address; the limits have their own tests.
     RATE_LIMIT_SESSIONS_PER_MINUTE: '100000',
     RATE_LIMIT_TURNS_PER_MINUTE: '100000',
@@ -49,7 +52,7 @@ export async function resetTestData(config: AppConfig): Promise<void> {
   const database = new Database(config);
   try {
     await database.migrate();
-    await database.query('truncate users, auth_sessions, chats, messages, turns cascade');
+    await database.query('truncate users, auth_sessions, chats, messages, turns, warm_sandboxes cascade');
   } finally {
     await database.close();
   }
@@ -89,10 +92,17 @@ export interface TestApi {
 }
 
 /** Starts the real application on a free port, with the given agent runner in place of the harness. */
-export async function startApi(config: AppConfig, runner: AgentRunner, port = 0): Promise<TestApi> {
+export async function startApi(
+  config: AppConfig,
+  runner: AgentRunner,
+  port = 0,
+  destinations: ProviderDestinations = { mode: 'live' },
+): Promise<TestApi> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(APP_CONFIG)
     .useValue(config)
+    .overrideProvider(PROVIDER_DESTINATIONS)
+    .useValue(destinations)
     .overrideProvider(AGENT_RUNNER)
     .useValue(runner)
     .compile();

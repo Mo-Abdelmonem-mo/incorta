@@ -11,7 +11,7 @@ import type { CredentialPolicy } from '../src/sandbox/credential-vault-mapping.j
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf } from './support/backend.js';
-import { sandboxes, sh } from './support/sandbox.js';
+import { NO_POOL, sandboxes, sh } from './support/sandbox.js';
 import { REPLY, ScriptedProvider } from './support/scripted-provider.js';
 
 /**
@@ -206,7 +206,7 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
       const config = testConfig({ ANTHROPIC_API_KEY: keys.anthropic, OPENAI_API_KEY: keys.openai, OPENAI_SPEND_LIMIT_USD: '5' });
       await resetTestData(config);
       const origin = `https://${HOST}`;
-      api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { mode: 'stand-in', origins: { anthropic: origin, openai: origin } }));
+      api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { mode: 'stand-in', origins: { anthropic: origin, openai: origin } }, NO_POOL));
       user = await TestUser.signIn(api.url);
     });
 

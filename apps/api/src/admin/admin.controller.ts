@@ -5,6 +5,7 @@ import { type Chat, ChatsService } from '../chats/chats.service.js';
 import { ApiError, parseInput } from '../common/api-error.js';
 import { Database } from '../database/database.js';
 import { PROFILE_IDS, type PromptVersion, SettingsService } from '../settings/settings.service.js';
+import { SandboxPool } from '../sandbox/sandbox-pool.js';
 import { TurnsService } from '../turns/turns.service.js';
 import {
   AdminService,
@@ -43,6 +44,7 @@ export class AdminController {
     @Inject(TurnsService) private readonly turns: TurnsService,
     @Inject(ChatsService) private readonly chats: ChatsService,
     @Inject(Database) private readonly database: Database,
+    @Inject(SandboxPool) private readonly pool: SandboxPool,
   ) {}
 
   @Get('overview')
@@ -109,7 +111,10 @@ export class AdminController {
   /** Stops new turns from starting, or allows them again. Running turns continue. */
   @Put('pause')
   async pause(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<LimitsView> {
-    await this.settings.setPaused(actor, parseInput(pauseSchema, body).paused);
+    const { paused } = parseInput(pauseSchema, body);
+    await this.settings.setPaused(actor, paused);
+    // Allowing turns again is also what lets the warm pool fill after an emergency stop.
+    if (!paused) this.pool.allow();
     return this.admin.limits();
   }
 
@@ -125,6 +130,9 @@ export class AdminController {
     // depend on a write that can fail.
     const paused = await this.settings.setPaused(actor, true).then(() => true, () => false);
     const stopped = await this.turns.stopAll();
+    // Idle sandboxes run nothing and hold no credential; they are removed all the same, and
+    // none is made until an administrator allows turns again.
+    await this.pool.drain().catch(() => undefined);
     await recordAudit(this.database, { actorId: actor.userId, action: 'emergency_stop', detail: { stopped, paused } });
     if (!paused) {
       throw new ApiError(503, 'pause_not_saved', `${stopped} running turn(s) were stopped, but the pause could not be saved: new turns can still start.`);

@@ -17,8 +17,8 @@ export const TEST_DESTINATION = 'host.docker.internal';
  * denied by default, and no test can widen it past the local stand-in.
  */
 class TestSandboxes extends OpenSandboxService {
-  override create(access: SandboxAccess, abortSignal?: AbortSignal): Promise<OpenSandboxSession> {
-    return Promise.resolve().then(() => super.create(localOnly(access), abortSignal));
+  override create(access: SandboxAccess, abortSignal?: AbortSignal, metadata?: Record<string, string>): Promise<OpenSandboxSession> {
+    return Promise.resolve().then(() => super.create(localOnly(access), abortSignal, metadata));
   }
 
   override resume(sandboxId: string, access: SandboxAccess): Promise<OpenSandboxSession> {
@@ -174,3 +174,6 @@ export const countInSandbox = (session: OpenSandboxSession, value: string): Prom
       `grep -rhs -- '${pattern}' /workspace /home/node /tmp /etc /opt/opensandbox 2>/dev/null; } | grep -c -- '${pattern}' || true`,
   );
 };
+
+/** For tests that build the agent runner themselves and want every sandbox created on demand. */
+export const NO_POOL = { take: () => Promise.resolve(undefined) };

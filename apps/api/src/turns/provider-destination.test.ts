@@ -86,7 +86,7 @@ describe('the agent runner with a wrong destination', () => {
     const sandboxes = { create: vi.fn(), resume: vi.fn() };
     const wrong: unknown[] = [undefined, {}, { anthropic: { origin: 'http://host.docker.internal' } }, { mode: 'live' }, standIn({})];
     for (const destinations of wrong) {
-      const runner = new HarnessAgentRunner(sandboxes as unknown as OpenSandboxService, config, destinations as ProviderDestinations);
+      const runner = new HarnessAgentRunner(sandboxes as unknown as OpenSandboxService, config, destinations as ProviderDestinations, { take: () => Promise.resolve(undefined) });
       await expect(runner.run(request)).rejects.toThrow('Provider destination refused');
     }
     expect(sandboxes.create).not.toHaveBeenCalled();

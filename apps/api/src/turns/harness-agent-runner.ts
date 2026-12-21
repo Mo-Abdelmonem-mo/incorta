@@ -8,6 +8,7 @@ import type { AgentSelection, TokenUsage } from '../agents/catalog.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { OpenSandboxService, PREVIEW_PORT, type SandboxAccess } from '../sandbox/opensandbox.service.js';
+import { SandboxPool } from '../sandbox/sandbox-pool.js';
 import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest, PendingQuestion } from './agent-runner.js';
 import { PROVIDER_DESTINATIONS, type ProviderDestinations, resolveDestination } from './provider-destination.js';
 
@@ -59,6 +60,8 @@ export class HarnessAgentRunner implements AgentRunner {
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PROVIDER_DESTINATIONS) private readonly destinations: ProviderDestinations,
+    // Only the hand-over is used here; filling and emptying the pool is not a turn's business.
+    @Inject(SandboxPool) private readonly pool: Pick<SandboxPool, 'take'>,
   ) {}
 
   async run(request: AgentTurnRequest): Promise<AgentTurnOutcome> {
@@ -67,8 +70,8 @@ export class HarnessAgentRunner implements AgentRunner {
     const { standIn, credentialPolicy } = resolveDestination(this.destinations, selection.provider, request.apiKey);
     const access: SandboxAccess = { allowedHosts: [credentialPolicy.host], credentialPolicy };
 
-    const { sandbox, resumed } = await this.openSandbox(request, access);
-    request.onSandboxReady(!resumed);
+    const { sandbox, resumed, pooled } = await this.openSandbox(request, access);
+    request.onSandboxReady(!resumed, pooled);
     try {
       const agent = new HarnessAgent({
         harness: this.harness(selection, request.apiKey, standIn),
@@ -83,12 +86,15 @@ export class HarnessAgentRunner implements AgentRunner {
         abortSignal,
         ...(resumeFrom === undefined ? {} : { resumeFrom }),
       });
+      request.onPhase?.('agent_session');
 
       let usage: TokenUsage | undefined;
       let reportedCostUsd: number | undefined;
       try {
         const prompt = await this.withAttachments(sandbox, request);
+        request.onPhase?.('prompt_ready');
         let result = await agent.stream({ session, prompt, abortSignal });
+        request.onPhase?.('stream_open');
         for (;;) {
           const question = await this.forward(result.stream, request);
           abortSignal.throwIfAborted();
@@ -176,15 +182,18 @@ export class HarnessAgentRunner implements AgentRunner {
   private async openSandbox(
     request: AgentTurnRequest,
     access: SandboxAccess,
-  ): Promise<{ sandbox: OpenSandboxSession; resumed: boolean }> {
+  ): Promise<{ sandbox: OpenSandboxSession; resumed: boolean; pooled: boolean }> {
     if (request.sandboxId !== undefined) {
       try {
-        return { sandbox: await this.sandboxes.resume(request.sandboxId, access), resumed: true };
+        return { sandbox: await this.sandboxes.resume(request.sandboxId, access), resumed: true, pooled: false };
       } catch (error) {
         if (!(error instanceof SandboxApiException) || error.statusCode !== 404) throw error;
       }
     }
-    const sandbox = await this.sandboxes.create(access, request.abortSignal);
+    // A sandbox made ahead of time for this destination, if one is ready; it has never held a
+    // credential, a file or an agent. Otherwise one is created now, as before.
+    const warm = await this.pool.take(access);
+    const sandbox = warm ?? (await this.sandboxes.create(access, request.abortSignal));
     try {
       await request.onSandbox(sandbox.id);
     } catch (error) {
@@ -192,7 +201,7 @@ export class HarnessAgentRunner implements AgentRunner {
       await sandbox.destroy().catch(() => undefined);
       throw error;
     }
-    return { sandbox, resumed: false };
+    return { sandbox, resumed: false, pooled: warm !== undefined };
   }
 
   /**

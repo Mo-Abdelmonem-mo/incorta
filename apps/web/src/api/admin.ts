@@ -33,6 +33,8 @@ export interface LatencyStats {
   sandboxColdP50: number | null;
   sandboxColdP95: number | null;
   sandboxWarmP50: number | null;
+  sandboxPooledP50: number | null;
+  sandboxPooledP95: number | null;
   activeP50: number | null;
   activeP95: number | null;
 }
@@ -104,6 +106,14 @@ export interface LimitsView {
   paused: boolean;
   /** Stored settings that cannot be read. While any is listed, no turn can start. */
   damaged: ReadonlyArray<string>;
+  /** Sandboxes created ahead of time and not yet given to a chat. */
+  pool: {
+    target: number;
+    replenishing: boolean;
+    destinations: ReadonlyArray<{ host: string; ready: number }>;
+    creating: number;
+    lastFailure: string | null;
+  };
   fixed: {
     questionWaitSeconds: number;
     sandboxCpu: string;

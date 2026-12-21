@@ -28,6 +28,9 @@ const envSchema = z.object({
   OPENSANDBOX_PORT: port.default(8090),
   OPENSANDBOX_API_KEY: z.string().min(1),
   SANDBOX_IMAGE: z.string().min(1).default('incorta-sandbox:local'),
+  // Sandboxes kept ready per provider that has a key, so a chat's first turn need not create
+  // one. 0 switches the pool off. Each idle sandbox is two containers.
+  WARM_SANDBOXES: z.coerce.number().int().min(0).max(4).default(2),
   // Where sandboxes reach the read-only package mirror. A port can only be allowed on an
   // address, never on a name, so this must be `http://<IPv4 address>:<port>`. Empty: no mirror.
   PACKAGE_REGISTRY_URL: z
@@ -74,6 +77,8 @@ export interface AppConfig {
     /** Hard limits applied to every sandbox container. */
     resource: { cpu: string; memory: string };
     timeoutSeconds: number;
+    /** Sandboxes kept ready per provider destination; 0 means none. */
+    warmPerDestination: number;
     /** The read-only package mirror sandboxes may reach, and nothing else at that address. */
     packageRegistry: { url: string; address: string; port: number; tokenSecret: string } | undefined;
   };
@@ -134,6 +139,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       image: values.SANDBOX_IMAGE,
       resource: { cpu: '1', memory: '2Gi' },
       timeoutSeconds: 60 * 60,
+      warmPerDestination: values.WARM_SANDBOXES,
       packageRegistry:
         registry === undefined || registrySecret === undefined
           ? undefined

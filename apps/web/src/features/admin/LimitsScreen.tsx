@@ -352,8 +352,19 @@ function LimitInput({ label, value, bound, unit, error, onChange }: LimitInputPr
 }
 
 function FixedValues({ view }: { view: LimitsView }) {
-  const { fixed } = view;
+  const { fixed, pool } = view;
+  const ready = pool.destinations.map((entry) => `${entry.ready} for ${entry.host}`).join(', ');
+  const poolState =
+    pool.target === 0
+      ? 'Off'
+      : [
+          `${pool.target} for each provider with a key. Ready now: ${ready === '' ? 'none' : ready}`,
+          pool.creating > 0 ? `; ${pool.creating} being created. ` : '. ',
+          pool.replenishing ? 'Refilled in the background' : 'Not refilled while new turns are paused',
+          pool.lastFailure === null ? '' : `. Last problem: ${pool.lastFailure}`,
+        ].join('');
   const rows: ReadonlyArray<[string, string]> = [
+    ['Sandboxes kept ready, without credentials or data', poolState],
     ['Wait for an answer to a question', `${formatSeconds(fixed.questionWaitSeconds)}, then the turn is stopped`],
     ['Sandbox CPU', fixed.sandboxCpu],
     ['Sandbox memory', fixed.sandboxMemory],

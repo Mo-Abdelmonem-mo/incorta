@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { ConnectionConfig, Sandbox, SandboxApiException } from '@alibaba-group/opensandbox';
+import { ConnectionConfig, Sandbox, SandboxApiException, SandboxManager } from '@alibaba-group/opensandbox';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import type { CredentialPolicy } from './credential-vault-mapping.js';
 import { OpenSandboxSession } from './opensandbox-session.js';
@@ -46,7 +46,7 @@ export class OpenSandboxService {
     });
   }
 
-  async create(access: SandboxAccess, abortSignal?: AbortSignal): Promise<OpenSandboxSession> {
+  async create(access: SandboxAccess, abortSignal?: AbortSignal, metadata?: Record<string, string>): Promise<OpenSandboxSession> {
     const registry = this.config.sandbox.packageRegistry;
     const sandbox = await Sandbox.create({
       connectionConfig: this.connection,
@@ -80,6 +80,7 @@ export class OpenSandboxService {
       },
       // Real credentials are injected by the egress sidecar, outside the workload.
       credentialProxy: { enabled: true },
+      ...(metadata === undefined ? {} : { metadata }),
       ...(abortSignal === undefined ? {} : { signal: abortSignal }),
     });
     return this.toSession(sandbox, access);
@@ -92,7 +93,7 @@ export class OpenSandboxService {
    * reattachment restarts the clock: a sandbox lives for the configured time after the last
    * turn that used it began.
    */
-  async resume(sandboxId: string, access: SandboxAccess): Promise<OpenSandboxSession> {
+  async resume(sandboxId: string, access: SandboxAccess, readyTimeoutSeconds = 60): Promise<OpenSandboxSession> {
     const options = { connectionConfig: this.connection, sandboxId };
     // A paused sandbox cannot answer a health check, so look at its state before waiting on it.
     let sandbox = await Sandbox.connect({ ...options, skipHealthCheck: true });
@@ -102,7 +103,7 @@ export class OpenSandboxService {
         await sandbox.close();
         sandbox = await Sandbox.resume(options);
       } else {
-        await sandbox.waitUntilReady({ readyTimeoutSeconds: 60, pollingIntervalMillis: 200 });
+        await sandbox.waitUntilReady({ readyTimeoutSeconds, pollingIntervalMillis: 200 });
       }
       await sandbox.renew(this.config.sandbox.timeoutSeconds);
     } catch (error) {
@@ -138,6 +139,22 @@ export class OpenSandboxService {
       throw error;
     } finally {
       await handle.close();
+    }
+  }
+
+  /** The sandboxes on the server that carry this metadata, whatever their state, and when each was created. */
+  async listByMetadata(metadata: Record<string, string>): Promise<Array<{ id: string; createdAt: Date }>> {
+    const manager = SandboxManager.create({ connectionConfig: this.connection });
+    try {
+      const found: Array<{ id: string; createdAt: Date }> = [];
+      for (let page = 1; page <= 20; page += 1) {
+        const { items } = await manager.listSandboxInfos({ metadata, page, pageSize: 100 });
+        found.push(...items.map((item) => ({ id: item.id, createdAt: item.createdAt })));
+        if (items.length < 100) break;
+      }
+      return found;
+    } finally {
+      await manager.close();
     }
   }
 

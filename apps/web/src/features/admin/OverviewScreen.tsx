@@ -273,6 +273,7 @@ function LatencyTable({ latency }: { latency: LatencyStats }) {
   const rows: ReadonlyArray<{ label: string; note: string; p50: number | null; p95: number | null | undefined }> = [
     { label: 'First output', note: 'From the start of a turn to its first visible output.', p50: latency.firstOutputP50, p95: latency.firstOutputP95 },
     { label: 'Sandbox cold start', note: 'Turns that had to create their sandbox.', p50: latency.sandboxColdP50, p95: latency.sandboxColdP95 },
+    { label: 'Sandbox from the warm pool', note: 'Turns that took a sandbox created ahead of time.', p50: latency.sandboxPooledP50, p95: latency.sandboxPooledP95 },
     { label: 'Sandbox warm reattach', note: 'Turns that reattached to a running sandbox.', p50: latency.sandboxWarmP50, p95: undefined },
     { label: 'Active time', note: 'Running time without the time spent waiting for answers.', p50: latency.activeP50, p95: latency.activeP95 },
   ];

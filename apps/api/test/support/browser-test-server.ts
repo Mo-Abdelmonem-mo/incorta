@@ -2,7 +2,7 @@ import { Sessions } from '../../src/auth/principal.js';
 import { Database } from '../../src/database/database.js';
 import { HarnessAgentRunner } from '../../src/turns/harness-agent-runner.js';
 import { resetTestData, startApi, testConfig } from './backend.js';
-import { sandboxes } from './sandbox.js';
+import { NO_POOL, sandboxes } from './sandbox.js';
 import { ScriptedProvider, STAND_INS } from './scripted-provider.js';
 
 /**
@@ -47,7 +47,7 @@ try {
 } finally {
   await accounts.close();
 }
-const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS), port);
+const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS, NO_POOL), port);
 console.log(`Browser-test API listening on ${api.url}`);
 
 let stopping = false;

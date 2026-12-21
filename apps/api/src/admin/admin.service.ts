@@ -1,3 +1,4 @@
+import { type PoolStatus, SandboxPool } from '../sandbox/sandbox-pool.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { AGENTS, MODELS, type ModelPricing, PRICING_VERSION, PROVIDERS, type ProviderId } from '../agents/catalog.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
@@ -33,6 +34,9 @@ export interface LatencyStats {
   sandboxColdP95: number | null;
   /** Turns that reattached to a sandbox. */
   sandboxWarmP50: number | null;
+  /** Turns that took a sandbox from the warm pool. */
+  sandboxPooledP50: number | null;
+  sandboxPooledP95: number | null;
   activeP50: number | null;
   activeP95: number | null;
 }
@@ -96,6 +100,8 @@ export interface LimitsView {
     sandboxLifetimeSeconds: number;
     rateLimits: AppConfig['rateLimits'];
   };
+  /** Sandboxes created ahead of time and not yet given to a chat. */
+  pool: PoolStatus;
 }
 
 export interface AuditRecord {
@@ -124,8 +130,10 @@ const percentile = (fraction: number, expression: string, filter = 'true'): stri
 const ACTIVE_MS = `extract(epoch from finished_at - started_at) * 1000 - waiting_ms`;
 const LATENCY = `${percentile(0.5, 'first_output_ms')} as "firstOutputP50",
   ${percentile(0.95, 'first_output_ms')} as "firstOutputP95",
-  ${percentile(0.5, 'sandbox_ready_ms', 'sandbox_created')} as "sandboxColdP50",
-  ${percentile(0.95, 'sandbox_ready_ms', 'sandbox_created')} as "sandboxColdP95",
+  ${percentile(0.5, 'sandbox_ready_ms', 'sandbox_created and sandbox_pooled is not true')} as "sandboxColdP50",
+  ${percentile(0.95, 'sandbox_ready_ms', 'sandbox_created and sandbox_pooled is not true')} as "sandboxColdP95",
+  ${percentile(0.5, 'sandbox_ready_ms', 'sandbox_pooled')} as "sandboxPooledP50",
+  ${percentile(0.95, 'sandbox_ready_ms', 'sandbox_pooled')} as "sandboxPooledP95",
   ${percentile(0.5, 'sandbox_ready_ms', 'not sandbox_created')} as "sandboxWarmP50",
   ${percentile(0.5, ACTIVE_MS)} as "activeP50",
   ${percentile(0.95, ACTIVE_MS)} as "activeP95"`;
@@ -145,6 +153,7 @@ export class AdminService {
     @Inject(Database) private readonly database: Database,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(SandboxPool) private readonly pool: SandboxPool,
   ) {}
 
   async overview(days: number): Promise<Overview> {
@@ -173,11 +182,11 @@ export class AdminService {
     ]);
     const [all] = totals.rows;
     if (all === undefined) throw new Error('The totals query returned nothing.');
-    const { firstOutputP50, firstOutputP95, sandboxColdP50, sandboxColdP95, sandboxWarmP50, activeP50, activeP95, ...sums } = all;
+    const { firstOutputP50, firstOutputP95, sandboxColdP50, sandboxColdP95, sandboxWarmP50, sandboxPooledP50, sandboxPooledP95, activeP50, activeP95, ...sums } = all;
     return {
       days,
       totals: sums,
-      latency: { firstOutputP50, firstOutputP95, sandboxColdP50, sandboxColdP95, sandboxWarmP50, activeP50, activeP95 },
+      latency: { firstOutputP50, firstOutputP95, sandboxColdP50, sandboxColdP95, sandboxWarmP50, sandboxPooledP50, sandboxPooledP95, activeP50, activeP95 },
       byModel: byModel.rows,
       byDay: byDay.rows,
       providers: PROVIDER_IDS.map((id) => ({
@@ -250,6 +259,7 @@ export class AdminService {
         sandboxLifetimeSeconds: this.config.sandbox.timeoutSeconds,
         rateLimits: this.config.rateLimits,
       },
+      pool: await this.pool.status(),
     };
   }
 

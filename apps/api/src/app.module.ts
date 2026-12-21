@@ -12,6 +12,7 @@ import { Database } from './database/database.js';
 import { HealthController } from './health/health.controller.js';
 import { HealthService } from './health/health.service.js';
 import { OpenSandboxService } from './sandbox/opensandbox.service.js';
+import { SandboxPool } from './sandbox/sandbox-pool.js';
 import { SettingsService } from './settings/settings.service.js';
 import { AGENT_RUNNER } from './turns/agent-runner.js';
 import { HarnessAgentRunner } from './turns/harness-agent-runner.js';
@@ -32,6 +33,7 @@ import { WorkspaceService } from './workspace/workspace.service.js';
     Database,
     HealthService,
     OpenSandboxService,
+    SandboxPool,
     RateLimiter,
     Sessions,
     PrincipalGuard,
