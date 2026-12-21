@@ -7,7 +7,7 @@ const NAVIGATED = 'incorta:navigate';
 export const chatPath = (chatId: string | null): string => (chatId === null ? '/' : `/c/${encodeURIComponent(chatId)}`);
 
 /** The control center's screens. */
-export const ADMIN_SCREENS = ['overview', 'agents', 'playground', 'users', 'limits'] as const;
+export const ADMIN_SCREENS = ['overview', 'agents', 'routing', 'skills', 'playground', 'users', 'limits'] as const;
 export type AdminScreen = (typeof ADMIN_SCREENS)[number];
 
 export const adminPath = (screen: AdminScreen): string => (screen === 'overview' ? '/admin' : `/admin/${screen}`);

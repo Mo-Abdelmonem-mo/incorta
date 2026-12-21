@@ -35,10 +35,10 @@ const catalog: CatalogView = {
     { id: 'gpt-5.4-mini', label: 'GPT-5.4 mini', providerId: 'openai', pricing: { input: 0.75, output: 4.5, cacheRead: 0.075, cacheWrite: 0 }, agents: [{ agentId: 'opencode', enabled: true }] },
   ],
   profiles: {
-    fast: { agentId: 'opencode', modelId: 'gpt-5.4-mini' },
-    balanced: { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' },
-    quality: { agentId: 'opencode', modelId: 'claude-sonnet-5-5' },
-    economy: { agentId: 'opencode', modelId: 'gpt-5.4-mini' },
+    fast: { agentId: 'opencode', modelId: 'gpt-5.4-mini', effort: null, maxOutputTokens: null },
+    balanced: { agentId: 'claude-code', modelId: 'claude-sonnet-5-5', effort: null, maxOutputTokens: null },
+    quality: { agentId: 'opencode', modelId: 'claude-sonnet-5-5', effort: null, maxOutputTokens: null },
+    economy: { agentId: 'opencode', modelId: 'gpt-5.4-mini', effort: null, maxOutputTokens: null },
   },
   activePromptVersion: null,
 };
@@ -160,6 +160,8 @@ describe('the usage line under an answer', () => {
     firstOutputMs: 1250,
     sandboxReadyMs: 900,
     sandboxCreated: true,
+    requestedModelId: null,
+    runtime: null,
   };
   const render = (value: TurnUsage): string =>
     renderToStaticMarkup(
@@ -174,6 +176,30 @@ describe('the usage line under an answer', () => {
     expect(html).toContain('est. $0.0025');
     expect(html).toContain('It is not a bill.');
     expect(html).not.toContain('0.5000');
+  });
+
+  it('says first when another model answered than the one the chat names, and with which effort and skills', () => {
+    const runtime: NonNullable<TurnUsage['runtime']> = {
+      operation: 'chat',
+      profileId: 'fast',
+      effort: 'low',
+      maxOutputTokens: 2048,
+      providerRetries: null,
+      timeoutSeconds: 600,
+      promptVersion: null,
+      skills: [{ name: 'page-layout', version: 2, contentHash: 'abc', reason: 'always' }],
+      skillsOutcome: 'provisioned',
+      skillsRejected: [],
+      attempts: [],
+    };
+    const routed = { ...usage, modelId: 'claude-haiku-5-5', requestedModelId: 'claude-sonnet-5-5', runtime };
+    expect(usageParts(routed).slice(0, 3)).toEqual([
+      'Answered by claude-haiku-5-5 because claude-sonnet-5-5 could not be used',
+      'Effort low',
+      'Skills page-layout v2',
+    ]);
+    // Skills that never reached the sandbox are not claimed.
+    expect(usageParts({ ...usage, runtime: { ...runtime, skillsOutcome: 'not_reached' } })).not.toContain('Skills page-layout v2');
   });
 
   it('shows nothing for what is not known, instead of zeros', () => {

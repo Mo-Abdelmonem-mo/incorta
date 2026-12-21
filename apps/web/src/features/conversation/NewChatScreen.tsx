@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createChat, listProfiles } from '@/api/chats';
+import { createChat, getDefaultSelection, listProfiles } from '@/api/chats';
 import { describeError } from '@/api/errors';
 import type { AgentOption, Chat } from '@/api/types';
 import { Suggestion } from '@/components/ai-elements/suggestion';
@@ -23,15 +23,22 @@ interface NewChatScreenProps {
 export function NewChatScreen({ agents, onOpenSidebar, onCreated }: NewChatScreenProps) {
   const [seed, setSeed] = useState<{ version: number; draft: Draft }>({ version: 0, draft: EMPTY_DRAFT });
   const [selection, setSelection] = useState<Selection | null>(null);
+  // Set by a profile shortcut and dropped as soon as the agent or model is changed by hand.
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Shortcuts only: the screen works without them, so a failure to load them is not shown.
   const profiles = useResource((signal) => listProfiles(signal), []);
 
+  // The pair an administrator chose for new chats to start with. Without one, or if it cannot be read, the first one offered.
+  const preferred = useResource((signal) => getDefaultSelection(signal), []);
+
   const catalog = agents.data;
+  const preferredPair = preferred.status === 'loading' ? undefined : (preferred.data ?? null);
   useEffect(() => {
-    if (catalog !== undefined) setSelection((current) => current ?? defaultSelection(catalog));
-  }, [catalog]);
+    if (catalog === undefined || preferredPair === undefined) return;
+    setSelection((current) => current ?? (findModel(catalog, preferredPair) === undefined ? defaultSelection(catalog) : preferredPair));
+  }, [catalog, preferredPair]);
 
   const loadDraft = (draft: Draft): void => {
     setSeed((current) => ({ version: current.version + 1, draft }));
@@ -41,7 +48,7 @@ export function NewChatScreen({ agents, onOpenSidebar, onCreated }: NewChatScree
     if (selection === null) return;
     setCreating(true);
     setError(null);
-    createChat({ title: titleFromPrompt(draft.text), ...selection }).then(
+    createChat({ title: titleFromPrompt(draft.text), ...selection, profileId }).then(
       (chat) => {
         onCreated(chat, draft);
       },
@@ -87,7 +94,15 @@ export function NewChatScreen({ agents, onOpenSidebar, onCreated }: NewChatScree
           ))}
         </div>
         {catalog !== undefined && profiles.data !== undefined && (
-          <ProfileShortcuts agents={catalog} onPick={setSelection} profiles={profiles.data} selection={selection} />
+          <ProfileShortcuts
+            agents={catalog}
+            onPick={(picked, id) => {
+              setSelection(picked);
+              setProfileId(id);
+            }}
+            pickedId={profileId}
+            profiles={profiles.data}
+          />
         )}
       </div>
       {(error !== null || agents.status === 'error') && (
@@ -110,7 +125,16 @@ export function NewChatScreen({ agents, onOpenSidebar, onCreated }: NewChatScree
         onSend={start}
         placeholder="Describe what to build"
       >
-        {catalog !== undefined && <AgentPicker agents={catalog} onChange={setSelection} selection={selection} />}
+        {catalog !== undefined && (
+          <AgentPicker
+            agents={catalog}
+            onChange={(picked) => {
+              setSelection(picked);
+              setProfileId(null);
+            }}
+            selection={selection}
+          />
+        )}
       </Composer>
     </section>
   );

@@ -12,11 +12,15 @@ import { LimitsScreen } from './LimitsScreen';
 import { OverviewScreen } from './OverviewScreen';
 import { AdminSessionContext } from './parts';
 import { PlaygroundScreen } from './PlaygroundScreen';
+import { RoutingScreen } from './RoutingScreen';
+import { SkillsScreen } from './SkillsScreen';
 import { UsersScreen } from './UsersScreen';
 
 const SCREEN_LABELS: Readonly<Record<AdminScreen, string>> = {
   overview: 'Overview',
   agents: 'Agents & Models',
+  routing: 'Model Routing',
+  skills: 'Skills',
   playground: 'Playground',
   users: 'Users',
   limits: 'Limits & Security',
@@ -124,6 +128,8 @@ export function AdminApp({ principal, screen, onSignedOut }: AdminAppProps) {
             <ErrorBoundary className="rounded-2xl border bg-paper py-10" key={screen} region="This screen">
               {screen === 'overview' && <OverviewScreen />}
               {screen === 'agents' && <AgentsScreen />}
+              {screen === 'routing' && <RoutingScreen />}
+              {screen === 'skills' && <SkillsScreen />}
               {screen === 'playground' && <PlaygroundScreen />}
               {screen === 'users' && <UsersScreen />}
               {screen === 'limits' && <LimitsScreen />}

@@ -11,7 +11,11 @@ export const listProfiles = (signal?: AbortSignal): Promise<ProfileOption[]> =>
 
 export const listChats = (signal?: AbortSignal): Promise<Chat[]> => api('/chats', { signal });
 
-export const createChat = (input: { title: string; agentId: string; modelId: string }): Promise<Chat> =>
+/** The agent and model an administrator chose for new chats to start with, if any. */
+export const getDefaultSelection = async (signal?: AbortSignal): Promise<{ agentId: string; modelId: string } | null> =>
+  (await api<{ primary: { agentId: string; modelId: string } | null }>('/agents/default', { signal })).primary;
+
+export const createChat = (input: { title: string; agentId: string; modelId: string; profileId?: string | null }): Promise<Chat> =>
   api('/chats', { method: 'POST', json: input });
 
 export const openChat = (chatId: string, signal?: AbortSignal): Promise<OpenChat> =>

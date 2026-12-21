@@ -69,8 +69,8 @@ describe('profile shortcuts', () => {
   it('always lists the four profiles in order, with what each one sets', () => {
     const choices = profileChoices(
       [
-        { id: 'balanced', agentId: 'opencode', modelId: 'gpt', available: true },
-        { id: 'fast', agentId: 'opencode', modelId: 'gpt', available: true },
+        { id: 'balanced', agentId: 'opencode', modelId: 'gpt', effort: null, available: true },
+        { id: 'fast', agentId: 'opencode', modelId: 'gpt', effort: null, available: true },
       ],
       agents,
     );
@@ -79,10 +79,10 @@ describe('profile shortcuts', () => {
   });
 
   it('disables a profile the server did not send, or whose provider has no credential, and says why', () => {
-    const choices = profileChoices([{ id: 'quality', agentId: 'claude-code', modelId: 'sonnet', available: false }], agents);
+    const choices = profileChoices([{ id: 'quality', agentId: 'claude-code', modelId: 'sonnet', effort: null, available: false }], agents);
     expect(choices.find((choice) => choice.id === 'quality')).toMatchObject({ selection: null, unavailable: 'P is not configured' });
     expect(choices.find((choice) => choice.id === 'fast')).toMatchObject({ selection: null, detail: null, unavailable: 'Not offered right now' });
     // A profile that names a model the agent list no longer has cannot be picked either.
-    expect(profileChoices([{ id: 'fast', agentId: 'opencode', modelId: 'gone', available: true }], agents)[0]?.selection).toBeNull();
+    expect(profileChoices([{ id: 'fast', agentId: 'opencode', modelId: 'gone', effort: null, available: true }], agents)[0]?.selection).toBeNull();
   });
 });

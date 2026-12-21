@@ -65,7 +65,7 @@ export function profileChoices(profiles: ReadonlyArray<ProfileOption>, agents: R
     if (profile === undefined || agent === undefined || model === undefined) {
       return { id, label, selection: null, detail: null, unavailable: 'Not offered right now' };
     }
-    const detail = `${agent.label} \u00b7 ${model.label}`;
+    const detail = `${agent.label} \u00b7 ${model.label}${profile.effort === null ? '' : ` \u00b7 ${profile.effort} effort`}`;
     if (!profile.available) return { id, label, selection: null, detail, unavailable: `${model.provider} is not configured` };
     return { id, label, selection: { agentId: profile.agentId, modelId: profile.modelId }, detail, unavailable: null };
   });

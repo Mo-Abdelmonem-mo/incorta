@@ -5,24 +5,26 @@ import { cn } from '@/lib/utils';
 interface ProfileShortcutsProps {
   profiles: ReadonlyArray<ProfileOption>;
   agents: ReadonlyArray<AgentOption>;
-  selection: Selection | null;
-  onPick: (selection: Selection) => void;
+  /** The profile the new chat will be started from, if one was picked and the pickers were not changed since. */
+  pickedId: string | null;
+  onPick: (selection: Selection, profileId: string) => void;
 }
 
 /**
- * Four presets an administrator maintains. Picking one sets the agent and model pickers; the
- * pickers stay in charge and can be changed afterwards. One that cannot be used says why.
+ * Four presets an administrator maintains. Picking one sets the agent and model pickers and, where
+ * the administrator set them, the effort and answer size the chat runs with. The pickers stay in
+ * charge: changing one afterwards drops the profile. One that cannot be used says why.
  */
-export function ProfileShortcuts({ profiles, agents, selection, onPick }: ProfileShortcutsProps) {
+export function ProfileShortcuts({ profiles, agents, pickedId, onPick }: ProfileShortcutsProps) {
   const choices = profileChoices(profiles, agents);
   return (
     <div aria-labelledby="profile-shortcuts-title" className="w-full max-w-3xl" role="group">
       <p className="text-center font-semibold text-muted-foreground text-xs" id="profile-shortcuts-title">
-        Profiles: a shortcut to an agent and a model
+        Profiles: a shortcut to an agent, a model and how hard it works
       </p>
       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {choices.map((choice) => {
-          const picked = choice.selection !== null && choice.selection.agentId === selection?.agentId && choice.selection.modelId === selection.modelId;
+          const picked = choice.selection !== null && choice.id === pickedId;
           return (
             <button
               aria-pressed={choice.selection === null ? undefined : picked}
@@ -34,7 +36,7 @@ export function ProfileShortcuts({ profiles, agents, selection, onPick }: Profil
               disabled={choice.selection === null}
               key={choice.id}
               onClick={() => {
-                if (choice.selection !== null) onPick(choice.selection);
+                if (choice.selection !== null) onPick(choice.selection, choice.id);
               }}
               type="button"
             >

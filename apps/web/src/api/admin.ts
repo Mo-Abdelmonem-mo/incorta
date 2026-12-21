@@ -68,7 +68,15 @@ export interface ModelPricing {
   cacheWrite: number;
 }
 
-export type Profiles = Record<ProfileId, { agentId: string; modelId: string }>;
+/** A shortcut to an agent and a model, with the effort and output limit its chats run with. */
+export interface Profile {
+  agentId: string;
+  modelId: string;
+  /** Null: the agent's own default. */
+  effort: string | null;
+  maxOutputTokens: number | null;
+}
+export type Profiles = Record<ProfileId, Profile>;
 
 export interface CatalogView {
   pricingVersion: string;
@@ -163,8 +171,8 @@ export const getCatalog = (signal?: AbortSignal): Promise<CatalogView> => api('/
 export const setAccess = (agentId: string, modelId: string, enabled: boolean): Promise<CatalogView> =>
   api('/admin/access', { method: 'PUT', json: { agentId, modelId, enabled } });
 
-export const setProfile = (profileId: ProfileId, agentId: string, modelId: string): Promise<CatalogView> =>
-  api(`/admin/profiles/${profileId}`, { method: 'PUT', json: { agentId, modelId } });
+export const setProfile = (profileId: ProfileId, profile: Profile): Promise<CatalogView> =>
+  api(`/admin/profiles/${profileId}`, { method: 'PUT', json: profile });
 
 export const getPrompts = (signal?: AbortSignal): Promise<PromptList> => api('/admin/prompts', { signal });
 
@@ -230,3 +238,161 @@ export const resetUserPassword = (userId: string): Promise<{ password: string }>
 
 export const revokeUserSessions = (userId: string): Promise<{ revoked: number }> =>
   api(`/admin/users/${encodeURIComponent(userId)}/sessions/revoke`, { method: 'POST' });
+
+/* Model routing. Mirrors apps/api/src/admin/routing.controller.ts and apps/api/src/turns/routing.ts. */
+
+export type OperationId = 'chat' | 'playground';
+
+export interface RoutePair {
+  agentId: string;
+  modelId: string;
+}
+
+export interface Route {
+  enabled: boolean;
+  /** What a new chat starts with until the user picks another. Null: the first one offered. */
+  primary: RoutePair | null;
+  /** Tried in this order when the requested model cannot be used. Empty: no fallback. */
+  fallbacks: RoutePair[];
+  allowedProviders: ProviderId[];
+  allowedAgents: string[];
+  effort: string | null;
+  maxOutputTokens: number | null;
+  providerRetries: number | null;
+  timeoutSeconds: number | null;
+  budgetMicroUsd: number | null;
+  promptVersion: number | null;
+  maxFallbacks: number;
+  maxRetries: number;
+}
+
+export interface Breaker {
+  failureThreshold: number;
+  cooldownSeconds: number;
+}
+
+export interface AgentCapabilities {
+  efforts: string[];
+  maxOutputTokens: boolean;
+  providerRetries: boolean;
+}
+
+export interface AvailabilityView {
+  /** `provider/model`. */
+  key: string;
+  state: 'closed' | 'open' | 'half_open';
+  failures: number;
+  retryAt: string | null;
+}
+
+export interface RoutingView {
+  operations: Array<{ id: OperationId; label: string; description: string }>;
+  routes: Record<OperationId, Route>;
+  breaker: Breaker;
+  capabilities: Record<string, AgentCapabilities>;
+  pairs: Array<{ agentId: string; agentLabel: string; modelId: string; modelLabel: string; providerId: ProviderId; enabled: boolean; configured: boolean }>;
+  availability: AvailabilityView[];
+  bounds: { maxTurnSeconds: number; outputTokens: { min: number; max: number }; maxFallbacks: number; maxRetries: number };
+}
+
+export interface RoutePreview {
+  requested: RoutePair;
+  /** Null: no model can take the turn right now. */
+  effective: RoutePair | null;
+  settings: { effort: string | null; maxOutputTokens: number | null; providerRetries: number | null; timeoutSeconds: number; promptVersion: number | null };
+  attempts: Array<{ modelId: string; result: 'skipped' | 'failed' | 'used'; reason: string | null }>;
+}
+
+export const getRouting = (signal?: AbortSignal): Promise<RoutingView> => api('/admin/routing', { signal });
+
+export const setRoute = (operation: OperationId, route: Route): Promise<RoutingView> =>
+  api(`/admin/routing/routes/${operation}`, { method: 'PUT', json: route });
+
+export const setBreaker = (breaker: Breaker): Promise<RoutingView> => api('/admin/routing/breaker', { method: 'PUT', json: breaker });
+
+export const resetAvailability = (key: string): Promise<void> => api('/admin/routing/availability/reset', { method: 'POST', json: { key } });
+
+export const previewRoute = (input: { operation: OperationId; agentId: string; modelId: string; profileId?: ProfileId | null }): Promise<RoutePreview> =>
+  api('/admin/routing/preview', { method: 'POST', json: input });
+
+/* Skills. Mirrors apps/api/src/skills. File contents are only ever fetched one file at a time. */
+
+export interface SkillCategory {
+  id: string;
+  label: string;
+  keywords: string[];
+}
+
+export interface SkillVersionSummary {
+  version: number;
+  description: string;
+  contentHash: string;
+  bytes: number;
+  fileCount: number;
+  note: string;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+export interface SkillView {
+  name: string;
+  enabled: boolean;
+  activeVersion: number | null;
+  agents: string[];
+  alwaysOn: boolean;
+  categories: string[];
+  updatedAt: string;
+  versions: SkillVersionSummary[];
+}
+
+export interface SkillsView {
+  skills: SkillView[];
+  categories: SkillCategory[];
+  limits: { maxFiles: number; maxFileBytes: number; maxBytes: number; extensions: string[] };
+  agents: Array<{ id: string; label: string }>;
+}
+
+export interface SkillVersionDetail {
+  name: string;
+  version: number;
+  description: string;
+  content: string;
+  contentHash: string;
+  bytes: number;
+  note: string;
+  createdAt: string;
+  files: Array<{ path: string; bytes: number; sha256: string }>;
+}
+
+export interface SkillImport {
+  skillMd: string;
+  files: Array<{ path: string; content: string; sha256?: string }>;
+  note: string;
+}
+
+export const getSkills = (signal?: AbortSignal): Promise<SkillsView> => api('/admin/skills', { signal });
+
+export const importSkill = (input: SkillImport): Promise<{ skill: SkillView; version: number }> =>
+  api('/admin/skills/import', { method: 'POST', json: input });
+
+export const updateSkill = (
+  name: string,
+  patch: { enabled?: boolean; agents?: string[]; alwaysOn?: boolean; categories?: string[] },
+): Promise<SkillView> => api(`/admin/skills/${encodeURIComponent(name)}`, { method: 'PUT', json: patch });
+
+export const activateSkillVersion = (name: string, version: number): Promise<SkillView> =>
+  api(`/admin/skills/${encodeURIComponent(name)}/active`, { method: 'PUT', json: { version } });
+
+export const getSkillVersion = (name: string, version: number, signal?: AbortSignal): Promise<SkillVersionDetail> =>
+  api(`/admin/skills/${encodeURIComponent(name)}/versions/${String(version)}`, { signal });
+
+export const setSkillCategories = (categories: SkillCategory[]): Promise<SkillCategory[]> =>
+  api('/admin/skills/categories', { method: 'PUT', json: { categories } });
+
+export const resolveSkills = (input: { agentId: string; prompt: string }): Promise<{
+  categories: string[];
+  skills: Array<{ name: string; version: number; reason: string }>;
+  /** Versions held back because their stored content no longer has its hash. */
+  rejected: Array<{ name: string; version: number; reason: string }>;
+}> =>
+  api('/admin/skills/resolve', { method: 'POST', json: input });

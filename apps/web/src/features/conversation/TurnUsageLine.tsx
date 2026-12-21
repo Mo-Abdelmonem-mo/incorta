@@ -15,6 +15,12 @@ const ENDINGS: Readonly<Partial<Record<TurnUsage['status'], string>>> = {
 /** The parts of the line that are known, in reading order. A value that is missing has no part. */
 export function usageParts(usage: TurnUsage): string[] {
   const parts: string[] = [];
+  // Said first: the user chose another model than the one that answered.
+  if (usage.requestedModelId !== null) parts.push(`Answered by ${usage.modelId} because ${usage.requestedModelId} could not be used`);
+  if (usage.runtime !== null && usage.runtime.effort !== null) parts.push(`Effort ${usage.runtime.effort}`);
+  if (usage.runtime !== null && usage.runtime.skills.length > 0 && usage.runtime.skillsOutcome === 'provisioned') {
+    parts.push(`Skills ${usage.runtime.skills.map((skill) => `${skill.name} v${skill.version}`).join(', ')}`);
+  }
   if (usage.activeMs !== null) parts.push(`Active ${formatDuration(usage.activeMs)}`);
   if (usage.firstOutputMs !== null) parts.push(`First output ${formatDuration(usage.firstOutputMs)}`);
   if (usage.inputTokens !== null || usage.outputTokens !== null) {

@@ -106,6 +106,31 @@ export interface TurnUsage {
   firstOutputMs: number | null;
   sandboxReadyMs: number | null;
   sandboxCreated: boolean | null;
+  /** The chat's model, when another one answered this turn. Null when `modelId` is the one asked for. */
+  requestedModelId: string | null;
+  runtime: TurnRuntime | null;
+}
+
+export interface TurnAttempt {
+  modelId: string;
+  result: 'skipped' | 'failed' | 'used';
+  reason: string | null;
+  providerStatus?: number;
+}
+
+/** The settings a turn ran with and the skills it was given. Names, versions and numbers only. */
+export interface TurnRuntime {
+  operation: 'chat' | 'playground';
+  profileId: string | null;
+  effort: string | null;
+  maxOutputTokens: number | null;
+  providerRetries: number | null;
+  timeoutSeconds: number;
+  promptVersion: number | null;
+  skills: Array<{ name: string; version: number; contentHash: string; reason: string }>;
+  skillsOutcome: 'none' | 'provisioned' | 'not_reached';
+  skillsRejected: Array<{ name: string; version: number; reason: string }>;
+  attempts: TurnAttempt[];
 }
 
 export const PROFILE_IDS = ['fast', 'balanced', 'quality', 'economy'] as const;
@@ -123,6 +148,8 @@ export interface ProfileOption {
   id: ProfileId;
   agentId: string;
   modelId: string;
+  /** The effort the profile's chats run with. Null: the agent's default. */
+  effort: string | null;
   /** Whether the provider's credential is configured on the server. */
   available: boolean;
 }
