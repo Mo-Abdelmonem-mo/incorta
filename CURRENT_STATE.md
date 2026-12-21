@@ -191,6 +191,16 @@ The five Critical matches left in the sidecar, re-checked against Debian's track
 | CVE-2025-7458 | `libsqlite3-0` | No (same) | Needs arbitrary SQL. Only Python's `_sqlite3` links it, nothing imports it, and it is not loaded in an idle proxy. |
 | CVE-2026-151128, CVE-2026-151129 | `perl-base` | No, in any Debian release | Concern `Module::Load`, which is not in the image. A source-package match. The same two are the mirror's Criticals. |
 
+Evidence added on 21 Dec (static checks in the final image): `Module::Load` is not in the image
+at all (no `Module/Load.pm`), so the two Perl matches cannot be triggered; nothing in mitmproxy
+or in the two addons imports `sqlite3`, and the only file linking the library is Python's
+unused `_sqlite3` module; no file contains a `scanf` format of the affected kind (`%mc` with a
+width over 1024), although 145 binaries use the `scanf` family, so glibc is the one match
+that cannot be excluded by search alone. Remediation available: none from Debian 12 for any
+of the five. The glibc and SQLite matches end only with a sidecar built on Debian 13, which
+upstream does not publish (it would mean building OpenSandbox's egress from source); the Perl
+matches have no fix in any release and would be recorded as not affected.
+
 Tried on throwaway copies and **not applied**, because they force-remove packages Debian marks
 essential or break its package tooling: purging `perl-base` and `libsqlite3-0` from the sidecar
 would leave 2 Critical matches (glibc only); the sidecar still started. That is an owner
@@ -251,6 +261,18 @@ Open risks, each for an explicit decision:
     administrator's password have been used throughout development and are kept as they
     are at the owner's request. None is in Git or in an image. All of them must be newly
     generated, and the test key revoked, before anything is hosted.
+
+## Independent QA access (this machine)
+
+| Service | Project id | What it may do |
+|---|---|---|
+| NewMirac Browser QA | `incorta-local` (development) | Origins `http://localhost:5173` and `http://127.0.0.1:3001`. Contexts `default` (anonymous visitor) and `admin`. Stored credential `admin` (encrypted for this Windows user; used with the service's sign-in tool, never shown). Read only: every POST, PUT, PATCH and DELETE is refused except `POST /api/session`, `/api/session/sign-in` and `/api/session/sign-out`. It can therefore open the workspace and all four control-center screens, and cannot create a chat, send a message, start a paid model request or change a limit |
+| NewMirac Security QA | `incorta-local` (development), registered **disabled** | Target: the local API only, through the service's scope gateway. Quick mode, at most USD 2, 40 turns, 30 minutes; authorization recorded until 28 Dec 2026. The owner enables it and starts any scan; the service has no model configured yet. Before a scan the provider key must be out of `.env` or the limits at 0, or a scan that starts a turn would spend |
+
+Checked through Browser QA after the change: the workspace loads, the administrator signs in
+with the stored credential, the overview shows the live run's figures, no request was blocked.
+The web app listens on IPv6 loopback only, so the security service cannot reach it; the API is
+the registered target. No other project in either service was changed (compared before and after).
 
 ## Not verified
 
