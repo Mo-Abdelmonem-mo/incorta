@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Sessions } from '../src/auth/principal.js';
 import { SettingsService } from '../src/settings/settings.service.js';
+import { TurnsService } from '../src/turns/turns.service.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
 
@@ -225,6 +226,29 @@ describe('control center', () => {
     expect((await admin.json<LimitsView>('GET', '/admin/limits')).paused).toBe(false);
   }, 40_000);
 
+  it('stops a turn that was being admitted while an emergency stop ran, before it reaches an agent', async () => {
+    const chat = await user.createChat();
+    const settings = api.app.get(SettingsService);
+    const turns = api.app.get(TurnsService);
+    const read = settings.read.bind(settings);
+    const holding = runner.holding;
+    // The stop runs while the turn is inside its admission: it is not yet in the list of running turns.
+    const during = vi.spyOn(settings, 'read').mockImplementationOnce(async (client) => {
+      expect(await turns.stopAll()).toBe(0);
+      return read(client);
+    });
+    try {
+      const stream = await user.send(chat.id, 'hold');
+      expect(stream.status).toBe(200);
+      expect((await readStream(stream)).at(-1)?.type).toBe('abort');
+    } finally {
+      during.mockRestore();
+    }
+    const stopped = await api.database.query<{ status: string; error_code: string }>('select status, error_code from turns where chat_id = $1', [chat.id]);
+    expect(stopped.rows).toEqual([{ status: 'cancelled', error_code: 'stopped_by_admin' }]);
+    expect(runner.holding).toBe(holding);
+  });
+
   it('starts no turn while a stored limit, pause or model switch cannot be read, and says which', async () => {
     const chat = await user.createChat();
     const bounds = (await admin.json<LimitsView>('GET', '/admin/limits')).bounds;
@@ -351,8 +375,8 @@ describe('control center', () => {
       recentTurns: unknown[];
     };
     expect(body.totals.turns).toBeGreaterThan(10);
-    // Two from each emergency stop above and one stopped singly.
-    expect(body.totals.cancelled).toBe(5);
+    // Two from each of the first two emergency stops above, one admitted during a third, and one stopped singly.
+    expect(body.totals.cancelled).toBe(6);
     expect(body.totals.chargedMicroUsd).toBeGreaterThan(body.totals.usageCostMicroUsd);
     expect(body.latency.firstOutputP50).not.toBeNull();
     expect(body.latency.sandboxColdP50).not.toBeNull();

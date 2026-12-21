@@ -143,6 +143,8 @@ async function assembleMessage(chunks: ReadonlyArray<UIMessageChunk>): Promise<U
 export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(TurnsService.name);
   private readonly active = new Map<string, ActiveTurn>();
+  /** Counts emergency stops, so a turn that was being admitted during one can tell. */
+  private emergencyStops = 0;
 
   constructor(
     @Inject(Database) private readonly database: Database,
@@ -177,6 +179,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     const apiKey = provider.apiKey;
 
+    const stopsBefore = this.emergencyStops;
     let started: { turn: TurnSummary; instructions: string | undefined; maxSeconds: number };
     try {
       started = await this.database.transaction(async (client) => {
@@ -279,6 +282,9 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       this.active.delete(turn.id);
       throw new ApiError(503, 'stream_unavailable', 'The live stream is unavailable. Nothing was run.');
     }
+    // An emergency stop that ran while this turn was being admitted could not see it in the
+    // list of running turns. It is stopped here instead, before anything reaches an agent.
+    if (this.emergencyStops !== stopsBefore) abort.abort(new TurnEnded('cancelled', 'stopped_by_admin'));
     entry.done = this.run(turn, entry, started.maxSeconds, {
       selection,
       apiKey,
@@ -372,6 +378,8 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
          where turns.id = $1 order by attachments.created_at`,
         [turn.id],
       );
+      // A stop that arrived while the turn was being prepared ends it before an agent exists.
+      abort.signal.throwIfAborted();
       const running = this.runner.run({
         ...input,
         attachments: attachments.rows,
@@ -607,6 +615,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Stops every running turn. Returns how many there were. Used by the control center's emergency stop. */
   async stopAll(): Promise<number> {
+    this.emergencyStops += 1;
     const running = [...this.active.keys()];
     await Promise.all(running.map((turnId) => this.end(turnId, new TurnEnded('cancelled', 'stopped_by_admin'))));
     return running.length;
