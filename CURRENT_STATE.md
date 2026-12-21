@@ -188,7 +188,13 @@ Open risks, each for an explicit decision:
 - `pnpm admin:create` typed at a real terminal: NOT RUN. The tests create the administrator
   through the same function; the script itself needs a terminal for its hidden prompt, which
   the automated session does not have. It is the owner's first step in docs/LIVE_VALIDATION.md.
-- A start from a fresh clone: CLEAN_CLONE_STATE
+- A full start from a fresh clone. Partly checked: a fresh clone on this machine installs,
+  lints, typechecks, passes the unit tests and builds in under a minute with a warm package
+  cache. Its containers were not started, because they would collide with the running
+  project's ports, and no second machine was used. The first image build was not timed again.
+- The registered browser QA service lists this project as read-only since this milestone. It
+  was not used: the application was not left running for it, and it may not send the requests
+  the workspace needs.
 
 ## Not built
 
