@@ -253,6 +253,8 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
     } catch {
       // Nothing to clean up, or nothing reachable to clean it up with.
     }
+    // A pool that is switched off has no failure to show: the warning above is in the log.
+    this.lastFailure = null;
   }
 
   /**
