@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { LIVE, MODE } from '../../playwright.live.config';
 import type { CatalogView, LimitsView, Overview, ProviderId } from '../../src/api/admin';
@@ -72,6 +73,12 @@ class Inconclusive extends Error {}
 /** The scenario was not attempted, for the reason given. */
 class NotRun extends Error {}
 class Blocked extends Error {}
+
+/** Scenario ids to run again on their own, for example `1c`; every other scenario is recorded as NOT RUN. */
+const ONLY = ((): ReadonlySet<string> | undefined => {
+  const named = (process.env['LIVE_ONLY'] ?? '').split(',').map((id) => id.trim()).filter((id) => id !== '');
+  return named.length === 0 ? undefined : new Set(named);
+})();
 
 /**
  * A provider the owner leaves out of this run, for example because its spending limit cannot
@@ -182,6 +189,10 @@ test('walks through the workspace and the control center, and records what each 
 
   /** Runs one scenario. Its failure is recorded, never thrown, and no turn of its is left running. */
   const scenario = async (id: string, name: string, body: (measurements: Record<string, unknown>) => Promise<string>): Promise<void> => {
+    if (ONLY !== undefined && !ONLY.has(id)) {
+      record(id, name, 'NOT RUN', 'not selected by LIVE_ONLY in this run', null, {});
+      return;
+    }
     const measurements: Record<string, unknown> = {};
     const started = Date.now();
     await test.step(`${id} ${name}`, async () => {
@@ -699,6 +710,24 @@ test('walks through the workspace and the control center, and records what each 
       expect(missing.map((turn) => `${turn.scenario} in chat ${turn.chat}`), 'ended turns without a usage line').toEqual([]);
       return '';
     });
+
+    // Only when asked for: the run waits here until the named file exists, which is how the
+    // person who stopped and started the API says it is running again.
+    const restartSignal = process.env['LIVE_RESTART_SIGNAL'] ?? '';
+    if (restartSignal !== '') {
+      await scenario('12', 'Backend restart, then the chat continues on the same sandbox', async (m) => {
+        if (!chats.has('A')) throw new NotRun('scenario 1 did not create its chat');
+        console.log(`Restart the application now (stop and start pnpm dev), then create the file ${restartSignal}`);
+        await expect.poll(() => existsSync(restartSignal), { timeout: 600_000, intervals: [1000] }).toBe(true);
+        await page.reload();
+        const sent = await send('12', 'A', CLAUDE_CODE_HAIKU, 'In one short sentence, what did my first message in this chat ask for?');
+        const ended = await finish(sent);
+        m['sandboxCreatedForThisTurn'] = ended.sandboxCreated;
+        expect(ended.status).toBe('completed');
+        expect(ended.sandboxCreated, 'the turn record says a new sandbox was created').not.toBe(true);
+        return 'the API was stopped and started between two turns of one chat';
+      });
+    }
   };
 
   /**
@@ -769,7 +798,7 @@ test('walks through the workspace and the control center, and records what each 
     if (concluded) return;
     concluded = true;
     await restore();
-    record('12', 'backend restart', 'NOT RUN', 'manual step, see docs', null, {});
+    if (!results.some((result) => result.id === '12')) record('12', 'backend restart', 'NOT RUN', 'manual step, see docs', null, {});
     const perProvider: Record<string, number> = {};
     for (const turn of turns) perProvider[turn.provider] = (perProvider[turn.provider] ?? 0) + 1;
     const path = writeEvidence({

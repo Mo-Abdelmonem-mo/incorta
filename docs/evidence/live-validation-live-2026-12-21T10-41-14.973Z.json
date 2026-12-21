@@ -1,0 +1,279 @@
+{
+  "mode": "live",
+  "provider": "real model providers, paid requests",
+  "startedAt": "2026-12-21T10:39:55.129Z",
+  "finishedAt": "2026-12-21T10:41:14.973Z",
+  "precheck": {
+    "providers": {
+      "anthropic": {
+        "credential": "present",
+        "spendingLimit": "$3.00",
+        "chargedSoFar": "$1.10",
+        "roomForTurns": 19,
+        "plannedTurns": 10
+      },
+      "openai": {
+        "leftOut": "LIVE_SKIP_PROVIDER"
+      }
+    },
+    "reservationPerTurn": "$0.1000",
+    "longestTurnSeconds": 300,
+    "turnsRunningAtOnce": 2,
+    "pricingVersion": "2026-12-21",
+    "problems": []
+  },
+  "scenarios": [
+    {
+      "id": "0",
+      "name": "Precheck: credentials present, limits set, room for the planned turns",
+      "status": "PASS",
+      "note": "",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "1",
+      "name": "New chat, agent and model picked, streamed answer",
+      "status": "PASS",
+      "note": "Claude Code with Claude Haiku 5.5",
+      "ms": 20922,
+      "measurements": {
+        "msToSandboxReadyPill": 6528,
+        "msToFirstText": 19417,
+        "sawSandboxStarting": true,
+        "reasoningPartShown": false,
+        "method": "Browser clock, from the click on Send (includes creating the chat). The pill follows a status request every 1.5 s."
+      }
+    },
+    {
+      "id": "2",
+      "name": "Tool calls, the file in the tree and the viewer, the page in the preview",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "3",
+      "name": "Package install through the mirror",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "4",
+      "name": "Follow-up that needs the earlier turns, on the same sandbox",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "5",
+      "name": "Refresh while the answer streams",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "6",
+      "name": "Stop keeps the partial answer",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "7",
+      "name": "The agent asks a question, the answer is given inline, the turn continues",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "8",
+      "name": "A text file and an image attached to a message",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "9",
+      "name": "A turn the provider refuses is shown as failed",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "1b",
+      "name": "OpenCode with an OpenAI model",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "1c",
+      "name": "OpenCode with an Anthropic model",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "10a",
+      "name": "Administrator switches a model off for new chats and on again",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "10b",
+      "name": "Emergency stop ends a running turn, the user sees new turns paused, then resume",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "10c",
+      "name": "Overview shows the usage figures",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "11",
+      "name": "Every turn of this run has its usage line",
+      "status": "NOT RUN",
+      "note": "not selected by LIVE_ONLY in this run",
+      "ms": null,
+      "measurements": {}
+    },
+    {
+      "id": "12",
+      "name": "Backend restart, then the chat continues on the same sandbox",
+      "status": "PASS",
+      "note": "the API was stopped and started between two turns of one chat",
+      "ms": 51009,
+      "measurements": {
+        "sandboxCreatedForThisTurn": false
+      }
+    }
+  ],
+  "turnsStarted": {
+    "total": 2,
+    "anthropic": 2
+  },
+  "turns": [
+    {
+      "scenario": "1",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": 6528,
+        "firstText": 19417,
+        "finished": 20460
+      },
+      "displayed": {
+        "text": "This turn: Active 19.9 s First output 19.2 s Tokens 2 in, 6 out (as reported) est. $0.0121 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "19.9 s",
+        "firstOutput": "19.2 s",
+        "tokensIn": "2",
+        "tokensOut": "6",
+        "estimatedCost": "$0.0121"
+      },
+      "record": {
+        "inputTokens": 2,
+        "outputTokens": 6,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 19339,
+        "usageCostMicroUsd": 12103,
+        "chargedMicroUsd": 100000,
+        "activeMs": 19882.689,
+        "waitingMs": 0,
+        "firstOutputMs": 19200,
+        "sandboxReadyMs": 5923,
+        "sandboxCreated": true
+      }
+    },
+    {
+      "scenario": "12",
+      "chat": "A",
+      "agent": "Claude Code",
+      "model": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "status": "completed",
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": null,
+        "finished": 5243
+      },
+      "displayed": {
+        "text": "This turn: Active 5.1 s First output 4.6 s Tokens 2 in, 29 out (as reported) est. $0.0011 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "active": "5.1 s",
+        "firstOutput": "4.6 s",
+        "tokensIn": "2",
+        "tokensOut": "29",
+        "estimatedCost": "$0.0011"
+      },
+      "record": {
+        "inputTokens": 2,
+        "outputTokens": 29,
+        "cacheReadTokens": 19338,
+        "cacheWriteTokens": 53,
+        "usageCostMicroUsd": 1074,
+        "chargedMicroUsd": 100000,
+        "activeMs": 5050.613,
+        "waitingMs": 0,
+        "firstOutputMs": 4617,
+        "sandboxReadyMs": 56,
+        "sandboxCreated": false
+      }
+    }
+  ],
+  "usageLinesAtEnd": {},
+  "appTotals": {
+    "before": {
+      "totals": {
+        "turns": 11,
+        "completed": 8,
+        "failed": 1,
+        "cancelled": 2,
+        "inputTokens": 26,
+        "outputTokens": 2064,
+        "cacheReadTokens": 201657,
+        "cacheWriteTokens": 39491,
+        "usageCostMicroUsd": 39942,
+        "reportedCostMicroUsd": 21176,
+        "chargedMicroUsd": 1100000
+      },
+      "providers": [
+        {
+          "id": "anthropic",
+          "label": "Anthropic",
+          "limitMicroUsd": 3000000,
+          "chargedMicroUsd": 1100000
+        },
+        {
+          "id": "openai",
+          "label": "OpenAI",
+          "limitMicroUsd": 0,
+          "chargedMicroUsd": 0
+        }
+      ]
+    }
+  }
+}

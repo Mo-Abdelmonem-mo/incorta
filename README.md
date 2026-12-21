@@ -6,9 +6,10 @@ A chat workspace that runs real coding agents (Claude Code, OpenCode) inside iso
 > **Status: the workspace and its control center work end to end against a scripted provider.**
 > Chats, streaming turns with reasoning and tool calls, stop, refresh recovery, agent questions,
 > the file tree, the live preview, attachments, package installs and the admin screens run in
-> the browser against the real API, real sandboxes and the real agent CLIs. The model itself is
-> still a **scripted local stand-in**: no turn has run against a real provider, because that
-> needs a key and an approved spending limit from the owner.
+> the browser against the real API, real sandboxes and the real agent CLIs. On 21 December 2026 the
+> same flows were also run once with a **live Anthropic model**, with Claude Code and with
+> OpenCode (13 turns, results in [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md)). OpenAI
+> has not been run live. The automated suites use a scripted local stand-in.
 > [CURRENT_STATE.md](CURRENT_STATE.md) lists exactly what is proven and what is not.
 
 ![The workspace: chats, a turn with reasoning and tool calls, and the live preview](docs/screenshots/02-turn-with-tools-and-preview.png)
@@ -177,7 +178,7 @@ Stretch goals:
 
 | Stretch goal | State |
 |---|---|
-| Fast first reply (first token under 2 s, sandbox ready under 1 s) | Partly. Existing sandbox: ready in about 0.05 s, first output in 1 to 2 s (scripted provider). New sandbox: about 6 s, down from 22 s. No warm pool |
+| Fast first reply (first token under 2 s, sandbox ready under 1 s) | Not met for the first token. Live model: existing sandbox ready in under 0.1 s, first output after 3.5 to 5.7 s; new sandbox ready in 6 to 8.5 s, first output after 19 to 36 s. No warm pool |
 | Keys never enter the sandbox | Done with synthetic keys over HTTP and HTTPS, including the real agent CLIs over HTTPS; not yet with a real key |
 | Idle stop and seamless resume | Not built. A sandbox is replaced 60 minutes after its last turn began; the conversation is kept, files are not |
 | Tokens and cost | Partly. Under each answer: input and output tokens and an estimated cost. Cache-read and cache-write tokens, the price table and totals per model and per day are in the control center, not in the chat; there is no running total per chat. Prices were checked against the public price pages on 21 Dec 2026, not against a bill |
@@ -197,7 +198,9 @@ Hand-in:
 | How AI was used | [AI_USAGE.md](AI_USAGE.md) |
 | Five-minute video | Not recorded yet |
 
-Numbers so far (this machine, **scripted provider**, method in CURRENT_STATE.md): a new sandbox
-is ready in about 6 s and an existing one in about 0.05 s; first output arrives about 15 s into a
-chat's first turn (it was about 30 s) and 1 to 2 s into later turns, before any model latency. Time to first token and cost per turn
-with a live model are not measured.
+Numbers (this machine, **live Anthropic model**, Claude Haiku 5.5, 13 turns on 21 Dec 2026, API
+clock from the start of the turn): a new sandbox is ready in 5.9 to 8.5 s and an existing one
+in under 0.1 s; first output arrives 19 to 36 s into a chat's first turn and 3.5 to 5.7 s
+(median 4.6 s) into later turns; a turn cost USD 0.001 to 0.012, USD 0.005 on average,
+estimated from the tokens the agent reported and the public price table. That estimate is not
+a bill: the provider's own figure is not available from this application.

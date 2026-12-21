@@ -1,9 +1,10 @@
 # Current state
 
-Updated 21 December 2026, Milestone 05 (security work required before a real key, live
-validation still waiting for the owner's keys). **No turn has been run against a real model
-provider and nothing has been charged.** Every agent turn so far ran against a scripted local
-stand-in. Nothing below is a claim about live model behaviour.
+Updated 21 December 2026, Milestone 05. **One live validation run was made with a real
+Anthropic key**: 13 turns with Claude Code and OpenCode on Claude Haiku 5.5, estimated at
+USD 0.053 from reported tokens. The provider's own charge is not known here. OpenAI has not
+been run live. Every automated suite still uses a scripted local stand-in, and figures from
+it are labelled as such.
 
 ## How to read the test names
 
@@ -18,16 +19,29 @@ stand-in. Nothing below is a claim about live model behaviour.
 All five pass locally on the final tree. CI runs lint, typecheck, build, the first two suites,
 a dependency audit and the secret scan; it does not run sandboxes or a browser.
 
-## Live provider validation: NOT RUN
+## Live provider validation: RUN with Anthropic, OpenAI BLOCKED
 
-Blocked on the owner, by design. The gates, the provider-side setup, the commands and the
-checklist with a status per scenario are in [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md).
-The owner approved one run on 21 Dec 2026 with a ceiling of USD 3 at Anthropic and USD 2 at
-OpenAI (USD 5 in all). Still needed: dedicated test keys placed in `.env` by the owner, the
-owner's confirmation that each provider-side limit blocks requests at or below its ceiling
-and is not an alert, and a decision on the open risks below. A provider whose limit cannot be
-set to block at its ceiling is not run; its scenarios are then recorded as BLOCKED. Actual
-spending so far: USD 0.
+The owner approved USD 3 at Anthropic, set that as the monthly limit of a dedicated workspace,
+placed a test key in `.env` and left OpenAI out. Scenario results, figures and the one
+failure are in [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md). In short:
+
+- **Passed with a live model:** streamed answer, tool calls, files in the tree and viewer,
+  a page built and shown in the live preview, a package installed through the mirror, a
+  follow-up in the same agent session and sandbox, refresh during streaming, stop with the
+  partial answer kept, a question answered inline, a file and an image attached, model switch
+  off and on, emergency stop and resume, and a restart of the application between two turns.
+  With Claude Code for all of these; with OpenCode for a first turn.
+- **Not observed:** reasoning (the model sent none). **Not run live:** a provider refusal
+  (covered with the stand-in). **Blocked:** everything on OpenAI.
+- **One failure, not a product defect:** antivirus software on this machine (Kaspersky)
+  intercepts about half of Docker's outgoing HTTPS connections. The sidecar refused each
+  intercepted connection, so the key never went over one; OpenCode's first turn ran out of
+  retries and failed, and passed when repeated. See risk 16.
+- **Spending:** estimated USD 0.053; USD 1.30 counted against the application's own limit
+  (reservations). The provider-reported charge is NOT AVAILABLE here; the owner reads it in
+  the Console. That the provider's limit really blocks at USD 3 was not tested (it would
+  take spending USD 3); it rests on Anthropic's documentation and the owner's setting.
+- No key appears in the application's logs, the run's logs or the evidence files (searched).
 
 Prepared without a provider call, from the providers' public pages on 21 Dec 2026:
 
@@ -111,8 +125,23 @@ credential name at a time (the API removes the old one before storing a new one)
 
 ## Measurements
 
-This machine (Docker Desktop for Windows, 24 cores), real sandboxes and real agent CLIs,
-**scripted provider on the same host**, so no figure contains model latency. API clock.
+**Live model** (Anthropic, Claude Haiku 5.5, 13 turns on 21 Dec 2026, API clock from the start
+of the turn):
+
+| | Runs | Result |
+|---|---|---|
+| New sandbox ready, inside a turn | 4 | 5.9 – 8.5 s |
+| Existing sandbox ready | 7 | 0.06 – 0.08 s |
+| First output, first turn of a chat | 4 | 19.2 – 35.6 s (Claude Code), 22.9 s (OpenCode) |
+| First output, later turns | 6 | 3.5 – 5.7 s, median 4.6 s |
+| Estimated cost of a turn | 10 | USD 0.001 – 0.012, average 0.005 |
+| Tokens reported, all turns | | 30 in, 2,099 out, 220,995 cache read, 58,883 cache write |
+
+The stretch goal of a first token in under 2 s is not met. Cost is the price table times the
+tokens the agent reported; it was not compared with a provider bill.
+
+**Scripted provider** on the same host (no model latency), this machine (Docker Desktop for
+Windows, 24 cores), real sandboxes and real agent CLIs. API clock.
 
 | | Runs | Before | Now |
 |---|---|---|---|
@@ -128,8 +157,7 @@ the snapshot archive) and the mirror image 2 s; the 1.5 GB sandbox image 279 s. 
 about five and a half minutes, to which the first download of the
 base images (not timed) is added. A whole first run on a second machine was not timed.
 
-Not measured, because they need a live model: time to first token, model latency, real token
-counts, cost per turn, and any comparison with provider billing. The application records per
+Not measured: any comparison with provider billing, and anything on OpenAI. The application records per
 turn: sandbox ready, first output, waiting for the user, active time, input, output, cache-read
 and cache-write tokens as the agent reports them, and three separate money figures (estimated
 from the price table, reported by the agent, charged against the limit). None is an invoice.
@@ -213,12 +241,22 @@ Open risks, each for an explicit decision:
     tested. The build depends on that archive being reachable.
 15. Image layers: secret-scanner pattern matches in published third-party package files were
     classified by location, not inspected one by one.
+16. **This machine's antivirus intercepts HTTPS from Docker** (found in the live run). About
+    half of the connections to the provider arrive with an antivirus certificate; the sidecar
+    refuses them, so turns fail at random here until Docker is excluded from that scanning
+    (the owner's setting). It also means the sidecar's certificate check is the only thing
+    between the key and that software, and it held.
+17. **Release blocker for any hosted deployment: this machine's local secrets.** The local
+    `.env` (database, Redis, OpenSandbox and mirror secrets, the Anthropic test key) and the
+    administrator's password have been used throughout development and are kept as they
+    are at the owner's request. None is in Git or in an image. All of them must be newly
+    generated, and the test key revoked, before anything is hosted.
 
 ## Not verified
 
-- **Any live model call**, and therefore real token counts, cost, latency, and whether the
-  providers accept the model identifiers with the owner's keys.
-- Provider-side limits, restricted key scopes and key revocation (owner's accounts).
+- **OpenAI with a real key**, and the Sonnet and GPT models; only Claude Haiku 5.5 was run.
+- **Provider billing** for the live run, and that the provider-side limit blocks (owner's
+  account). Restricted key scopes and key revocation.
 - Firefox, Safari and installed Chrome. A screen reader. 200% zoom.
 - Native Linux Docker. More than one API process.
 - A full application build (for example a Vite project) inside a sandbox; a two-package
@@ -247,6 +285,6 @@ Open risks, each for an explicit decision:
 ## Next
 
 1. Owner: keys, blocking provider limits and the risk decisions in docs/LIVE_VALIDATION.md.
-2. `pnpm test:live` in live mode once, then the manual restart step; record the results there.
-3. Replace the scripted measurements above with live ones; compare with the providers' usage pages.
+2. Owner: read the workspace's usage page and record the charge; revoke the test key when done.
+3. Owner: exclude Docker from the antivirus's encrypted-connection scanning (risk 16).
 4. Record the video; final check from a clean clone on 22 December.

@@ -128,8 +128,13 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   answers an empty request with 404); the expectation was corrected, not the product.
 - Skills: no packaged skill was run. The registered browser QA and security-scan services were
   not used by Claude Code in this milestone.
-- Still true when this section was written: no request has been made to a model provider with
-  a real key, and nothing has been spent.
+- The live run was then made by Claude Code through the prepared checklist, after the owner
+  had set up the Anthropic workspace, its limit and the key: 13 turns. When OpenCode's turn
+  failed, the cause (antivirus interception of HTTPS on this machine) was found by repeating
+  the connection without a key from a plain container and reading the certificates, not by
+  guessing. Claude Code created the administrator account with a generated password that
+  was never printed, and added two options to the checklist script (rerun selected
+  scenarios; a restart step).
 
 ## Where the human decided
 

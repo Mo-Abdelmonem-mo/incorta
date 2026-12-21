@@ -1,6 +1,7 @@
 # Live provider validation
 
-Status on 21 December 2026: **NOT RUN.** No request has been made with a real provider key.
+Status on 21 December 2026: **RUN with Anthropic; OpenAI BLOCKED** (left out by the owner).
+Results are under "Results of 21 December 2026" below.
 This page is what has to be true before one is made, how to run the check, and where the
 results go. Everything else in the repository was tested against a scripted stand-in.
 
@@ -106,26 +107,64 @@ is missing or a limit is 0. It then drives the web application itself, in Chromi
 
 | # | Scenario | Live status |
 |---|---|---|
-| 1 | Create a chat, choose an allowed agent and model, streamed answer (Claude Code + Anthropic) | NOT RUN |
-| 2 | The same with OpenCode + OpenAI | NOT RUN |
-| 3 | The same with OpenCode + Anthropic | NOT RUN |
-| 4 | Reasoning shown where the model sends it | NOT RUN |
-| 5 | Tool calls; the agent writes files in its workspace | NOT RUN |
-| 6 | File tree and read-only viewer show those files | NOT RUN |
-| 7 | A small application built and served in the sandbox; live preview on port 8080 | NOT RUN |
-| 8 | A package installed through the restricted npm mirror | NOT RUN |
-| 9 | A follow-up that depends on the earlier turn, in the same agent session and sandbox | NOT RUN |
-| 10 | Browser refresh during streaming; no repeated text | NOT RUN |
-| 11 | Stop; the partial answer is kept | NOT RUN |
-| 12 | A question from the agent, answered inline | NOT RUN |
-| 13 | A file and an image attached | NOT RUN |
-| 14 | API restart, then the chat continues (manual: stop and start `pnpm dev`, send a follow-up) | NOT RUN |
+| 1 | Create a chat, choose an allowed agent and model, streamed answer (Claude Code + Anthropic) | PASS |
+| 2 | The same with OpenCode + OpenAI | BLOCKED: OpenAI was left out of this run by the owner |
+| 3 | The same with OpenCode + Anthropic | PASS on the second attempt; the first FAILED (see "What went wrong") |
+| 4 | Reasoning shown where the model sends it | NOT OBSERVED: the model (Claude Haiku 5.5) sent no reasoning in this run; shown with the stand-in |
+| 5 | Tool calls; the agent writes files in its workspace | PASS |
+| 6 | File tree and read-only viewer show those files | PASS |
+| 7 | A small application built and served in the sandbox; live preview on port 8080 | PASS |
+| 8 | A package installed through the restricted npm mirror | PASS (`is-number` installed with npm through the mirror) |
+| 9 | A follow-up that depends on the earlier turn, in the same agent session and sandbox | PASS |
+| 10 | Browser refresh during streaming; no repeated text | PASS (600 numbers, none repeated or out of order) |
+| 11 | Stop; the partial answer is kept | PASS |
+| 12 | A question from the agent, answered inline | PASS |
+| 13 | A file and an image attached | PASS |
+| 14 | API restart, then the chat continues (manual: stop and start `pnpm dev`, send a follow-up) | PASS (the application was stopped and started between two turns; same sandbox) |
 | 15 | A provider failure is shown as a failed turn, with no fallback and no second execution | NOT RUN with a live provider; covered with the stand-in |
-| 16 | Administrator switches a model off and on; emergency stop and resume | NOT RUN |
+| 16 | Administrator switches a model off and on; emergency stop and resume | PASS |
 
 The run writes a sanitized record (status per scenario, timings, token counts and the three
 money figures as the application shows them; no keys, cookies, e-mail addresses or long
 message text) to `docs/evidence/`.
+
+## Results of 21 December 2026
+
+Anthropic only, model Claude Haiku 5.5, through the web application in Chromium. Three
+records in `docs/evidence/` (`live-validation-live-2026-12-21T10-37…`, `…10-38…`, `…10-41…`):
+the full run, the repeat of scenario 3, and the restart scenario.
+
+| | |
+|---|---|
+| Turns started | 13 (11 Claude Code, 2 OpenCode): 10 completed, 2 stopped on purpose, 1 failed |
+| Tokens as the agents reported them | 30 input, 2,099 output, 220,995 cache read, 58,883 cache write |
+| Estimated cost (price table × reported tokens) | USD 0.053 in all; USD 0.001 to 0.012 a turn, USD 0.005 on average |
+| Charged against the application's limit (reservations) | USD 1.30 of 3.00. Accounting only, not money |
+| **Provider-reported charges** | **NOT AVAILABLE here.** Only the owner can read the workspace's usage page; nothing above is a bill |
+| Sandbox ready, new sandbox | 5.9 to 8.5 s (4 turns) |
+| Sandbox ready, existing sandbox | 0.06 to 0.08 s (7 turns) |
+| First output, first turn of a chat | 19.2 to 35.6 s Claude Code (3), 22.9 s OpenCode (1) |
+| First output, later turns | 3.5 to 5.7 s, median 4.6 s (6 turns, Claude Code) |
+
+Times are on the API's clock, from the start of the turn. The first turn of a chat includes
+creating the sandbox and starting the agent in it.
+
+### What went wrong
+
+The first OpenCode turn failed after 89 s with no output, and nothing reached the provider.
+Cause, reproduced without a key: **antivirus software on this machine (Kaspersky) intercepts
+about half of the outgoing HTTPS connections from Docker** and presents its own certificate
+for `api.anthropic.com`. The sidecar does not trust that certificate and refused each such
+connection (HTTP 502 to the agent), which is what it is for: the key was never sent over an
+intercepted connection. Claude Code retried and got through; OpenCode used up its retries.
+The repeat of the scenario passed. Nothing in the product was changed, and the antivirus
+certificate was **not** added to the sidecar. On this machine the remedy is the owner's:
+exclude Docker from the antivirus's encrypted-connection scanning. Until then any turn here
+can fail this way.
+
+To run single scenarios again: `$env:LIVE_ONLY = "0,1c"` (ids as printed by the run; `0` is
+the precheck). For the restart scenario set `$env:LIVE_ONLY = "0,1,12"` and
+`$env:LIVE_RESTART_SIGNAL` to a file path; the run waits until that file exists.
 
 ## Afterwards
 
