@@ -4,8 +4,10 @@ Loaded by mitmproxy after OpenSandbox's own addon (OPENSANDBOX_EGRESS_MITMPROXY_
 each hook here runs once that addon has decided whether to inject. It marks an injected flow
 by storing the strings it redacts from response headers; this addon reads that list.
 
-1. The credential is blanked out of the response body as well. Upstream redacts response
-   headers only, so a provider that echoed the key in a body would hand it to the sandbox.
+1. The credential is blanked out of the response body as well, as it is and in the common
+   encodings of it (hex, Base64 at any alignment). Upstream redacts response headers only, so
+   a provider that echoed the key in a body would hand it to the sandbox. A key that comes
+   back altered in some other way, or only in part, is not recognised.
    The request asks for an uncompressed answer, and a compressed one is refused, because a
    compressed body cannot be searched and decoding it here would put a decompressor on the
    path that holds the key.
@@ -15,6 +17,7 @@ by storing the strings it redacts from response headers; this addon reads that l
 Anything unexpected ends the flow: a request that cannot be checked is not sent.
 """
 
+import base64
 import collections
 import logging
 import os
@@ -30,8 +33,27 @@ logger = logging.getLogger("incorta_guard")
 _recent = collections.deque()
 
 
+def _encodings(secret: bytes) -> set[bytes]:
+    """The secret and the forms an echo of it is likely to take.
+
+    Base64 of a text that contains the secret depends on where the secret starts, so each of
+    the three alignments is covered, without the characters that also encode a neighbour.
+    """
+    forms = {secret, secret.hex().encode(), secret.hex().upper().encode()}
+    for lead in range(3):
+        encoded = base64.b64encode(b"\0" * lead + secret).rstrip(b"=")
+        if (lead + len(secret)) % 3:
+            encoded = encoded[:-1]
+        core = encoded[(0, 2, 3)[lead]:]
+        forms.update({core, core.replace(b"+", b"-").replace(b"/", b"_")})
+    return {form for form in forms if len(form) >= 16}
+
+
 def _secrets(flow: http.HTTPFlow) -> list[bytes]:
-    values = {str(value).encode("utf-8") for value in flow.metadata.get(REDACTIONS_KEY, []) if value}
+    values: set[bytes] = set()
+    for value in flow.metadata.get(REDACTIONS_KEY, []):
+        if value:
+            values |= {str(value).encode("utf-8")} | _encodings(str(value).encode("utf-8"))
     return sorted(values, key=len, reverse=True)
 
 

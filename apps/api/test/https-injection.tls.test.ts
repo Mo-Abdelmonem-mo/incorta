@@ -9,7 +9,10 @@ import type { HarnessV1RequestTransformation } from '@ai-sdk/harness';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CredentialPolicy } from '../src/sandbox/credential-vault-mapping.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
+import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
+import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf } from './support/backend.js';
 import { sandboxes, sh } from './support/sandbox.js';
+import { REPLY, ScriptedProvider } from './support/scripted-provider.js';
 
 /**
  * Credential injection over HTTPS, against a local fixture instead of a provider.
@@ -165,5 +168,61 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     server.setSecureContext({ key: await material('trusted-key.pem'), cert: await material('trusted-cert.pem') });
     expect(await request('POST', '/v1/messages', PLACEHOLDER)).toMatch(/^status 200/);
     expect(seen.at(-1)?.credential).toBe(CANARY);
+  });
+
+  /**
+   * The closest an offline test gets to a live turn: the real agent CLIs, over HTTPS on port
+   * 443, through the intercepting sidecar, exactly as they will reach a provider. It shows that
+   * each CLI trusts the sidecar, which requests it makes, and that the credential is attached
+   * to the model request and to nothing else.
+   */
+  describe('the real agent CLIs over HTTPS', () => {
+    const keys = { anthropic: `canary-https-anthropic-${crypto.randomUUID()}`, openai: `canary-https-openai-${crypto.randomUUID()}` };
+    const provider = new ScriptedProvider();
+    let api: TestApi;
+    let user: TestUser;
+    const chatIds: string[] = [];
+
+    beforeAll(async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      await provider.start({ key: await material('trusted-key.pem'), cert: await material('trusted-cert.pem') });
+      const config = testConfig({ ANTHROPIC_API_KEY: keys.anthropic, OPENAI_API_KEY: keys.openai, OPENAI_SPEND_LIMIT_USD: '5' });
+      await resetTestData(config);
+      const origin = `https://${HOST}`;
+      api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { mode: 'stand-in', origins: { anthropic: origin, openai: origin } }));
+      user = await TestUser.signIn(api.url);
+    });
+
+    afterAll(async () => {
+      for (const chatId of chatIds) await user.request('DELETE', `/chats/${chatId}`);
+      await api.close();
+      await provider.stop();
+      // The outer cleanup closes this server again; give it something to close.
+      await new Promise<void>((resolve) => server.listen(443, '0.0.0.0', resolve));
+    });
+
+    it.each([
+      ['claude-code', 'claude-haiku-5-5', 'anthropic', '/v1/messages'],
+      ['opencode', 'gpt-5.4-mini', 'openai', '/v1/responses'],
+      ['opencode', 'claude-haiku-5-5', 'anthropic', '/v1/messages'],
+    ] as const)('%s with %s completes a turn and sends the credential only on the model request', async (agentId, modelId, providerId, modelPath) => {
+      const from = provider.requests.length;
+      const chat = await user.createChat(agentId, modelId);
+      chatIds.push(chat.id);
+      const chunks = await readStream(await user.send(chat.id, 'Say hello.'));
+      expect(textOf(chunks)).toBe(REPLY);
+
+      const made = provider.requests.slice(from);
+      // Evidence for the broker rules: every distinct request the CLI made to the provider's address.
+      console.log(`${agentId} + ${modelId}:`, [...new Set(made.map((r) => `${r.upgrade ? 'UPGRADE ' : ''}${r.method} ${r.path}${r.query === '' ? '' : `?${r.query}`}`))].join(' | '));
+      const credential = providerId === 'anthropic' ? keys.anthropic : `Bearer ${keys.openai}`;
+      const model = made.filter((r) => r.method === 'POST' && r.path === modelPath);
+      expect(model.length).toBeGreaterThan(0);
+      expect(model.every((r) => r.credential === credential)).toBe(true);
+      // Nothing else carried it, and nothing tried a transport the broker does not cover.
+      expect(made.filter((r) => !(r.method === 'POST' && r.path === modelPath)).some((r) => r.credential?.includes('canary') === true)).toBe(false);
+      expect(made.some((r) => r.upgrade)).toBe(false);
+    });
   });
 });

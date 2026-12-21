@@ -137,6 +137,19 @@ describe('credential containment with synthetic credentials', () => {
       expect(output).not.toContain(ANTHROPIC_CANARY);
       expect(output).toContain(`Incorrect API key provided: ${'*'.repeat(ANTHROPIC_CANARY.length)}`);
     }
+    // Hex and Base64 forms of it are blanked as well, wherever in the encoded text it starts.
+    const encoded = await send(anthropic, 'POST', '/v1/messages?echo=encoded', 'x-api-key', anthropicPlaceholder);
+    const hex = Buffer.from(ANTHROPIC_CANARY).toString('hex');
+    const base64 = Buffer.from(ANTHROPIC_CANARY).toString('base64').replace(/=+$/, '');
+    expect(encoded.output).toContain('Incorrect API key provided: ');
+    expect(encoded.output.toLowerCase()).not.toContain(hex.slice(0, 24));
+    expect(encoded.output).not.toContain(base64.slice(0, 16));
+    for (const lead of ['x', 'xy']) {
+      // Past the first four characters, which also encode the bytes in front of the key.
+      const inside = Buffer.from(`${lead}${ANTHROPIC_CANARY}`).toString('base64').slice(4, 24);
+      expect(encoded.output).not.toContain(inside);
+      expect(encoded.output).not.toContain(inside.replaceAll('+', '-').replaceAll('/', '_'));
+    }
     // A request without the credential is left alone, compressed or not.
     const plain = await send(unbrokered, 'POST', '/v1/messages?echo=gzip', 'x-api-key', 'not-a-placeholder');
     expect(plain.output).toContain('Incorrect API key provided: not-a-placeholder');

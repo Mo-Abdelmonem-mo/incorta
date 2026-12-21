@@ -1,6 +1,6 @@
 # The pinned OpenSandbox egress sidecar, hardened where it holds the provider credential.
 #
-# Three changes on top of the upstream image; nothing upstream is edited:
+# Four changes on top of the upstream image; nothing upstream is edited:
 #
 # 1. Brotli and h11 move to fixed releases. Upstream ships Brotli 1.1.0 (GHSA-9v8h-qqgm-4m35,
 #    known to be exploited) and h11 0.14.0 (GHSA-vqfr-h8mv-ghfj), because mitmproxy 11.0.2
@@ -8,7 +8,8 @@
 # 2. Debugging tools the sidecar never runs are removed: curl and its library, the DNS tools,
 #    a packet sniffer, a tracer, sudo and similar. They carry most of the image's Critical
 #    scanner matches and are of use only to someone who got into the container.
-# 3. incorta_guard.py is loaded after the upstream addon (see that file).
+# 3. The remaining Debian packages are upgraded to what Debian 12 currently offers.
+# 4. incorta_guard.py is loaded after the upstream addon (see that file).
 #
 # Remove a change when an OpenSandbox release makes it unnecessary.
 FROM opensandbox/egress:release-1.3.1@sha256:848590c0e39639f6054337834b200bbc610e3cb3a0769bad5faf978b2956c9dd
@@ -24,6 +25,15 @@ RUN SUDO_FORCE_REMOVE=yes apt-get purge -y curl libcurl4 dnsutils bind9-dnsutils
  && apt-get autoremove -y --purge \
  && rm -rf /var/lib/apt/lists/* \
  && ! command -v curl && ! command -v sudo && command -v pkill && command -v nft && command -v iptables
+# Debian's pending fixes for what stays (glibc, expat, zlib, util-linux, PAM and others). This
+# step follows the package archive of the day, so two builds can differ; the checks keep a
+# build from succeeding with a sidecar that cannot start.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* \
+ && python3 -c "import mitmproxy, brotli, h11; assert (brotli.__version__, h11.__version__) == ('1.2.1', '0.16.0')" \
+ && mitmdump --version && nft --version && command -v pkill && command -v iptables
 # Read by mitmdump, which runs as its own unprivileged user.
 COPY --chmod=0444 incorta_guard.py /opt/incorta_guard.py
 RUN python3 -c "import ast; ast.parse(open('/opt/incorta_guard.py').read())"
