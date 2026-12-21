@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { dumpTestRedis, readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
 import { countInSandbox, credentialRules, infrastructureLogs, sandboxes } from './support/sandbox.js';
-import { ASK, REPLY, ScriptedProvider, SLOW, STAND_IN_ORIGIN } from './support/scripted-provider.js';
+import { ASK, REPLY, ScriptedProvider, SLOW, STAND_INS } from './support/scripted-provider.js';
 
 /**
  * The real API, the real harness and the real agent CLIs in real sandboxes. Only the model
@@ -28,7 +28,7 @@ describe('agent turns through the harness, with a scripted provider', () => {
     OPENAI_SPEND_LIMIT_USD: '5',
   });
   const provider = new ScriptedProvider();
-  const newRunner = () => new HarnessAgentRunner(sandboxes, config, { anthropic: { origin: STAND_IN_ORIGIN }, openai: { origin: STAND_IN_ORIGIN } });
+  const newRunner = () => new HarnessAgentRunner(sandboxes, config, STAND_INS);
   let api: TestApi;
   let user: TestUser;
   const chatIds: string[] = [];

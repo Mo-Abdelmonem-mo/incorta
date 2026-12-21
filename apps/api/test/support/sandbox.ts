@@ -1,16 +1,39 @@
 import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ConnectionConfig, Sandbox, SandboxApiException } from '@alibaba-group/opensandbox';
 import { loadAppConfig } from '../../src/config/app-config.js';
 import type { OpenSandboxSession } from '../../src/sandbox/opensandbox-session.js';
-import { OpenSandboxService } from '../../src/sandbox/opensandbox.service.js';
-
-process.loadEnvFile(fileURLToPath(new URL('../../../../.env', import.meta.url)));
+import { OpenSandboxService, type SandboxAccess } from '../../src/sandbox/opensandbox.service.js';
+import './env.js';
 
 const config = loadAppConfig();
 
-export const sandboxes = new OpenSandboxService(config);
+/** The one name a test sandbox may be allowed to reach: this machine, where the stand-ins listen. */
+export const TEST_DESTINATION = 'host.docker.internal';
+
+/**
+ * The sandbox service every test uses. It refuses to open a sandbox towards anything but this
+ * machine, so a test that is wired wrongly fails here instead of reaching a provider: egress is
+ * denied by default, and no test can widen it past the local stand-in.
+ */
+class TestSandboxes extends OpenSandboxService {
+  override create(access: SandboxAccess, abortSignal?: AbortSignal): Promise<OpenSandboxSession> {
+    return Promise.resolve().then(() => super.create(localOnly(access), abortSignal));
+  }
+
+  override resume(sandboxId: string, access: SandboxAccess): Promise<OpenSandboxSession> {
+    return Promise.resolve().then(() => super.resume(sandboxId, localOnly(access)));
+  }
+}
+
+function localOnly(access: SandboxAccess): SandboxAccess {
+  const hosts = [...access.allowedHosts, ...(access.credentialPolicy === undefined ? [] : [access.credentialPolicy.host])];
+  const foreign = hosts.filter((host) => host !== TEST_DESTINATION);
+  if (foreign.length > 0) throw new Error(`A test sandbox may only reach ${TEST_DESTINATION}; refused: ${foreign.join(', ')}.`);
+  return access;
+}
+
+export const sandboxes: OpenSandboxService = new TestSandboxes(config);
 
 /** Names of the credential rules stored for a sandbox, read through the trusted management API. */
 export async function credentialRules(

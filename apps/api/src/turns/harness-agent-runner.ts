@@ -1,22 +1,15 @@
 import { type HarnessAgentResumeSessionState, HarnessAgent } from '@ai-sdk/harness/agent';
 import { createClaudeCode } from '@ai-sdk/harness-claude-code';
 import { createOpenCode } from '@ai-sdk/harness-opencode';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
 import { toUIMessageStream, type LanguageModelUsage } from 'ai';
-import type { AgentSelection, ProviderId, TokenUsage } from '../agents/catalog.js';
+import type { AgentSelection, TokenUsage } from '../agents/catalog.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
-import type { CredentialPolicy } from '../sandbox/credential-vault-mapping.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { OpenSandboxService, PREVIEW_PORT, type SandboxAccess } from '../sandbox/opensandbox.service.js';
 import type { AgentRunner, AgentTurnOutcome, AgentTurnRequest, PendingQuestion } from './agent-runner.js';
-
-/**
- * Test-only: sends a provider's traffic to a local stand-in over plain HTTP instead of to the
- * provider. Never provided in the application module.
- */
-export const PROVIDER_STAND_INS = Symbol('PROVIDER_STAND_INS');
-export type ProviderStandIns = Partial<Record<ProviderId, { origin: string }>>;
+import { PROVIDER_DESTINATIONS, type ProviderDestinations, resolveDestination } from './provider-destination.js';
 
 const QUESTIONS_TOOL = 'askUserQuestions';
 /** Where a message's attachments are placed inside the workspace. */
@@ -65,13 +58,14 @@ export class HarnessAgentRunner implements AgentRunner {
   constructor(
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
-    @Optional() @Inject(PROVIDER_STAND_INS) private readonly standIns: ProviderStandIns = {},
+    @Inject(PROVIDER_DESTINATIONS) private readonly destinations: ProviderDestinations,
   ) {}
 
   async run(request: AgentTurnRequest): Promise<AgentTurnOutcome> {
     const { selection, abortSignal } = request;
-    const standIn = this.standIns[selection.provider.id]?.origin;
-    const access = this.access(selection, standIn);
+    // Decided before anything exists that could make a request.
+    const { standIn, credentialPolicy } = resolveDestination(this.destinations, selection.provider, request.apiKey);
+    const access: SandboxAccess = { allowedHosts: [credentialPolicy.host], credentialPolicy };
 
     const { sandbox, resumed } = await this.openSandbox(request, access);
     request.onSandboxReady(!resumed);
@@ -199,14 +193,6 @@ export class HarnessAgentRunner implements AgentRunner {
       throw error;
     }
     return { sandbox, resumed: false };
-  }
-
-  private access(selection: AgentSelection, standIn: string | undefined): SandboxAccess {
-    const credentialPolicy: CredentialPolicy =
-      standIn === undefined
-        ? { ...selection.provider.broker, scheme: 'https' }
-        : { ...selection.provider.broker, host: new URL(standIn).hostname, scheme: 'http' };
-    return { allowedHosts: [credentialPolicy.host], credentialPolicy };
   }
 
   /**

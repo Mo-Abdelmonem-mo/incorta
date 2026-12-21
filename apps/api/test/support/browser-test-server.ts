@@ -3,7 +3,7 @@ import { Database } from '../../src/database/database.js';
 import { HarnessAgentRunner } from '../../src/turns/harness-agent-runner.js';
 import { resetTestData, startApi, testConfig } from './backend.js';
 import { sandboxes } from './sandbox.js';
-import { ScriptedProvider, STAND_IN_ORIGIN } from './scripted-provider.js';
+import { ScriptedProvider, STAND_INS } from './scripted-provider.js';
 
 /**
  * The API that the browser tests drive: the real application, harness, Claude Code CLI and
@@ -47,7 +47,7 @@ try {
 } finally {
   await accounts.close();
 }
-const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { anthropic: { origin: STAND_IN_ORIGIN } }), port);
+const api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS), port);
 console.log(`Browser-test API listening on ${api.url}`);
 
 let stopping = false;

@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { UIMessageChunk } from 'ai';
@@ -9,19 +8,13 @@ import { configureHttp } from '../../src/app-setup.js';
 import { APP_CONFIG, type AppConfig, loadAppConfig } from '../../src/config/app-config.js';
 import { Database } from '../../src/database/database.js';
 import { AGENT_RUNNER, type AgentRunner } from '../../src/turns/agent-runner.js';
-
-const envFile = fileURLToPath(new URL('../../../../.env', import.meta.url));
-try {
-  process.loadEnvFile(envFile);
-} catch {
-  // CI provides the variables directly.
-}
+import './env.js';
 
 /** Tests never touch the development database or its Redis keys. */
 const TEST_DATABASE = 'incorta_test';
 const TEST_REDIS_PREFIX = 'incorta-test:';
 
-/** A synthetic credential: tests must be able to prove it never leaves the backend. */
+/** A synthetic credential: tests must be able to prove it never leaves the backend. The prefix marks it as one. */
 export const TEST_API_KEY = 'canary-backend-test-key-0123456789';
 
 export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfig {

@@ -12,7 +12,7 @@ import {
   BUILD_SERVER,
   BUILD_THINKING,
   ScriptedProvider,
-  STAND_IN_ORIGIN,
+  STAND_INS,
 } from './support/scripted-provider.js';
 
 /**
@@ -60,7 +60,7 @@ describe('Claude Code reasoning and tool calls through the harness, with a scrip
   beforeAll(async () => {
     await provider.start();
     await resetTestData(config);
-    api = await startApi(config, new HarnessAgentRunner(sandboxes, config, { anthropic: { origin: STAND_IN_ORIGIN } }));
+    api = await startApi(config, new HarnessAgentRunner(sandboxes, config, STAND_INS));
     user = await TestUser.signIn(api.url);
   });
 

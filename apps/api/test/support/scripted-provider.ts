@@ -1,5 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 
 /**
  * A local stand-in for the Anthropic and OpenAI APIs. It answers with fixed, scripted model
@@ -10,10 +11,16 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
  */
 export const STAND_IN_HOST = 'host.docker.internal';
 export const STAND_IN_ORIGIN = `http://${STAND_IN_HOST}`;
+/** Both providers answered by this stand-in. Tests pass this, or part of it, to the agent runner. */
+export const STAND_INS = { mode: 'stand-in', origins: { anthropic: STAND_IN_ORIGIN, openai: STAND_IN_ORIGIN } } as const;
 
 export interface RecordedRequest {
   method: string;
   path: string;
+  /** The query string, without the question mark. */
+  query: string;
+  /** True for an attempt to open a WebSocket, which is refused. */
+  upgrade: boolean;
   /** Value of the credential header as it arrived. */
   credential: string | undefined;
   model: string | undefined;
@@ -155,10 +162,20 @@ async function writeEvents(response: ServerResponse, events: string[], delayMs: 
 
 /**
  * Answers with the credential it was sent inside the body, the way a careless provider error
- * might: whole, split across two writes, or compressed.
+ * might: whole, split across two writes, compressed, or encoded.
  */
 async function echoInBody(response: ServerResponse, credential: string, mode: string): Promise<void> {
-  const body = JSON.stringify({ error: { message: `Incorrect API key provided: ${credential}` } });
+  const encode = (text: string, encoding: BufferEncoding): string => Buffer.from(text).toString(encoding);
+  const shown =
+    mode === 'encoded'
+      ? [
+          encode(credential, 'hex'),
+          encode(credential, 'hex').toUpperCase(),
+          // Base64 looks different at each of the three positions a secret can start at.
+          ...['', 'x', 'xy'].flatMap((lead) => [encode(`${lead}${credential} and more`, 'base64'), encode(`${lead}${credential}`, 'base64url')]),
+        ].join(' ')
+      : credential;
+  const body = JSON.stringify({ error: { message: `Incorrect API key provided: ${shown}` } });
   if (mode === 'gzip') {
     response.writeHead(401, { 'content-type': 'application/json', 'content-encoding': 'gzip' }).end(gzipSync(body));
   } else if (mode === 'split') {
@@ -176,12 +193,20 @@ export class ScriptedProvider {
   readonly requests: RecordedRequest[] = [];
   private server: Server | undefined;
 
-  async start(): Promise<void> {
-    const server = createServer((request, response) => void this.handle(request, response));
+  /** Listens on port 80, or on 443 with the given certificate: the same two ports the broker acts on. */
+  async start(tls?: { key: Buffer; cert: Buffer }): Promise<void> {
+    const listener = (request: IncomingMessage, response: ServerResponse): void => void this.handle(request, response);
+    const server: Server = tls === undefined ? createServer(listener) : createTlsServer(tls, listener);
+    // No model endpoint here speaks WebSocket. An attempt is recorded, so a test can tell.
+    server.on('upgrade', (request, socket) => {
+      const [path = '', query = ''] = (request.url ?? '').split('?');
+      this.requests.push({ method: request.method ?? '', path, query, upgrade: true, credential: undefined, model: undefined, messages: 0, body: '' });
+      socket.destroy();
+    });
     this.server = server;
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(80, '0.0.0.0', resolve);
+      server.listen(tls === undefined ? 80 : 443, '0.0.0.0', resolve);
     });
   }
 
@@ -208,13 +233,15 @@ export class ScriptedProvider {
     } catch {
       // Not a JSON request; recorded as is.
     }
-    const path = (request.url ?? '').split('?')[0] ?? '';
+    const [path = '', query = ''] = (request.url ?? '').split('?');
     const header = request.headers['x-api-key'] ?? request.headers.authorization;
     const model = typeof json.model === 'string' ? json.model : undefined;
     const conversation = Array.isArray(json.messages) ? json.messages : Array.isArray(json.input) ? json.input : [];
     this.requests.push({
       method: request.method ?? '',
       path,
+      query,
+      upgrade: false,
       credential: typeof header === 'string' ? header : undefined,
       model,
       messages: conversation.length,

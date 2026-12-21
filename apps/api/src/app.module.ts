@@ -15,6 +15,7 @@ import { OpenSandboxService } from './sandbox/opensandbox.service.js';
 import { SettingsService } from './settings/settings.service.js';
 import { AGENT_RUNNER } from './turns/agent-runner.js';
 import { HarnessAgentRunner } from './turns/harness-agent-runner.js';
+import { PROVIDER_DESTINATIONS, type ProviderDestinations } from './turns/provider-destination.js';
 import { TurnEvents } from './turns/turn-events.js';
 import { TurnsController } from './turns/turns.controller.js';
 import { TurnsService } from './turns/turns.service.js';
@@ -42,6 +43,8 @@ import { WorkspaceService } from './workspace/workspace.service.js';
     TurnsService,
     WorkspaceService,
     AttachmentsService,
+    // The application always talks to the providers themselves. Only tests name stand-ins.
+    { provide: PROVIDER_DESTINATIONS, useValue: { mode: 'live' } satisfies ProviderDestinations },
     HarnessAgentRunner,
     { provide: AGENT_RUNNER, useExisting: HarnessAgentRunner },
   ],
