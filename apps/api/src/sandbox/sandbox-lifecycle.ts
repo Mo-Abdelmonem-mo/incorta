@@ -5,7 +5,7 @@ import { ApiError } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
 import { OpenSandboxService } from './opensandbox.service.js';
-import { SnapshotStore } from './snapshot-store.js';
+import { SnapshotStore, SnapshotStoreError } from './snapshot-store.js';
 import { ARCHIVE_FORMAT, type ArchiveProblem, exportWorkspace, inspectArchive, WorkspaceArchiveError } from './workspace-archive.js';
 
 const SWEEP_MS = 60_000;
@@ -14,7 +14,22 @@ const STOPS_PER_SWEEP = 3;
 /** Saved workspaces kept per chat: the newest, and the one before it in case the newest cannot be read. */
 const SNAPSHOTS_KEPT = 2;
 const TOUCH_EVERY_MS = 30_000;
+/** Queued removals tried per sweep. */
+const REMOVALS_PER_SWEEP = 50;
+/** Removals that may fail in one pass before it gives up: the store is probably not answering, and each one can wait for its timeout. */
+const FAILURES_PER_PASS = 10;
+/** How long a removal that failed is left alone, so that the ones queued after it get their turn. */
+const REMOVAL_RETRY_MS = 600_000;
+/** How often the store is searched for objects that no record knows of. */
+const RECONCILE_MS = 3_600_000;
+/** Keys looked at in one such search; a larger store is gone through over several sweeps. */
+const RECONCILE_KEYS = 5_000;
+/** An object younger than this is never removed as unknown: it may be a save that has not been recorded yet. */
+const ORPHAN_AGE_MS = 3_600_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The keys `storeVerified` makes, and nothing else: chat, version and hash. */
+const SNAPSHOT_KEY = /^chats\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(\d{1,10})-[0-9a-f]{64}\.tgz$/;
+const SNAPSHOT_PREFIX = 'chats/';
 const ACTIVE = `('running', 'awaiting_answer')`;
 
 export type SnapshotReason = 'admin' | 'idle' | 'manual';
@@ -59,6 +74,14 @@ export interface LifecycleStatus {
 
 const isGone = (error: unknown): boolean => error instanceof SandboxApiException && error.statusCode === 404;
 
+/** A stored object as a log line may name it: by chat and version, and by nothing else. */
+const describeKey = (key: string): string => {
+  const match = SNAPSHOT_KEY.exec(key);
+  return match === null ? 'a stored object' : `saved workspace ${match[2] ?? ''} of chat ${match[1] ?? ''}`;
+};
+/** The name of a failure, never its message: a message can quote a request. */
+const failureName = (error: unknown): string => (error instanceof SnapshotStoreError ? error.message : error instanceof Error ? error.name : 'unknown error');
+
 /**
  * What happens to a chat's sandbox when nobody is using it, and how its files come back.
  *
@@ -72,7 +95,15 @@ const isGone = (error: unknown): boolean => error instanceof SandboxApiException
  * one of them always sees the other. Saved workspaces hold `/workspace` only: no credential is
  * ever in a sandbox, and the agent's own session is not saved (a new session is started).
  *
- * This assumes a single API process, like the turn lifecycle.
+ * Stored copies are removed in three ways, all of them here. A copy whose record is deleted (an
+ * older version, a discarded workspace, a deleted chat) is queued by a database trigger and
+ * removed by the sweep, which runs whenever object storage is configured, with or without idle
+ * stops. A copy that was stored but never recorded, because the process died between the two,
+ * is found by a search of the store that runs after a start and then about once an hour.
+ *
+ * This assumes a single API process, like the turn lifecycle, and that the bucket's `chats/`
+ * keys belong to this deployment's database alone: the search removes what that database has no
+ * record of.
  */
 @Injectable()
 export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -81,6 +112,15 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
   private sweeping: Promise<void> | undefined;
   private stopping = false;
   private readonly touched = new Map<string, number>();
+  /** Queued removals that failed, and when each may be tried again. Lost on a restart, which only means an earlier retry. */
+  private readonly deferred = new Map<string, number>();
+  /** Keys being stored right now: written, or about to be, and not recorded yet. */
+  private readonly saving = new Set<string>();
+  private reconcileAt = 0;
+  private reconcileAfter: string | undefined;
+  /** Tests shorten these. */
+  removalRetryMs = REMOVAL_RETRY_MS;
+  orphanAgeMs = ORPHAN_AGE_MS;
 
   constructor(
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
@@ -97,7 +137,8 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
   async onApplicationBootstrap(): Promise<void> {
     // A save that was cut short by a restart changed nothing: the sandbox is still there.
     await this.database.query(`update chats set sandbox_state = case when sandbox_id is null then 'none' else 'running' end where sandbox_state = 'saving'`);
-    if (!this.store.configured || this.config.sandbox.idleStopSeconds === 0) return;
+    // Also with idle stops turned off: the sweep is what removes stored copies nothing refers to.
+    if (!this.store.configured) return;
     this.timer = setInterval(() => void this.sweep(), SWEEP_MS);
     this.timer.unref();
   }
@@ -117,7 +158,11 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
     void this.database.query('update chats set sandbox_used_at = now() where id = $1 and sandbox_id is not null', [chatId]).catch(() => undefined);
   }
 
-  /** One pass: removes stored objects nothing refers to any more, then stops sandboxes that have been idle too long. */
+  /**
+   * One pass: removes stored objects nothing refers to any more, then stops sandboxes that have
+   * been idle too long. Each part fails on its own, so a store that does not answer delays only
+   * what needs it.
+   */
   sweep(): Promise<void> {
     this.sweeping ??= this.sweepOnce()
       .catch((error: unknown) => {
@@ -131,13 +176,21 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
 
   private async sweepOnce(): Promise<void> {
     if (!this.store.configured || this.stopping) return;
-    const removals = await this.database.query<{ key: string }>('select object_key as key from snapshot_removals order by created_at limit 50');
-    for (const { key } of removals.rows) {
-      await this.store.delete(key);
-      await this.database.query('delete from snapshot_removals where object_key = $1', [key]);
+    await this.drainRemovals().catch((error: unknown) => {
+      this.logger.warn(`Queued removals of saved workspaces could not be read: ${failureName(error)}`);
+    });
+    if (Date.now() >= this.reconcileAt) {
+      this.reconcileAt = Date.now() + RECONCILE_MS;
+      await this.reconcile().catch((error: unknown) => {
+        this.logger.warn(`The search for unrecorded saved workspaces failed: ${failureName(error)}`);
+      });
+      // More keys than one search looks at: the next sweep goes on from where this one stopped.
+      if (this.reconcileAfter !== undefined) this.reconcileAt = 0;
     }
     const idleSeconds = this.config.sandbox.idleStopSeconds;
-    if (idleSeconds === 0) return;
+    // Shutdown can begin during the parts above.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (idleSeconds === 0 || this.stopping) return;
     const idle = await this.database.query<{ id: string }>(
       `select id from chats
        where sandbox_id is not null and sandbox_state = 'running'
@@ -153,6 +206,75 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
       // A failure is recorded on the chat and tried again on a later pass; the sandbox stays.
       await this.stop(id, 'idle').catch(() => undefined);
     }
+  }
+
+  /**
+   * Removes the stored objects that are queued for removal. Every key is handled on its own: one
+   * that cannot be removed stays queued, is named in the log by chat and version, and is left
+   * out of the following passes for a while, so it cannot keep the keys queued after it waiting.
+   */
+  private async drainRemovals(): Promise<void> {
+    const now = Date.now();
+    for (const [key, retryAt] of this.deferred) if (retryAt <= now) this.deferred.delete(key);
+    const removals = await this.database.query<{ key: string }>(
+      'select object_key as key from snapshot_removals where not (object_key = any($1::text[])) order by created_at limit $2',
+      [[...this.deferred.keys()], REMOVALS_PER_SWEEP],
+    );
+    let failures = 0;
+    for (const { key } of removals.rows) {
+      if (this.stopping || failures >= FAILURES_PER_PASS) return;
+      try {
+        // A discarded workspace starts again at version 1, so a save can have recorded this very key since it was queued.
+        const recorded = await this.database.query('select 1 from workspace_snapshots where object_key = $1', [key]);
+        // No await between this check and the request: a save marks its key before it stores anything.
+        if (this.saving.has(key)) continue;
+        if ((recorded.rowCount ?? 0) === 0) await this.store.delete(key);
+        await this.database.query('delete from snapshot_removals where object_key = $1', [key]);
+      } catch (error) {
+        failures += 1;
+        this.deferred.set(key, Date.now() + this.removalRetryMs);
+        this.logger.warn(`The ${describeKey(key)} could not be removed from object storage (${failureName(error)}). It stays queued.`);
+      }
+    }
+  }
+
+  /**
+   * Removes stored objects that no record knows of: what a save leaves behind when the process
+   * dies after storing and before recording. Only keys of the form a save makes are considered,
+   * only when they are older than `minAgeMs` by the store's own clock, and only when neither a
+   * record nor a save in progress has them. Anything else under the prefix is left alone.
+   * Returns how many were removed.
+   */
+  async reconcile(minAgeMs: number = this.orphanAgeMs): Promise<number> {
+    if (!this.store.configured) return 0;
+    const { objects, truncated } = await this.store.list(SNAPSHOT_PREFIX, {
+      limit: RECONCILE_KEYS,
+      ...(this.reconcileAfter === undefined ? {} : { after: this.reconcileAfter }),
+    });
+    this.reconcileAfter = truncated ? objects.at(-1)?.key : undefined;
+    const cutoff = Date.now() - minAgeMs;
+    const old = objects.flatMap(({ key, lastModified }) => (SNAPSHOT_KEY.test(key) && lastModified !== undefined && lastModified.getTime() <= cutoff ? [key] : []));
+    if (old.length === 0) return 0;
+    const recorded = await this.database.query<{ key: string }>('select object_key as key from workspace_snapshots where object_key = any($1::text[])', [old]);
+    const known = new Set(recorded.rows.map((row) => row.key));
+    let removed = 0;
+    let failures = 0;
+    for (const key of old) {
+      if (this.stopping || failures >= FAILURES_PER_PASS) break;
+      if (known.has(key)) continue;
+      try {
+        // Asked again for this key alone: a save that failed and was repeated writes the same key.
+        const again = await this.database.query('select 1 from workspace_snapshots where object_key = $1', [key]);
+        if ((again.rowCount ?? 0) > 0 || this.saving.has(key)) continue;
+        await this.store.delete(key);
+        removed += 1;
+        this.logger.warn(`Removed the ${describeKey(key)} from object storage: it was stored and never recorded.`);
+      } catch (error) {
+        failures += 1;
+        this.logger.warn(`The unrecorded ${describeKey(key)} could not be removed from object storage (${failureName(error)}).`);
+      }
+    }
+    return removed;
   }
 
   /** Saves the chat's workspace and keeps the sandbox running. */
@@ -235,24 +357,40 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
   ): Promise<SnapshotInfo> {
     const latest = await this.database.query<{ version: number }>('select coalesce(max(version), 0) as version from workspace_snapshots where chat_id = $1', [chatId]);
     const version = (latest.rows[0]?.version ?? 0) + 1;
-    const key = `chats/${chatId}/${version}-${summary.sha256}.tgz`;
-    await this.store.put(key, archive);
-    const stored = await this.store.get(key);
-    if (stored === undefined || createHash('sha256').update(stored).digest('hex') !== summary.sha256) {
-      await this.store.delete(key).catch(() => undefined);
-      throw new WorkspaceArchiveError('integrity_mismatch');
+    const key = `${SNAPSHOT_PREFIX}${chatId}/${version}-${summary.sha256}.tgz`;
+    // From before the object exists until it is recorded, the removal passes leave this key alone.
+    this.saving.add(key);
+    let inserted;
+    try {
+      await this.store.put(key, archive);
+      const stored = await this.store.get(key);
+      if (stored === undefined || createHash('sha256').update(stored).digest('hex') !== summary.sha256) {
+        await this.store.delete(key).catch(() => undefined);
+        throw new WorkspaceArchiveError('integrity_mismatch');
+      }
+      // If the process dies here, the object is in no table: `reconcile` finds it later.
+      inserted = await this.database.query<{ createdAt: Date }>(
+        `insert into workspace_snapshots (chat_id, owner_id, version, object_key, sha256, bytes, entries, format, image, reason)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning created_at as "createdAt"`,
+        [chatId, ownerId, version, key, summary.sha256, archive.byteLength, summary.entries, ARCHIVE_FORMAT, this.config.sandbox.image, reason],
+      );
+    } finally {
+      this.saving.delete(key);
     }
-    const inserted = await this.database.query<{ createdAt: Date }>(
-      `insert into workspace_snapshots (chat_id, owner_id, version, object_key, sha256, bytes, entries, format, image, reason)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning created_at as "createdAt"`,
-      [chatId, ownerId, version, key, summary.sha256, archive.byteLength, summary.entries, ARCHIVE_FORMAT, this.config.sandbox.image, reason],
-    );
     // Older copies go only now that a newer one is recorded; the trigger queues their objects for removal.
     await this.database.query('delete from workspace_snapshots where chat_id = $1 and version <= $2', [chatId, version - SNAPSHOTS_KEPT]);
     return { version, bytes: archive.byteLength, entries: summary.entries, createdAt: (inserted.rows[0]?.createdAt ?? new Date()).toISOString() };
   }
 
-  /** Removes the chat's sandbox without saving. A workspace saved earlier is kept. */
+  /**
+   * Removes the chat's sandbox without saving: the administrator's "delete sandbox".
+   *
+   * Deleted: the sandbox itself, with whatever is in its workspace that was not saved, and the
+   * chat's agent session. Not deleted: the chat, its messages, and every workspace saved
+   * earlier, both the records and the stored objects. The chat's next turn starts from the
+   * newest of those. Saved workspaces go only when their owner discards them (`discardSaved`),
+   * when the chat is deleted, or when newer versions replace them.
+   */
   async remove(chatId: string): Promise<void> {
     if (!UUID.test(chatId)) throw new ApiError(404, 'chat_not_found', 'Chat not found.');
     const { sandboxId } = await this.claim(chatId);

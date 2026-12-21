@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createSocket, type Socket } from 'node:dgram';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -69,6 +70,31 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
         `.then(async r=>console.log('status', r.status, r.headers.get('x-echo'), await r.text()),e=>console.log('failed', e.cause?.code ?? e.message))"`,
     );
 
+  /** The same, with any headers and connection options. Nothing here is interpreted by a shell. */
+  const send = (options: { method?: string; path?: string; headers: Record<string, string>; servername?: string }): Promise<string> => {
+    const encoded = Buffer.from(JSON.stringify({ host: HOST, servername: HOST, method: 'POST', path: '/v1/messages', ...options })).toString('base64');
+    return sh(
+      sandbox,
+      `node -e "const r=require('https').request(JSON.parse(Buffer.from('${encoded}','base64')),s=>{s.resume();console.log('status',s.statusCode)});r.on('error',e=>console.log('failed',e.code??e.message));r.end()"`,
+    );
+  };
+
+  /** A POST to the model path over HTTP/2, which the agent CLIs may negotiate with the sidecar. */
+  const sendHttp2 = (headers: Record<string, string>): Promise<string> => {
+    const encoded = Buffer.from(JSON.stringify({ ':method': 'POST', ':path': '/v1/messages', ...headers })).toString('base64');
+    return sh(
+      sandbox,
+      `node -e "const c=require('http2').connect('https://${HOST}');let done=false;const say=(...a)=>{if(!done)console.log(...a);done=true;c.destroy()};c.on('error',e=>say('failed',e.code??e.message));const r=c.request(JSON.parse(Buffer.from('${encoded}','base64')));r.on('response',h=>say('status',h[':status'],c.alpnProtocol));r.on('error',e=>say('failed',e.code??e.message));r.on('close',()=>say('failed','closed'));r.end()"`,
+    );
+  };
+
+  /** Runs requests that must not leave the sidecar, and checks that the server received none of them. */
+  const expectUndelivered = async (...attempts: Array<() => Promise<string>>): Promise<void> => {
+    const before = seen.length;
+    for (const attempt of attempts) expect(await attempt()).toMatch(/^failed/);
+    expect(seen).toHaveLength(before);
+  };
+
   beforeAll(async () => {
     const egress = await pinnedEgressImage();
     work = await mkdtemp(join(tmpdir(), 'incorta-tls-'));
@@ -120,13 +146,85 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     expect(seen.at(-1)).toEqual({ method: 'POST', path: '/v1/messages', credential: CANARY });
     expect(output).not.toContain(CANARY);
 
-    expect(await request('GET', '/v1/messages', PLACEHOLDER)).toMatch(/^status 200/);
-    expect(seen.at(-1)).toEqual({ method: 'GET', path: '/v1/messages', credential: PLACEHOLDER });
-    expect(await request('POST', '/v1/models', PLACEHOLDER)).toMatch(/^status 200/);
-    expect(seen.at(-1)).toEqual({ method: 'POST', path: '/v1/models', credential: PLACEHOLDER });
-    expect(await request('POST', '/v1/messages', 'guessed-value')).toMatch(/^status 200/);
-    expect(seen.at(-1)).toEqual({ method: 'POST', path: '/v1/messages', credential: 'guessed-value' });
-    expect(seen).toHaveLength(4);
+    // Another method, another path or another value: nothing is injected, and nothing is sent.
+    await expectUndelivered(
+      () => request('GET', '/v1/messages', PLACEHOLDER),
+      () => request('POST', '/v1/models', PLACEHOLDER),
+      () => request('POST', '/v1/messages', 'guessed-value'),
+    );
+    expect(seen).toHaveLength(1);
+  });
+
+  it('sends the provider host nothing under a key the sandbox brought itself', async () => {
+    const own = `sk-ant-own-${crypto.randomUUID()}`;
+    await expectUndelivered(
+      // The request the credential is for, and others, with a key of the sandbox's own.
+      () => request('POST', '/v1/messages', own),
+      () => request('POST', '/v1/files', own),
+      () => request('GET', '/v1/files', own),
+      () => request('PUT', '/v1/messages', own),
+      () => send({ headers: { authorization: `Bearer ${own}` } }),
+      () => send({ headers: {} }),
+      // The placeholder in a header the provider ignores, so that the request counts as injected.
+      () => send({ headers: { 'x-api-key': own, 'x-other': PLACEHOLDER } }),
+      () => send({ headers: { 'x-api-key': PLACEHOLDER, authorization: `Bearer ${own}` } }),
+      // The provider's name written differently.
+      () => send({ headers: { 'x-api-key': own, host: `${HOST.toUpperCase()}.` } }),
+      () => send({ headers: { 'x-api-key': own, host: `${HOST}:443` } }),
+    );
+    // The same over HTTP/2, where the name is the :authority and a Host header can be sent beside it.
+    // The fixture speaks HTTP/1.1 only, so an HTTP/2 request the sidecar lets through ends at its
+    // connection to the fixture (502). One it drops never gets that far: the stream is reset.
+    expect(await sendHttp2({ 'x-api-key': PLACEHOLDER })).toBe('status 502 h2');
+    await expectUndelivered(
+      () => sendHttp2({ 'x-api-key': own }),
+      () => sendHttp2({ 'x-api-key': own, ':path': '/v1/files' }),
+      () => sendHttp2({ 'x-api-key': own, ':authority': 'other.example' }),
+      () => sendHttp2({ 'x-api-key': PLACEHOLDER, ':authority': 'other.example' }),
+    );
+    // The stored credential still works afterwards.
+    expect(await request('POST', '/v1/messages', PLACEHOLDER)).toMatch(/^status 200/);
+    expect(seen.at(-1)?.credential).toBe(CANARY);
+  });
+
+  it('closes a TLS connection to the provider address that names no server', async () => {
+    // Without a server name the sidecar does not decrypt, so it could not see the request inside.
+    const before = seen.length;
+    const output = await sh(
+      sandbox,
+      `node -e "require('dns').lookup('${HOST}',{family:4},(x,ip)=>{const s=require('tls').connect({host:ip,port:443,rejectUnauthorized:false},()=>s.write('POST /v1/messages HTTP/1.1\\r\\nhost: ${HOST}\\r\\nx-api-key: own-key\\r\\ncontent-length: 0\\r\\nconnection: close\\r\\n\\r\\n'));let d='';s.on('data',c=>d+=c);s.on('error',e=>console.log('failed',e.code??e.message));s.on('close',()=>console.log('closed',d.split('\\r\\n')[0]))})"`,
+    );
+    expect(output).not.toContain('200');
+    expect(output).toMatch(/failed|closed/);
+    expect(seen).toHaveLength(before);
+  });
+
+  it('lets no UDP reach the provider host, so HTTP/3 cannot go around the proxy', async () => {
+    // Only TCP 80 and 443 pass through the sidecar's proxy; egress/incorta_ports.py closes the rest.
+    const received: number[] = [];
+    const sockets = await Promise.all(
+      [443, 0].map(
+        (port) =>
+          new Promise<Socket>((resolve, reject) => {
+            const socket = createSocket('udp4');
+            socket.once('error', reject);
+            socket.on('message', () => received.push(socket.address().port));
+            socket.bind(port, '0.0.0.0', () => { resolve(socket); });
+          }),
+      ),
+    );
+    try {
+      const ports = sockets.map((socket) => socket.address().port);
+      const output = await sh(
+        sandbox,
+        `node -e "const s=require('dgram').createSocket('udp4');let n=0;for(const p of [${ports.join(',')}])s.send('quic',p,'${HOST}',e=>{console.log(p===443?'h3':'other',e?'failed':'sent');if(++n===2)s.close()})"`,
+      );
+      console.log('UDP from the sandbox:', output.replaceAll('\n', ', '));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(received).toEqual([]);
+    } finally {
+      for (const socket of sockets) socket.close();
+    }
   });
 
   it('hides a credential echoed in a response header or in a response body', async () => {
@@ -138,22 +236,28 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     expect(echoed).not.toContain(CANARY);
   });
 
-  it('does not inject into a request that names another site in its Host header', async () => {
-    // The TLS connection is made to the allowed host, but the request asks for another site.
-    const output = await sh(
-      sandbox,
-      `node -e "const r=require('https').request({host:'${HOST}',servername:'${HOST}',path:'/v1/messages',method:'POST',headers:{host:'other.example','x-api-key':'${PLACEHOLDER}'}},s=>{s.resume();console.log('status',s.statusCode)});r.on('error',e=>console.log('failed',e.code??e.message));r.end()"`,
+  it('sends nothing when the Host header and the TLS connection name different sites', async () => {
+    await expectUndelivered(
+      // The TLS connection is made to the provider, but the request asks for another site.
+      () => send({ headers: { host: 'other.example', 'x-api-key': PLACEHOLDER } }),
+      () => send({ headers: { host: 'other.example', 'x-api-key': 'own-key' } }),
+      // The reverse: another site's name on the connection, the provider's in the request.
+      () => send({ servername: 'other.example', headers: { 'x-api-key': PLACEHOLDER } }),
     );
-    // Passed on, but with the placeholder: a server sharing an address with the provider is not sent the key.
-    expect(output).toBe('status 200');
-    expect([hosts.at(-1), seen.at(-1)?.credential]).toEqual(['other.example', PLACEHOLDER]);
+    expect(hosts).not.toContain('other.example');
   });
 
-  it('stops injecting once the credential is revoked', async () => {
+  it('sends the provider host nothing at all once the credential is revoked', async () => {
     await sandbox.revokeCredentials();
-    expect(await request('POST', '/v1/messages', PLACEHOLDER)).toMatch(/^status 200/);
-    expect(seen.at(-1)?.credential).toBe(PLACEHOLDER);
+    await expectUndelivered(
+      () => request('POST', '/v1/messages', PLACEHOLDER),
+      () => request('POST', '/v1/messages', 'own-key'),
+      () => request('GET', '/v1/files', 'own-key'),
+      () => send({ headers: { host: 'other.example', 'x-api-key': 'own-key' } }),
+    );
     await sandbox.addRequestTransformations([RULE]);
+    expect(await request('POST', '/v1/messages', PLACEHOLDER)).toMatch(/^status 200/);
+    expect(seen.at(-1)?.credential).toBe(CANARY);
   });
 
   it('stops using a stored credential over HTTPS once its time is up, without anyone removing it', async () => {
@@ -232,6 +336,8 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
       const made = provider.requests.slice(from);
       // Evidence for the broker rules: every distinct request the CLI made to the provider's address.
       console.log(`${agentId} + ${modelId}:`, [...new Set(made.map((r) => `${r.upgrade ? 'UPGRADE ' : ''}${r.method} ${r.path}${r.query === '' ? '' : `?${r.query}`}`))].join(' | '));
+      // The sidecar lets the provider host receive the model request and nothing else.
+      expect(made.filter((r) => !(r.method === 'POST' && r.path === modelPath))).toEqual([]);
       const credential = providerId === 'anthropic' ? keys.anthropic : `Bearer ${keys.openai}`;
       const model = made.filter((r) => r.method === 'POST' && r.path === modelPath);
       expect(model.length).toBeGreaterThan(0);

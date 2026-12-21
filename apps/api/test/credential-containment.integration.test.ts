@@ -1,3 +1,4 @@
+import { type AddressInfo, createServer } from 'node:net';
 import type { HarnessV1RequestTransformation } from '@ai-sdk/harness';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type CredentialPolicy, LEASE_NAME } from '../src/sandbox/credential-vault-mapping.js';
@@ -42,6 +43,21 @@ describe('credential containment with synthetic credentials', () => {
     expect(provider.requests.length).toBe(before + 1);
     expect(provider.requests.at(-1)).toMatchObject({ method, path: path.split('?')[0] });
     return { seen: provider.requests.at(-1)?.credential, output };
+  }
+
+  /**
+   * Makes a request the sidecar must not deliver: once a sandbox has a credential for a host,
+   * only requests that credential was put into reach that host. Returns what the sandbox saw.
+   */
+  async function refused(session: OpenSandboxSession, method: string, path: string, header: string, value: string): Promise<string> {
+    const before = provider.requests.length;
+    const output = await sh(
+      session,
+      `node -e "fetch('http://${STAND_IN_HOST}${path}',{method:'${method}',headers:{'${header}':'${value}'}})` +
+        `.then(async r=>console.log('answered', r.status, await r.text()),()=>console.log('no answer'))"`,
+    );
+    expect(provider.requests.length).toBe(before);
+    return output;
   }
 
   beforeAll(async () => {
@@ -89,22 +105,46 @@ describe('credential containment with synthetic credentials', () => {
     // The destination echoed the credential in a response header; the sandbox must not see it.
     expect(brokered.output).not.toContain(ANTHROPIC_CANARY);
 
-    // Wrong method, wrong path, or a value that is not this sandbox's placeholder: nothing is injected.
-    expect((await send(anthropic, 'GET', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
-    expect((await send(anthropic, 'DELETE', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
-    expect((await send(anthropic, 'POST', '/v1/files', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
-    expect((await send(anthropic, 'POST', '/v1/messages/batches', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
-    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', 'guessed-value')).seen).toBe('guessed-value');
-    expect((await send(openai, 'POST', '/v1/chat/completions', 'authorization', `Bearer ${openaiPlaceholder}`)).seen).toBe(`Bearer ${openaiPlaceholder}`);
+    // Wrong method, wrong path, or a value that is not this sandbox's placeholder: nothing is
+    // injected, and the request does not reach the provider at all. A key the sandbox brought
+    // itself would otherwise be a way to send data to somebody else's account at the provider.
+    await refused(anthropic, 'GET', '/v1/messages', 'x-api-key', anthropicPlaceholder);
+    await refused(anthropic, 'DELETE', '/v1/messages', 'x-api-key', anthropicPlaceholder);
+    await refused(anthropic, 'POST', '/v1/files', 'x-api-key', anthropicPlaceholder);
+    await refused(anthropic, 'POST', '/v1/messages/batches', 'x-api-key', anthropicPlaceholder);
+    expect(await refused(anthropic, 'POST', '/v1/messages', 'x-api-key', 'guessed-value')).not.toContain(ANTHROPIC_CANARY);
+    await refused(openai, 'POST', '/v1/chat/completions', 'authorization', `Bearer ${openaiPlaceholder}`);
+  });
+
+  it('reaches the provider host on no port but the ones that pass through the credential proxy', async () => {
+    // A listener on the same host as the provider stand-in, on a port the proxy does not handle.
+    let connections = 0;
+    const elsewhere = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => elsewhere.listen(0, '0.0.0.0', resolve));
+    try {
+      const { port } = elsewhere.address() as AddressInfo;
+      const output = await sh(
+        anthropic,
+        `node -e "const s=require('net').connect(${String(port)},'${STAND_IN_HOST}');s.setTimeout(4000);` +
+          `s.on('connect',()=>{console.log('connected');s.destroy()});s.on('timeout',()=>{console.log('no answer');s.destroy()});s.on('error',()=>console.log('no answer'))"`,
+      );
+      expect(output).toBe('no answer');
+      expect(connections).toBe(0);
+    } finally {
+      await new Promise((resolve) => elsewhere.close(resolve));
+    }
   });
 
   it('keeps the two providers apart', async () => {
     // A placeholder is bound to the sandbox it was issued for.
-    expect((await send(openai, 'POST', '/v1/responses', 'authorization', `Bearer ${anthropicPlaceholder}`)).seen).toBe(`Bearer ${anthropicPlaceholder}`);
-    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', openaiPlaceholder)).seen).toBe(openaiPlaceholder);
+    await refused(openai, 'POST', '/v1/responses', 'authorization', `Bearer ${anthropicPlaceholder}`);
+    await refused(anthropic, 'POST', '/v1/messages', 'x-api-key', openaiPlaceholder);
     // The Anthropic sandbox has no rule for the OpenAI endpoint, and the other way round.
-    expect((await send(anthropic, 'POST', '/v1/responses', 'authorization', `Bearer ${anthropicPlaceholder}`)).seen).toBe(`Bearer ${anthropicPlaceholder}`);
-    expect((await send(openai, 'POST', '/v1/messages', 'x-api-key', openaiPlaceholder)).seen).toBe(openaiPlaceholder);
+    await refused(anthropic, 'POST', '/v1/responses', 'authorization', `Bearer ${anthropicPlaceholder}`);
+    await refused(openai, 'POST', '/v1/messages', 'x-api-key', openaiPlaceholder);
     // Neither sandbox holds either credential.
     for (const session of [anthropic, openai]) {
       expect(await countInSandbox(session, ANTHROPIC_CANARY)).toBe('0');
@@ -122,7 +162,8 @@ describe('credential containment with synthetic credentials', () => {
   it('stops injecting as soon as the credential is revoked', async () => {
     await anthropic.revokeCredentials();
     expect(await credentialRules(anthropic.id)).toEqual({ credentials: [], bindings: [] });
-    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(anthropicPlaceholder);
+    // Nothing is put into the request any more, so it is not delivered either.
+    await refused(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder);
     // Revoking twice, or with nothing stored, is not an error.
     await anthropic.revokeCredentials();
     // The other sandbox is unaffected.

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConnectionConfig, Sandbox, SandboxApiException, SandboxManager } from '@alibaba-group/opensandbox';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
@@ -11,6 +11,16 @@ export const BRIDGE_PORT = 4319;
 export const PREVIEW_PORT = 8080;
 
 const CREDENTIAL_GRACE_SECONDS = 30;
+
+/**
+ * Metadata key that holds the nonce a sandbox's access token is derived from. The nonce is not
+ * a secret; a sandbox without it was created before tokens existed and accepts calls without one.
+ */
+export const ACCESS_NONCE_KEY = 'incorta-access';
+/** The header the command service inside a sandbox (execd) checks on every call. */
+export const ACCESS_HEADER = 'X-EXECD-ACCESS-TOKEN';
+const ACCESS_KEY_LABEL = 'incorta/sandbox-access/v1';
+const ACCESS_NONCE = /^[0-9a-f]{32}$/;
 
 export interface SandboxAccess {
   /** Hosts the sandbox may reach. Everything else is denied. */
@@ -35,21 +45,70 @@ export function packageRegistryUrl(registry: { url: string; tokenSecret: string 
 /** Creates, reattaches and removes OpenSandbox sandboxes with the product's fixed limits. */
 @Injectable()
 export class OpenSandboxService {
+  /** For calls to the sandbox server only. Calls into a sandbox use `connectionFor`. */
   private readonly connection: ConnectionConfig;
+  /** Derived from the sandbox server's key, so that key is never itself used to sign anything. */
+  private readonly accessKey: Buffer;
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
-    this.connection = new ConnectionConfig({
-      domain: config.openSandbox.domain,
-      apiKey: config.openSandbox.apiKey,
+    this.connection = this.connectionFor(undefined);
+    this.accessKey = createHmac('sha256', config.openSandbox.apiKey).update(ACCESS_KEY_LABEL).digest();
+  }
+
+  /**
+   * The token one sandbox's command service demands. Any local process can reach that service's
+   * published port, and the sandbox server forwards to it without asking for its own key, so
+   * without the token either could run commands in any sandbox.
+   *
+   * It is never stored: it is recomputed from the nonce in the sandbox's metadata and a key only
+   * this process can derive. The sandbox itself is given a SHA-256 of it to compare against.
+   */
+  private accessToken(nonce: string): string {
+    return createHmac('sha256', this.accessKey).update(nonce).digest('base64url');
+  }
+
+  private connectionFor(nonce: string | undefined): ConnectionConfig {
+    return new ConnectionConfig({
+      domain: this.config.openSandbox.domain,
+      apiKey: this.config.openSandbox.apiKey,
       // The first create on a machine waits for image pulls.
       requestTimeoutSeconds: 300,
+      ...(nonce === undefined ? {} : { headers: { [ACCESS_HEADER]: this.accessToken(nonce) } }),
     });
+  }
+
+  /** The nonce a sandbox was created with. Undefined for one created before access tokens. */
+  private async accessNonce(sandboxId: string): Promise<string | undefined> {
+    const manager = SandboxManager.create({ connectionConfig: this.connection });
+    try {
+      const nonce = (await manager.getSandboxInfo(sandboxId)).metadata?.[ACCESS_NONCE_KEY];
+      if (nonce !== undefined && !ACCESS_NONCE.test(nonce)) throw new Error('The sandbox carries an access nonce this API did not write.');
+      return nonce;
+    } finally {
+      await manager.close();
+    }
+  }
+
+  /**
+   * A handle whose calls into the sandbox carry its access token. It is not checked for health,
+   * and the caller closes it. Fails as the sandbox server does when the sandbox is gone.
+   */
+  async connect(sandboxId: string): Promise<Sandbox> {
+    return (await this.open(sandboxId)).sandbox;
+  }
+
+  private async open(sandboxId: string): Promise<{ sandbox: Sandbox; connection: ConnectionConfig }> {
+    const connection = this.connectionFor(await this.accessNonce(sandboxId));
+    return { sandbox: await Sandbox.connect({ connectionConfig: connection, sandboxId, skipHealthCheck: true }), connection };
   }
 
   async create(access: SandboxAccess, abortSignal?: AbortSignal, metadata?: Record<string, string>): Promise<OpenSandboxSession> {
     const registry = this.config.sandbox.packageRegistry;
+    const nonce = randomBytes(16).toString('hex');
+    const connection = this.connectionFor(nonce);
+    const verifier = createHash('sha256').update(this.accessToken(nonce)).digest('hex');
     const sandbox = await Sandbox.create({
-      connectionConfig: this.connection,
+      connectionConfig: connection,
       image: this.config.sandbox.image,
       resource: this.config.sandbox.resource,
       timeoutSeconds: this.config.sandbox.timeoutSeconds,
@@ -57,6 +116,8 @@ export class OpenSandboxService {
       networkPolicy: {
         defaultAction: 'deny',
         egress: [
+          // The pinned server takes no port list for a host name ("ports are not supported for
+          // domain targets yet"), so the limit to the proxied ports is set in the sidecar image.
           ...access.allowedHosts.map((target) => ({ action: 'allow' as const, target })),
           // One port on one address: the package mirror, and no other service on that host.
           ...(registry === undefined ? [] : [{ action: 'allow' as const, target: registry.address, ports: [registry.port] }]),
@@ -68,6 +129,9 @@ export class OpenSandboxService {
         // new, empty volume, so there is nothing left over; a wrong certificate would only make
         // TLS fail, and the script keeps watching for a replacement.
         MITM_CA_STABILIZE_WINDOW: '0',
+        // Only a hash of the token: what runs in the sandbox can read this, and cannot turn it
+        // back into the token. The format is execd's own, "sha256:<key id>:<nonce>:<hash>".
+        EXECD_ACCESS_TOKEN: `sha256:v1:${nonce}:${verifier}`,
         ...(registry === undefined
           ? {}
           : {
@@ -80,10 +144,10 @@ export class OpenSandboxService {
       },
       // Real credentials are injected by the egress sidecar, outside the workload.
       credentialProxy: { enabled: true },
-      ...(metadata === undefined ? {} : { metadata }),
+      metadata: { ...metadata, [ACCESS_NONCE_KEY]: nonce },
       ...(abortSignal === undefined ? {} : { signal: abortSignal }),
     });
-    return this.toSession(sandbox, access);
+    return this.toSession(sandbox, access, connection);
   }
 
   /**
@@ -94,7 +158,8 @@ export class OpenSandboxService {
    * turn that used it began.
    */
   async resume(sandboxId: string, access: SandboxAccess, readyTimeoutSeconds = 60): Promise<OpenSandboxSession> {
-    const options = { connectionConfig: this.connection, sandboxId };
+    const connection = this.connectionFor(await this.accessNonce(sandboxId));
+    const options = { connectionConfig: connection, sandboxId };
     // A paused sandbox cannot answer a health check, so look at its state before waiting on it.
     let sandbox = await Sandbox.connect({ ...options, skipHealthCheck: true });
     try {
@@ -110,7 +175,7 @@ export class OpenSandboxService {
       await sandbox.close();
       throw error;
     }
-    return this.toSession(sandbox, access);
+    return this.toSession(sandbox, access, connection);
   }
 
   /**
@@ -118,8 +183,8 @@ export class OpenSandboxService {
    * credential can be brokered through the returned session.
    */
   async attach(sandboxId: string): Promise<OpenSandboxSession> {
-    const handle = await Sandbox.connect({ connectionConfig: this.connection, sandboxId, skipHealthCheck: true });
-    return this.toSession(handle, { allowedHosts: [] });
+    const { sandbox, connection } = await this.open(sandboxId);
+    return this.toSession(sandbox, { allowedHosts: [] }, connection);
   }
 
   /** The state of a sandbox and where its preview port is published. Undefined when it no longer exists. */
@@ -146,7 +211,7 @@ export class OpenSandboxService {
   async usage(sandboxId: string): Promise<{ cpuPercent: number; memoryUsedMiB: number; memoryTotalMiB: number } | undefined> {
     let handle: Sandbox | undefined;
     try {
-      handle = await Sandbox.connect({ connectionConfig: this.connection, sandboxId, skipHealthCheck: true });
+      handle = await this.connect(sandboxId);
       const metrics = await handle.getMetrics();
       return { cpuPercent: metrics.cpuUsedPercentage, memoryUsedMiB: metrics.memoryUsedMiB, memoryTotalMiB: metrics.memoryTotalMiB };
     } catch {
@@ -182,12 +247,15 @@ export class OpenSandboxService {
       if (error instanceof SandboxApiException && error.statusCode === 404) return undefined;
       throw error;
     });
-    if (handle !== undefined) await this.toSession(handle, { allowedHosts: [] }).destroy();
+    // Deleting is a call to the sandbox server, not into the sandbox: no token is involved.
+    if (handle !== undefined) await this.toSession(handle, { allowedHosts: [] }, this.connection).destroy();
   }
 
-  private toSession(sandbox: Sandbox, access: SandboxAccess): OpenSandboxSession {
+  private toSession(sandbox: Sandbox, access: SandboxAccess, connection: ConnectionConfig): OpenSandboxSession {
+    const token = connection.headers[ACCESS_HEADER];
     return new OpenSandboxSession({
       sandbox,
+      ...(token === undefined ? {} : { accessHeaders: { [ACCESS_HEADER]: token } }),
       ports: [BRIDGE_PORT, PREVIEW_PORT],
       // A turn's working time, and a little more for the last request to leave.
       credentialLifetimeSeconds: access.credentialLifetimeSeconds ?? this.config.turns.maxSeconds + CREDENTIAL_GRACE_SECONDS,

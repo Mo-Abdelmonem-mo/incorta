@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Sessions } from '../src/auth/principal.js';
 import { SandboxLifecycle } from '../src/sandbox/sandbox-lifecycle.js';
-import { SnapshotStore } from '../src/sandbox/snapshot-store.js';
+import { SnapshotStore, SnapshotStoreError } from '../src/sandbox/snapshot-store.js';
 import { exportWorkspace, importWorkspace, inspectArchive, workspaceFingerprint } from '../src/sandbox/workspace-archive.js';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
@@ -400,6 +400,159 @@ describe('a chat keeps its files and its conversation when its sandbox changes',
       expect((await user.request('DELETE', `/chats/${chat}`)).status).toBe(204);
       await lifecycle.sweep();
       for (const key of keys) expect(await store.get(key)).toBeUndefined();
+    });
+  });
+
+  /** Rows and objects only: no sandbox is needed to show what is removed from the store and what is not. */
+  describe('stored copies that nothing refers to', () => {
+    const BODY = new TextEncoder().encode('a stored copy');
+    const made: string[] = [];
+    /** A key of the form a save makes, for a chat that may or may not exist. */
+    const keyFor = (chatId: string = crypto.randomUUID(), version = 1): string => {
+      const key = `chats/${chatId}/${version}-${createHash('sha256').update(crypto.randomUUID()).digest('hex')}.tgz`;
+      made.push(key);
+      return key;
+    };
+    const queue = (key: string, age = '0 seconds'): Promise<unknown> =>
+      api.database.query('insert into snapshot_removals (object_key, created_at) values ($1, now() - $2::interval)', [key, age]);
+    const queued = async (keys: string[]): Promise<string[]> =>
+      (await api.database.query<{ key: string }>('select object_key as key from snapshot_removals where object_key = any($1::text[])', [keys])).rows.map((row) => row.key);
+
+    afterAll(async () => {
+      await api.database.query('delete from snapshot_removals where object_key = any($1::text[])', [made]);
+      for (const key of made) await store.delete(key).catch(() => undefined);
+    });
+
+    it('are removed when queued, also with idle stops turned off', async () => {
+      const key = keyFor();
+      await store.put(key, BODY);
+      await queue(key);
+      const off = new SandboxLifecycle(sandboxes, store, api.database, testConfig({ IDLE_SANDBOX_SECONDS: '0' }));
+      // Only the interval is replaced: the database and the store are spoken to in real time.
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        await off.onApplicationBootstrap();
+        expect(vi.getTimerCount()).toBe(1);
+        vi.advanceTimersByTime(60_000);
+        await until(async () => (await queued([key])).length === 0, 30_000);
+      } finally {
+        await off.onApplicationShutdown();
+        vi.useRealTimers();
+      }
+      expect(await store.get(key)).toBeUndefined();
+    });
+
+    it('are removed although older ones in the queue cannot be, which stay queued and are tried again later', async () => {
+      const chatId = crypto.randomUUID();
+      // More failing keys than one pass puts up with, all queued before the one that can be removed.
+      const failing = Array.from({ length: 12 }, (_, index) => keyFor(chatId, index + 1));
+      const fine = keyFor();
+      for (const key of failing) await queue(key, '1 hour');
+      await store.put(failing[0] ?? '', BODY);
+      await store.put(fine, BODY);
+      await queue(fine);
+      const remove = store.delete.bind(store);
+      const refused = vi.spyOn(store, 'delete').mockImplementation((key) => (failing.includes(key) ? Promise.reject(new SnapshotStoreError(500)) : remove(key)));
+      const retryMs = lifecycle.removalRetryMs;
+      lifecycle.removalRetryMs = 6_000;
+      try {
+        const started = Date.now();
+        await lifecycle.sweep();
+        await lifecycle.sweep();
+        expect(Date.now() - started).toBeLessThan(6_000);
+        expect(await store.get(fine)).toBeUndefined();
+        expect(await queued([fine])).toEqual([]);
+        expect((await queued(failing)).sort()).toEqual([...failing].sort());
+        expect(await store.get(failing[0] ?? '')).toBeDefined();
+        // Each was tried once and then left alone, and the log names it by chat and version only.
+        expect(refused.mock.calls.filter(([key]) => failing.includes(key))).toHaveLength(failing.length);
+        const logged = api.logs.filter((line) => line.includes(chatId));
+        expect(logged).toHaveLength(failing.length);
+        expect(logged.join('\n')).toContain(`saved workspace 1 of chat ${chatId} could not be removed from object storage (object storage answered 500)`);
+        expect(logged.join('\n')).not.toMatch(/[0-9a-f]{64}|Signature|Credential/);
+
+        // The store answers again: after the wait, the ones that failed go too.
+        refused.mockRestore();
+        await new Promise((resolve) => setTimeout(resolve, lifecycle.removalRetryMs + 500));
+        await lifecycle.sweep();
+        expect(await queued(failing)).toEqual([]);
+        expect(await store.get(failing[0] ?? '')).toBeUndefined();
+      } finally {
+        lifecycle.removalRetryMs = retryMs;
+      }
+    });
+
+    it('are not removed when a save has recorded the same key since it was queued', async () => {
+      const chat = await createChat('claude-code', SONNET);
+      const key = keyFor(chat);
+      await store.put(key, BODY);
+      await queue(key);
+      await api.database.query(
+        `insert into workspace_snapshots (chat_id, version, object_key, sha256, bytes, entries, format, image, reason) values ($1, 1, $2, $3, $4, 0, 'test', 'test', 'manual')`,
+        [chat, key, createHash('sha256').update(BODY).digest('hex'), BODY.byteLength],
+      );
+      await lifecycle.sweep();
+      expect(await queued([key])).toEqual([]);
+      expect(await store.get(key)).toBeDefined();
+    });
+
+    it('are found in the store when they were never recorded, and only those are removed', async () => {
+      const chat = await createChat('claude-code', SONNET);
+      const orphan = keyFor();
+      const recorded = keyFor(chat, 7);
+      const inFlight = keyFor();
+      const fresh = keyFor();
+      // Under the same prefix, and not a key a save makes: somebody else's, or a later format's.
+      const foreign = [`chats/${crypto.randomUUID()}/notes.txt`, `${keyFor()}.bak`, `chats/readme-${crypto.randomUUID()}`];
+      made.push(...foreign);
+      for (const key of [orphan, recorded, inFlight, fresh, ...foreign]) await store.put(key, BODY);
+      await api.database.query(
+        `insert into workspace_snapshots (chat_id, version, object_key, sha256, bytes, entries, format, image, reason) values ($1, 7, $2, $3, $4, 0, 'test', 'test', 'manual')`,
+        [chat, recorded, createHash('sha256').update(BODY).digest('hex'), BODY.byteLength],
+      );
+
+      // The store's own listing, signed and read for real, one page at a time.
+      const prefix = recorded.slice(0, recorded.lastIndexOf('/') + 1);
+      const more = [keyFor(chat, 8), keyFor(chat, 9)];
+      for (const key of more) await store.put(key, BODY);
+      const all = [recorded, ...more].sort();
+      const first = await store.list(prefix, { limit: 2 });
+      expect([first.objects.map((object) => object.key), first.truncated]).toEqual([all.slice(0, 2), true]);
+      const rest = await store.list(prefix, { limit: 2, after: all[1] ?? '' });
+      expect([rest.objects.map((object) => object.key), rest.truncated]).toEqual([all.slice(2), false]);
+      expect(Math.abs(Date.now() - (first.objects[0]?.lastModified?.getTime() ?? 0))).toBeLessThan(600_000);
+      expect((await store.list(`chats/${crypto.randomUUID()}/`)).objects).toEqual([]);
+      for (const key of more) await store.delete(key);
+
+      // With the age the application uses, nothing that was stored just now is touched.
+      await lifecycle.reconcile();
+      for (const key of [orphan, recorded, inFlight, fresh, ...foreign]) expect([key, (await store.get(key)) !== undefined]).toEqual([key, true]);
+
+      // Two hours later, for all of them but one. The age is what the store reports, so that is where the test moves time.
+      const list = store.list.bind(store);
+      vi.spyOn(store, 'list').mockImplementation(async (...parameters) => {
+        const listed = await list(...parameters);
+        return { ...listed, objects: listed.objects.map((object) => (object.key === fresh ? object : { ...object, lastModified: new Date(Date.now() - 7_200_000) })) };
+      });
+      const saving = (lifecycle as unknown as { saving: Set<string> }).saving;
+      saving.add(inFlight);
+      try {
+        expect(await lifecycle.reconcile()).toBeGreaterThanOrEqual(1);
+      } finally {
+        saving.delete(inFlight);
+      }
+      expect(await store.get(orphan)).toBeUndefined();
+      for (const key of [recorded, inFlight, fresh, ...foreign]) expect([key, (await store.get(key)) !== undefined]).toEqual([key, true]);
+      expect(api.logs.some((line) => line.includes(orphan.split('/')[1] ?? '-') && line.includes('never recorded'))).toBe(true);
+
+      // A store that fails for one key does not keep the others.
+      const second = keyFor();
+      const third = keyFor();
+      for (const key of [second, third]) await store.put(key, BODY);
+      const remove = store.delete.bind(store);
+      vi.spyOn(store, 'delete').mockImplementation((key) => (key === [second, third].sort()[0] ? Promise.reject(new SnapshotStoreError(503)) : remove(key)));
+      await lifecycle.reconcile();
+      expect([(await store.get([second, third].sort()[0] ?? '')) !== undefined, (await store.get([second, third].sort()[1] ?? '')) !== undefined]).toEqual([true, false]);
     });
   });
 });

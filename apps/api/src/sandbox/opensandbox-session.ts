@@ -30,6 +30,8 @@ export interface OpenSandboxSessionOptions {
   credentialPolicy?: CredentialPolicy;
   /** How long the sidecar may use one stored credential before it refuses on its own. */
   credentialLifetimeSeconds: number;
+  /** What the sandbox's command service demands on every call. Absent for a sandbox created before it demanded anything. */
+  accessHeaders?: Readonly<Record<string, string>>;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -52,6 +54,7 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
   private readonly files: SandboxFiles;
   private readonly credentialPolicy: CredentialPolicy | undefined;
   private readonly credentialLifetimeSeconds: number;
+  private readonly accessHeaders: Readonly<Record<string, string>>;
   private destroying: Promise<void> | undefined;
 
   constructor(options: OpenSandboxSessionOptions) {
@@ -59,6 +62,7 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
     this.ports = options.ports;
     this.credentialPolicy = options.credentialPolicy;
     this.credentialLifetimeSeconds = options.credentialLifetimeSeconds;
+    this.accessHeaders = options.accessHeaders ?? {};
     if (options.sandbox.files.withIdentity === undefined) {
       // Without it file operations would run as root. Refuse rather than widen privileges.
       throw new Error('This OpenSandbox runtime cannot perform file operations as the sandbox user.');
@@ -208,9 +212,13 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
       throw new Error(`Port ${port} is not exposed by this sandbox.`);
     }
     const endpoint = await this.sandbox.getEndpoint(port);
+    // A port with a path is reached through the sandbox's command service, which asks for the
+    // access token. The preview port is published on its own and goes straight to whatever the
+    // workspace runs there, so it is never sent the token.
+    const headers = { ...endpoint.headers, ...(endpoint.endpoint.includes('/') ? this.accessHeaders : {}) };
     const result: HarnessV1PortEndpoint = {
       url: `${protocol ?? 'http'}://${endpoint.endpoint}`,
-      ...(endpoint.headers === undefined ? {} : { headers: endpoint.headers }),
+      ...(Object.keys(headers).length === 0 ? {} : { headers }),
     };
     return result;
   };

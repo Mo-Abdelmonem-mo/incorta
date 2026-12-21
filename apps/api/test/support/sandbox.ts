@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ConnectionConfig, Sandbox, SandboxApiException } from '@alibaba-group/opensandbox';
+import { SandboxApiException } from '@alibaba-group/opensandbox';
 import { loadAppConfig } from '../../src/config/app-config.js';
 import type { OpenSandboxSession } from '../../src/sandbox/opensandbox-session.js';
 import { OpenSandboxService, type SandboxAccess } from '../../src/sandbox/opensandbox.service.js';
@@ -39,14 +39,8 @@ export const sandboxes: OpenSandboxService = new TestSandboxes(config);
 export async function credentialRules(
   sandboxId: string,
 ): Promise<{ credentials: string[]; bindings: string[] }> {
-  const handle = await Sandbox.connect({
-    connectionConfig: new ConnectionConfig({
-      domain: config.openSandbox.domain,
-      apiKey: config.openSandbox.apiKey,
-    }),
-    sandboxId,
-    skipHealthCheck: true,
-  });
+  // The vault is reached through the sandbox's command service, which asks for its access token.
+  const handle = await sandboxes.connect(sandboxId);
   try {
     // A sandbox that has never held a credential has no vault at all.
     const list = <T>(items: Promise<T[]>): Promise<T[]> =>
@@ -73,11 +67,12 @@ export async function sh(session: OpenSandboxSession, command: string): Promise<
   return result.stdout.trim();
 }
 
-/** Host ports of the local OpenSandbox API, PostgreSQL and Redis: real listeners to probe. */
+/** Host ports of the local OpenSandbox API, PostgreSQL, Redis and the object store: real listeners to probe. */
 export const HOST_SERVICE_PORTS: ReadonlyArray<number> = [
   Number(config.openSandbox.domain.split(':')[1]),
   Number(new URL(config.databaseUrl).port),
   Number(new URL(config.redisUrl).port),
+  ...(config.objectStore === undefined ? [] : [Number(new URL(config.objectStore.endpoint).port)]),
 ];
 
 /** A Node one-liner that prints `<port> OPEN` or `<port> CLOSED <reason>` for each TCP port. */

@@ -61,13 +61,35 @@ const text = (block: Uint8Array, start: number, length: number): string => {
   return Buffer.from(block.subarray(start, end < 0 ? start + length : start + end)).toString('utf8');
 };
 
+/**
+ * A number field as tar writes it: octal digits, spaces before them at most, and only padding
+ * after. Readers disagree about anything else (GNU tar skips a leading NUL and reads on), so
+ * anything else is refused.
+ */
+function octal(field: Uint8Array): number {
+  const digits = /^ *([0-7]+)[ \0]*$/.exec(Buffer.from(field).toString('latin1'))?.[1];
+  if (digits === undefined) throw new WorkspaceArchiveError('archive_unreadable');
+  const value = Number.parseInt(digits, 8);
+  if (!Number.isSafeInteger(value)) throw new WorkspaceArchiveError('archive_unreadable');
+  return value;
+}
+
 function size(block: Uint8Array): number {
   const field = block.subarray(124, 136);
   // GNU tar writes sizes of 8 GiB and more in binary; nothing that large is accepted here.
   if (((field[0] ?? 0) & 0x80) !== 0) throw new WorkspaceArchiveError('workspace_too_large');
-  const value = Number.parseInt(text(field, 0, 12).trim() || '0', 8);
-  if (!Number.isSafeInteger(value) || value < 0) throw new WorkspaceArchiveError('archive_unreadable');
-  return value;
+  return octal(field);
+}
+
+/**
+ * A header whose checksum is wrong is not a header to tar: it skips forward to the next block
+ * that is one, which may lie in what the header before it called content. Such an archive is
+ * refused, so that tar reads the same members that were checked here.
+ */
+function checkChecksum(block: Uint8Array): void {
+  let sum = 8 * 0x20;
+  for (let index = 0; index < BLOCK; index += 1) if (index < 148 || index >= 156) sum += block[index] ?? 0;
+  if (octal(block.subarray(148, 156)) !== sum) throw new WorkspaceArchiveError('archive_unreadable');
 }
 
 /** A member name, relative to the workspace, or a refusal. */
@@ -81,17 +103,21 @@ function safePath(raw: string): string {
 }
 
 /**
- * A hard link may only name another member of the archive. A symbolic link may name anything:
- * tools make them to places outside the workspace all the time (a virtual environment's
- * interpreter, a package store), and a link is only a name until something is written through
- * it, which `inspectArchive` refuses separately.
+ * A symbolic link may name anything: tools make them to places outside the workspace all the
+ * time (a virtual environment's interpreter, a package store), and a link is only a name until
+ * something is written through it, which `inspectArchive` refuses separately.
+ *
+ * A hard link may only name a file of the same archive, and its target is returned in the form
+ * member names have so that `inspectArchive` can hold it to that once every member is known.
  */
-function checkLink(target: string, hard: boolean): void {
+function checkLink(target: string, hard: boolean): string | undefined {
   if (target.length === 0 || target.length > MAX_PATH || target.includes('\0')) throw new WorkspaceArchiveError('unsafe_link');
-  if (!hard) return;
-  if (posix.isAbsolute(target)) throw new WorkspaceArchiveError('unsafe_link');
-  const resolved = posix.normalize(target);
-  if (resolved === '..' || resolved.startsWith('../')) throw new WorkspaceArchiveError('unsafe_link');
+  if (!hard) return undefined;
+  try {
+    return safePath(target);
+  } catch {
+    throw new WorkspaceArchiveError('unsafe_link');
+  }
 }
 
 /**
@@ -99,7 +125,14 @@ function checkLink(target: string, hard: boolean): void {
  * member's kind, name and link target. Only what `tar --format=gnu` writes for regular files,
  * directories and links is accepted; devices, pipes, sparse files and extended headers are not.
  * No member may be stored beneath a symbolic link of the same archive: that is how an archive
- * writes outside the directory it is unpacked in.
+ * writes outside the directory it is unpacked in. For the same reason a hard link must name a
+ * regular file of the archive (or another hard link), by a path that passes through no symbolic
+ * link. A hard link to a symbolic link itself is refused too, although tar can write one: a
+ * workspace that holds two hard-linked names of one symbolic link cannot be saved.
+ *
+ * The archive is read the way the `tar` that unpacks it reads it, and where the two could
+ * differ it is refused: a header with a wrong checksum, a number that is not plain octal, a
+ * file or link whose name ends in a slash, and anything but zeros after the first empty block.
  */
 export function inspectArchive(archive: Uint8Array, limits: ArchiveLimits): ArchiveSummary {
   if (archive.byteLength > limits.maxArchiveBytes) throw new WorkspaceArchiveError('archive_too_large');
@@ -116,11 +149,17 @@ export function inspectArchive(archive: Uint8Array, limits: ArchiveLimits): Arch
   let longLink: string | undefined;
   const names: string[] = [];
   const links = new Set<string>();
-  for (let offset = 0; offset + BLOCK <= tar.byteLength; ) {
+  /** What a hard link may name: regular files and other hard links. */
+  const files = new Set<string>();
+  const hardTargets: string[] = [];
+  let offset = 0;
+  while (offset + BLOCK <= tar.byteLength) {
     const header = tar.subarray(offset, offset + BLOCK);
-    // Two empty blocks end an archive; anything after them is padding.
+    // An empty block ends the archive. GNU tar 1.35 stops at the first one as well, but a tar
+    // told to ignore them reads on, so nothing but zeros may follow: see below.
     if (header.every((byte) => byte === 0)) break;
     const length = size(header);
+    checkChecksum(header);
     const body = offset + BLOCK;
     const next = body + Math.ceil(length / BLOCK) * BLOCK;
     if (next > tar.byteLength) throw new WorkspaceArchiveError('archive_unreadable');
@@ -134,17 +173,29 @@ export function inspectArchive(archive: Uint8Array, limits: ArchiveLimits): Arch
       offset = next;
       continue;
     }
-    const prefix = text(header, 345, 155);
-    const name = safePath(longName ?? (prefix === '' ? text(header, 0, 100) : `${prefix}/${text(header, 0, 100)}`));
+    // tar reads the prefix field as part of the name in a POSIX header only; in the GNU header it writes, those bytes are something else.
+    const prefix = text(header, 257, 6) === 'ustar' && header[262] === 0 ? text(header, 345, 155) : '';
+    const rawName = longName ?? (prefix === '' ? text(header, 0, 100) : `${prefix}/${text(header, 0, 100)}`);
+    // tar makes a directory of anything whose name ends in a slash, and then reads what a file would have had as content as the next header.
+    if (type !== '5' && rawName.endsWith('/')) throw new WorkspaceArchiveError('unsupported_entry');
+    const name = safePath(rawName);
     const link = longLink ?? text(header, 157, 100);
     longName = undefined;
     longLink = undefined;
-    if (type === '0' || type === '\0') bytes += length;
-    else if (type === '5') {
+    if (type === '0' || type === '\0') {
+      bytes += length;
+      files.add(name);
+    } else if (type === '5') {
       if (length !== 0) throw new WorkspaceArchiveError('archive_unreadable');
     } else if (type === '2' || type === '1') {
-      checkLink(link, type === '1');
-      if (type === '2') links.add(name);
+      // tar writes no size for a link, and readers differ on what one would mean.
+      if (length !== 0) throw new WorkspaceArchiveError('archive_unreadable');
+      const target = checkLink(link, type === '1');
+      if (target === undefined) links.add(name);
+      else {
+        hardTargets.push(target);
+        files.add(name);
+      }
     } else throw new WorkspaceArchiveError('unsupported_entry');
     names.push(name);
     // The workspace directory itself is a member (`./`) and not a thing in it.
@@ -153,12 +204,21 @@ export function inspectArchive(archive: Uint8Array, limits: ArchiveLimits): Arch
     if (bytes > limits.maxUnpackedBytes) throw new WorkspaceArchiveError('workspace_too_large');
     offset = next;
   }
-  if (links.size > 0) {
-    for (const name of names) {
-      for (let cut = name.indexOf('/'); cut >= 0; cut = name.indexOf('/', cut + 1)) {
-        if (links.has(name.slice(0, cut))) throw new WorkspaceArchiveError('unsafe_path');
-      }
+  // Whatever was not read as a member must be padding. A member after an empty block, or a
+  // name announced for a member that never came, is something tar might read and this did not.
+  if (longName !== undefined || longLink !== undefined) throw new WorkspaceArchiveError('archive_unreadable');
+  if (!tar.subarray(offset).every((byte) => byte === 0)) throw new WorkspaceArchiveError('archive_unreadable');
+  const beneathLink = (path: string): boolean => {
+    for (let cut = path.indexOf('/'); cut >= 0; cut = path.indexOf('/', cut + 1)) {
+      if (links.has(path.slice(0, cut))) return true;
     }
+    return false;
+  };
+  // Checked only now: the symbolic link can come after the member that names it.
+  for (const name of names) if (beneathLink(name)) throw new WorkspaceArchiveError('unsafe_path');
+  for (const target of hardTargets) {
+    // A name can be a file and, by a later member, a symbolic link: tar would have replaced the file.
+    if (!files.has(target) || links.has(target) || beneathLink(target)) throw new WorkspaceArchiveError('unsafe_link');
   }
   return { entries, bytes, sha256: createHash('sha256').update(archive).digest('hex') };
 }
@@ -176,6 +236,11 @@ async function countEntries(sandbox: OpenSandboxSession): Promise<number> {
 /**
  * Packs `/workspace` inside the sandbox and returns the checked archive. Nothing in the sandbox
  * is changed except a temporary file, which is removed.
+ *
+ * The temporary file belongs to the sandbox user, so code in the sandbox could replace it
+ * between `tar` and the read. Nothing is taken on its word: the bytes that were read are the
+ * bytes that are checked, and the hash in the summary is computed here, over those same bytes.
+ * The size the sandbox reported only catches a read that was cut short.
  */
 export async function exportWorkspace(sandbox: OpenSandboxSession, limits: ArchiveLimits): Promise<{ archive: Uint8Array; summary: ArchiveSummary }> {
   const measured = await sandbox.run({ command: `du -sk -x ${WORKSPACE_ROOT} | cut -f1` });
@@ -212,7 +277,7 @@ export async function importWorkspace(sandbox: OpenSandboxSession, archive: Uint
   const path = temporary('import');
   try {
     await sandbox.writeBinaryFile({ path, content: archive });
-    const unpacked = await sandbox.run({ command: `tar --no-same-owner -xzf ${path} -C ${WORKSPACE_ROOT}` });
+    const unpacked = await sandbox.run({ command: `tar --no-same-owner --no-overwrite-dir -xzf ${path} -C ${WORKSPACE_ROOT}` });
     if (unpacked.exitCode !== 0) throw new WorkspaceArchiveError('import_failed');
     if ((await countEntries(sandbox)) !== summary.entries) throw new WorkspaceArchiveError('import_failed');
     return summary;

@@ -99,7 +99,7 @@ describe('sandbox isolation', () => {
   });
 
   it('cannot open the host services that an unrestricted container can', async () => {
-    // Control: a container without an egress policy reaches the OpenSandbox API, PostgreSQL and Redis.
+    // Control: a container without an egress policy reaches the OpenSandbox API, PostgreSQL, Redis and the object store.
     const hostIp = await runUnrestricted("getent hosts host.docker.internal | awk '{print $1}'");
     expect(hostIp).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
     const open = HOST_SERVICE_PORTS.map((port) => `${port} OPEN`);
@@ -130,8 +130,9 @@ describe('sandbox isolation', () => {
   });
 
   it('cannot obtain root through the runtime daemon that listens inside the sandbox', async () => {
-    // execd serves its command API on loopback without a token on the Docker runtime.
-    // The image runs it as the unprivileged user, so asking it for uid 0 must not work.
+    // execd serves its command API on loopback too. It demands this sandbox's access token,
+    // which the workload does not have: it holds only a hash of it. The daemon also runs as the
+    // unprivileged user, so even with the token nothing in here could be run as root.
     const ask = (identity: object) => {
       const script =
         "fetch('http://127.0.0.1:44772/command',{method:'POST',headers:{'content-type':'application/json'}," +
@@ -139,14 +140,9 @@ describe('sandbox isolation', () => {
         ".then(async r=>console.log(r.status+' '+(await r.text())))";
       return sh(first, `node -e ${JSON.stringify(script)}`);
     };
-    // Control: the daemon does answer the workload, and runs commands as the sandbox user.
-    const asSelf = await ask({});
-    expect(asSelf).toMatch(/^200 /);
-    expect(asSelf).toContain('"type":"stdout","text":"1000\\n"');
-    // Asking for root is accepted as a request but the command fails without producing output.
+    expect(await ask({})).toMatch(/^401 /);
     const asRoot = await ask({ uid: 0, gid: 0 });
-    expect(asRoot).toMatch(/^200 /);
-    expect(asRoot).toContain('"type":"error"');
+    expect(asRoot).toMatch(/^401 /);
     expect(asRoot).not.toContain('"type":"stdout"');
     expect(await sh(first, 'ps -o user= -p 1')).toBe('node');
   });
