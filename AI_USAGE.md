@@ -258,6 +258,47 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   (see CURRENT_STATE.md). No other packaged skill was used. The Browser QA service and the
   Security QA service were not used.
 
+## Batch C (security audit, release blockers, acceptance evidence)
+
+- Claude Code read the assignment and the earlier records, planned the batch, wrote the
+  fail-closed credential rule, the master-key command, the stricter fallback rule, the stopping
+  of turns when a key is withdrawn, the per-account turn limit, the image input and the upload
+  checks, integrated everything below, ran the consolidated tests and made the commits. No paid
+  model request was made and no security scan of the running application was started.
+- An advisor model reviewed the plan at the start and the result before it was called done.
+- **Specialist subagents, each with its own files, none committing:**
+  two read-only security reviews (sandbox, preview and AI paths; API authorization); a
+  provenance check of the UI UX Pro Max package against its upstream repository; a study of the
+  pinned OpenSandbox runtime's ports; a read-only accessibility audit; a scanner run; then fix
+  work on snapshot cleanup and the archive check, the egress guard, API limits and request
+  rules, the sandbox command-port token, the preview gateway and hot reload, and the web
+  accessibility items; research on the Codex model warning; drafts of the deployment runbook
+  and the acceptance matrix; and a final read-only review of the whole change.
+- **What they found that reading alone had not:** a request to a provider under a key the
+  sandbox brought itself was delivered (now dropped); a second route to the same thing through
+  a spare header; TLS with no server name passed the proxy unread; two ways a crafted archive
+  made the host and `tar` disagree about what a file was; the sidecar's TLS ran on an unpatched
+  OpenSSL bundled in a Python wheel; the pinned PostgreSQL was six patch releases behind; the
+  sandbox's command service answered any local process, and the server's proxy route reached
+  it without the server's key.
+- **Where a subagent's premise was wrong and was corrected by evidence:** GNU tar does stop at a
+  lone zero block (the check was tightened anyway); the server refuses a port list for a host
+  name, so the limit to the proxied ports was built in the sidecar instead; both OpenAI models,
+  not one, lack metadata in the pinned Codex CLI.
+- **Tools actually run:** Gitleaks 8.30.1 (history and tree), Grype 0.124.0 (eight images and
+  the lockfile), Semgrep 1.189.0 Community (metrics off, no login), `pnpm audit`. Not run:
+  OWASP ZAP or any other dynamic scanner, and the NewMirac Security QA service (registered,
+  disabled, needs the owner). The NewMirac Browser QA service was only listed, not driven.
+- **Packaged skills and plugins, as asked for by name:**
+  `ui-ux-pro-max`: used, for the accessibility audit (its rule checklist, and searches of its
+  `ux` data during the fixes). PR Review Toolkit: its code-reviewer agent was used
+  for the security reviews and the final review. Feature-dev's code-reviewer: used for the API
+  review. Superpowers: its session guidance was loaded; its verification checklist was followed
+  before completion. Not used: Code Review (it reviews a pull request; there is none), Code
+  Simplifier (no refactoring was in scope), Hookify (nothing to automate). Not available in this
+  installation: Security Guidance, Frontend Design, and Context7 (not signed in); the security
+  reviews, the `ui-ux-pro-max` skill and the packages' own installed sources were used instead.
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of

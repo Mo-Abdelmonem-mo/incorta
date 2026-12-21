@@ -87,6 +87,7 @@ OPENAI_SPEND_LIMIT_USD=0
 TURN_RESERVATION_USD=0.5      # reserved against the limit when a turn starts
 MAX_TURN_SECONDS=600          # working time; waiting for an answer is not counted
 MAX_ACTIVE_TURNS=2
+MAX_ACTIVE_TURNS_PER_USER=2   # with several users, keep this below MAX_ACTIVE_TURNS
 ```
 
 Edit the file in an editor; do not `echo` a key on a command line. Restart `pnpm dev`. The
@@ -97,7 +98,13 @@ response shows a value.
 enable, disable or remove a provider's key without a restart. A stored key is encrypted with
 AES-256-GCM under `CREDENTIAL_MASTER_KEY`, which `pnpm dev` generates into `.env` and which is
 never in the database; a stored key takes precedence over the one in `.env`, which remains the
-bootstrap. Only Anthropic and OpenAI exist: the destinations are fixed in the code, and an
+bootstrap. If a stored key cannot be read (the master key is missing or was changed), that
+provider has **no key**: the one in `.env` is not used in its place, and the Providers screen
+says so and offers Revoke. Replacing, revoking or switching off a key stops the turns that are
+running on it. To change the master key without losing stored keys, stop the API, put the old
+value in `CREDENTIAL_MASTER_KEY_PREVIOUS` and the new one in `CREDENTIAL_MASTER_KEY`, run
+`pnpm --filter @incorta/api credentials:rekey`, remove the `PREVIOUS` line and start again; if
+the old key is lost, revoke the stored keys and enter them again. Only Anthropic and OpenAI exist: the destinations are fixed in the code, and an
 administrator cannot enter a URL. "Test connection" and "Discover models" call the provider's
 model list with the key (free of charge, and the only requests the API itself makes to a
 provider); discovery shows what the key can see and never changes the catalog. The spending
@@ -110,11 +117,14 @@ sandbox's broker, but the key itself stays valid until the provider revokes it.
 An administrator can lower these limits in the control center but never raise them above what
 `.env` says.
 
-Hosting it somewhere other than this machine (not done, not tested): set `WEB_ORIGIN` to the
-HTTPS origin of the web app. The API then accepts only that origin and marks its session
-cookie `Secure`. Previews need a wildcard DNS record and certificate on a domain of their own
-(`PREVIEW_BASE_DOMAIN`, ideally not a subdomain of the app's), with the gateway port behind
-TLS; sandbox ports must stay on loopback or a private interface. See choice 7 in DECISIONS.md.
+Hosting it somewhere other than this machine (not done, not tested; the runbook, with its
+list of gaps, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)): set `WEB_ORIGIN` to the HTTPS origin
+of the web app. The API then accepts only that origin and marks its session cookie `Secure`.
+Previews need a wildcard DNS record and certificate on a **separate registrable domain**
+(`PREVIEW_BASE_DOMAIN`): the API refuses to start when previews would be on the application's
+own site, because a preview is a page an agent wrote and it has an origin of its own. Behind
+one reverse proxy set `TRUSTED_PROXY_HOPS=1`, or the sign-in limits count the proxy as every
+client. Sandbox ports must stay on loopback or a private interface. See choice 7 in DECISIONS.md.
 
 ## Control center
 
@@ -278,7 +288,7 @@ Must-haves from the brief:
 | Sandboxes | Sandbox status visible (starting, ready, error) | Done; "starting" and "ready" browser-tested on a real sandbox, "error" with a stubbed status response |
 | Workspace | File tree with a read-only viewer | Done; browser-tested |
 | Workspace | Live preview of the dev server | Done, through the authenticated preview gateway; browser-tested |
-| Workspace | Attach an image or file to a message | Done; browser-tested with a text file and an image |
+| Workspace | Attach an image or file to a message | Done; browser-tested with a text file and an image. A picture is also sent to the model as an image, by all three agents (seen in the request at the scripted provider; no real model has been shown one) |
 
 Not yet shown with a live model: everything above ran with the scripted provider.
 
@@ -293,7 +303,7 @@ Stretch goals:
 | "Worked for 1m 12s" | Done, worded "Active 1m 12s"; waiting for the user is not counted |
 | More agents and models | Three agents, four models, two providers; Codex and OpenAI with a scripted provider only |
 | Ops view | Done: running turns with stop, emergency stop, usage, audit, sandbox inventory with snapshot, stop and delete, provider and model health, trend charts |
-| Cloud-ready document | Not written |
+| Cloud-ready document | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): a runbook for one private server, never executed, with its gaps listed |
 
 Hand-in:
 
@@ -304,6 +314,7 @@ Hand-in:
 | Trade-offs, what was cut, another week | [DECISIONS.md](DECISIONS.md) |
 | Numbers and method | [CURRENT_STATE.md](CURRENT_STATE.md), "Measurements" |
 | How AI was used | [AI_USAGE.md](AI_USAGE.md) |
+| Requirement by requirement, with the test that shows each | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) |
 | Five-minute video | Not recorded yet |
 
 Numbers (this machine, **live Anthropic model**, Claude Haiku 5.5, 13 turns on 21 Dec 2026, API

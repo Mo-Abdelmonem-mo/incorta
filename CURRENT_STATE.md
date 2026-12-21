@@ -1,6 +1,6 @@
 # Current state
 
-Updated 21 December 2026, Batch B (providers, cross-agent fallback, Codex, snapshots, preview gateway, full skills, operations) on top of Batch A. **One live validation
+Updated 21 December 2026, Batch C (security audit, release blockers, acceptance evidence) on top of Batch B. **No paid request was made in Batch C.** Where a Batch B line below is called a release blocker or an owner decision (an unreadable stored key, the preview frame's rights, the import route, the skill licence, hot reload), the Batch C section is the current word. **One live validation
 run was made with a real Anthropic key** in Milestone 05: 13 turns with Claude Code and
 OpenCode on Claude Haiku 5.5, estimated at USD 0.053 from reported tokens. The provider's own
 charge is not known here. OpenAI has not been run live. **No paid request was made in
@@ -18,10 +18,10 @@ current word.
 
 | Suite | What is real | What is scripted |
 |---|---|---|
-| `pnpm test` (283 API, 178 web) | Pure logic and component logic | n/a |
-| `pnpm test:backend` (174) | API, PostgreSQL, Redis | The agent |
-| `pnpm test:integration` (83) | API, PostgreSQL, Redis, OpenSandbox, the object store, sandbox image, Claude Code, OpenCode and Codex CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
-| `pnpm test:tls` (9) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
+| `pnpm test` (298 API and 1 skipped, 186 web) | Pure logic and component logic | n/a |
+| `pnpm test:backend` (202) | API, PostgreSQL, Redis | The agent |
+| `pnpm test:integration` (105) | API, PostgreSQL, Redis, OpenSandbox, the object store, sandbox image, Claude Code, OpenCode and Codex CLIs, the AI SDK harness, the package mirror and public npm | The provider (plain HTTP on the host) |
+| `pnpm test:tls` (12) | OpenSandbox and its egress sidecar over HTTPS, and both agent CLIs through it | The provider; the sidecar additionally trusts one throwaway test authority |
 | `pnpm test:browser` (27) | The web app in Chromium, API, PostgreSQL, Redis, OpenSandbox, the Claude Code and OpenCode CLIs | The provider |
 
 All five pass locally on the final tree. CI runs lint, typecheck, build, the first two suites,
@@ -429,6 +429,106 @@ does. Codex and every OpenAI path have never run against the real service.
 - A workspace over `WORKSPACE_SNAPSHOT_MAX_MB` (256 MB) cannot be saved or moved: its sandbox
   is kept until it expires, and a fallback or switch for it fails as `workspace_unavailable`.
 
+## Changed and verified in Batch C (security audit, release blockers, acceptance evidence)
+
+No paid request was made in this batch and no scan of the running application was started. Every
+test below used synthetic keys and the local stand-in provider. The requirement-by-requirement
+record is [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md); the unexecuted hosting runbook is
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Words used: FIXED means changed and shown by a named
+test; NARROWED means part is closed and part is open; OPEN means not changed.
+
+**The Batch B release blockers**
+
+| Blocker | Now | Evidence |
+|---|---|---|
+| An unreadable stored key fell back to the environment key | FIXED. The provider has no key until the stored one is revoked or replaced | `providers.backend.test.ts` › "without the host key, or with another one..." |
+| Revoking or replacing a key did not touch turns already running on it | FIXED. Their turns are stopped first; while they stop no key is in effect; then the new state applies. If the stored state cannot be read every key is withdrawn and the read is retried | same file › "stops the turns running on a key before the key that replaces it takes effect..." and "withdraws every key when the stored state cannot be read..." |
+| No way to change the master key | FIXED. `pnpm --filter @incorta/api credentials:rekey`, all rows or none | same file › "moves stored credentials to a new host key, all or none..." |
+| Direct sandbox ports | NARROWED. The command service (port 44772, also through the server's `/proxy` route, which asks for no server key) now demands a per-sandbox token of which the sandbox holds only a hash. **Still open:** the preview port 8080 is published on loopback and is also reachable through the server's `/proxy/8080` route, so a local process can read a preview without the gateway. The pinned runtime offers no setting for it | `sandbox-access.integration.test.ts` (9 tests) |
+| Preview frame without an origin; hot reload unproven | FIXED. The frame has its own origin; start-up refuses a preview domain on the application's site; a real Vite project's page, modules, socket, `js-update` and `full-reload` pass through the gateway | `preview-hmr.integration.test.ts`; `workspace.e2e.ts` (parent, cookie and service-worker probes) |
+| Sign-out and previews | Shown: the open socket closes and requests turn 404 within about 3 s | `preview.backend.test.ts` |
+| Skill import read 8 MiB before the sign-in check | FIXED, and the same for attachment uploads | `skills.backend.test.ts`, `workspace.backend.test.ts` |
+| Fallback on a silent stream and unchanged files only | FIXED. It now also needs proof that the model produced nothing in a stream that was watched; otherwise the turn ends as `continuation_required` and nothing is run again | `routing.backend.test.ts` › "does not move on, and asks the user to continue..."; `routing.test.ts` |
+| Snapshot cleanup | FIXED: removals drain with idle stop off, one failing delete no longer blocks the rest, objects no row refers to are removed after an hour | `continuity.integration.test.ts` › "stored copies that nothing refers to" |
+| Object store image and licence | Reviewed: Chainguard build of MinIO `RELEASE.2026-12-21T00-09-29Z`, runs as uid 65532, AGPLv3, unmodified, reached only over its S3 API by the API process. One High match (glibc, not reachable here). Publishing the source offer is the distributor's duty if this is ever offered to others as a service: owner decision |
+| Codex "model metadata not found" | Documented, not silenced. The pinned Codex CLI 0.172.0 ships no metadata for `gpt-5.4-mini` nor for `gpt-5.6`, so both run on its generic profile: no default reasoning effort, no `apply_patch` or tool-search tool, a generic base prompt. Turns complete. The only supported way to silence it is a hand-written model catalog, which would assert metadata nobody validated | probe scripts, not a test |
+
+**Findings of the audit and what was done**
+
+| # | Severity | Finding | Now |
+|---|---|---|---|
+| C1 | Medium | A sandbox holding a provider credential could send that provider any request under a key of its own (data out to somebody else's account), on any path, and on any port or protocol | FIXED. The sidecar delivers to a credentialed host only the request the credential was put into, closes TLS it cannot read, and lets nothing but TCP 80/443 and the mirror leave. `https-injection.tls.test.ts` (12), `credential-containment.integration.test.ts` |
+| C2 | Medium | A crafted workspace archive could make the host's check and `tar` disagree (bad header checksum, a "file" named like a directory, non-octal size) and so carry an unchecked entry | FIXED, each with a unit test in `workspace-archive.test.ts` |
+| C3 | Medium | One account could take every running-turn place; chats, attachment storage and open streams were unlimited | FIXED: `MAX_ACTIVE_TURNS_PER_USER` and four more limits. `turns.backend.test.ts`, `hardening.backend.test.ts`. **Open:** no per-account spending limit |
+| C4 | Medium | Sign-in limits were one shared bucket; a third party could lock an account | NARROWED: counted per address, per account and address, and per account at ten times the limit. **Open, by choice of design:** someone with ten addresses can still keep an owner out for 15 minutes |
+| C5 | Medium | `/api/health` opened new database and Redis connections on every call | FIXED: shared connections, one check at a time, short cache |
+| C6 | Low | Requests that change something relied on the Origin header alone | FIXED: `Sec-Fetch-Site` and a JSON content type are required as well; API answers carry no-frame, no-sniff and a closed content policy; the app refuses to be framed |
+| C7 | Low | The earlier conversation handed to a new session could close its own marker | FIXED: a random marker per hand-over |
+| C8 | Low | Expired sessions were never deleted | FIXED |
+| C9 | Info | PostgreSQL was pinned at 18.1 (68 High matches in the server, fixed in 18.7) | FIXED: 18.7 by digest; the development database was backed up first and kept its data |
+| C10 | High by scanner, on the key's path | The sidecar's TLS used OpenSSL 3.4.1 bundled in a Python wheel | FIXED: cryptography 48.0.1 and pyOpenSSL 26.2.0, hash-pinned; OpenSSL 4.0.1. **This build has never carried a connection to a real provider** |
+| C11 | Critical by scanner | OpenSandbox server image 1.3.1: 19 Critical matches; it runs as root with the Docker socket | OPEN. 16 are libcurl, used by no Python module in it; one is CPython's certificate denylist. Only a newer upstream image changes this: owner decision |
+| C12 | Low | A preview setting meant for `co.uk`-style endings could place previews on the application's own site | FIXED in the final review |
+
+Not exploited does not mean absent. No dynamic scanner was run; the route-by-route authorization
+review found nothing above Medium, and that is a review, not a proof.
+
+**Scanners run** (raw output kept outside the repository): Gitleaks 8.30.1, 0 findings in 90 of
+the 92 commits it reported scanning and 0 in the working tree; `pnpm audit`, 0 advisories in 581
+packages; Grype 0.124.0 on eight images and the lockfile (lockfile 0; sandbox image 22 Critical
+and 189 High, all inside the sandbox boundary or Windows-only; sidecar 5 Critical, the four
+recorded CVEs; none flagged as known-exploited); Semgrep 1.189.0 Community with metrics off, 6
+findings, none a defect. Semgrep's community rule packs are thin: this is not an OWASP audit.
+
+**Runtime skills.** The UI UX Pro Max package in the registry was compared with its publisher's
+repository: tag `v2.15.0`, MIT licence file present there. 44 of the 45 imported files are
+byte-identical to that tag; the 45th (`SKILL.md`) is not a committed file but equals what the
+publisher's installer renders from its templates at that tag. Its scripts open no network
+connection and start no process; one option writes files under a directory it is given.
+Verdict: PARTIALLY VERIFIED. **Version 2 stays imported and not in use**; version 1 (one
+file) is still the active one. That ordinary users cannot choose, change or override skills,
+that selection is by rule, that a script runs only in the sandbox, and rollback, are shown by
+the existing `skills.backend.test.ts` and `routing-skills.integration.test.ts`.
+
+**Image understanding.** A picture attached to a message is now sent to the model as an image
+part, by all three agents, as well as being copied into the workspace
+(`image-input.integration.test.ts`: the request body the stand-in received carries the image).
+**No real model has been shown a picture.**
+
+**Live provider validation: BLOCKED in this batch.** The owner's authorization is a total of
+USD 3 at Anthropic and USD 2 at OpenAI including what was spent before. What the provider has
+charged so far, what is left, and whether a dedicated OpenAI project with an enforced limit
+exists, can only be read in the providers' consoles. Nothing was sent.
+
+**Independent QA.** Browser QA: the `incorta-local` entry is unchanged (read-only, sign-in
+only, contexts `default`, `admin`, `user`); it does not list the preview gateway's origin, so
+it cannot load a preview frame. Security QA: `incorta-local` is registered and **disabled**,
+its engine has no model configured, and no run exists; its target is the separate
+`security-qa-server` with its own database, no provider key, zero budgets and no object store.
+
+**Test results on the final tree**
+
+| Suite | Result |
+|---|---|
+| Typecheck (API, web), lint | clean |
+| Web unit | 186 passed (14 files) |
+| API unit and backend | 500 passed, 1 skipped (29 files): 298 unit, 202 backend |
+| The same as CI runs it (no sandbox server, no object store) | 500 passed, 1 skipped |
+| Integration (real sandboxes, real agent CLIs, stand-in provider) | 105 passed (15 files) |
+| TLS | 12 passed |
+| Browser | 27 passed (Chromium, 9.7 minutes). A second run, made to rewrite the screenshots, failed once in `switching.e2e.ts`: a narrow-screen overflow check read the page in the instant after the resize. The check now waits for the layout; the file then passed 5 runs of 5. The full suite was not run a third time. |
+| Builds | API and web: exit 0 |
+
+**Release blockers that remain**
+
+1. The preview port of each sandbox is reachable on the machine without the gateway (above).
+2. The OpenSandbox server image's scanner matches, with the Docker socket (C11).
+3. The local infrastructure secrets (risk 17): a rotation procedure is written in
+   docs/DEPLOYMENT.md and has not been performed, as the owner asked.
+4. No live run on this tree: the new sidecar TLS build, image input, Codex and every OpenAI
+   path have never met a real provider.
+5. Linux, a clean second machine, and any browser but Chromium are unverified.
+
 ## Measurements
 
 **Live model** (Anthropic, Claude Haiku 5.5, 13 turns on 21 Dec 2026, API clock from the start
@@ -479,6 +579,28 @@ cache 11 s; building the sidecar image from nothing 27 s (95 s before its packag
 the snapshot archive) and the mirror image 2 s; the 1.5 GB sandbox image 279 s. Together
 about five and a half minutes, to which the first download of the
 base images (not timed) is added. A whole first run on a second machine was not timed.
+
+**Scripted provider, Batch C** (`pnpm bench`, same method, 5 runs each, on the final tree with
+the per-sandbox access token, the sidecar's port filter and its newer TLS library; record:
+[benchmark](docs/evidence/benchmark-scripted-2026-12-21T20-57-57-090Z.json)). Median / 95th
+percentile. **Not a measurement of any real model.**
+
+| | No pool | With the pool |
+|---|---|---|
+| Sandbox ready, first turn, Claude Code | 5.9 / 6.7 s | 0.08 / 0.08 s |
+| First text, first turn, Claude Code | 6.7 / 7.6 s | 1.00 / 1.03 s |
+| First text, first turn, OpenCode | 9.0 / 10.0 s | 3.3 / 3.5 s |
+| First text, later turn, Claude Code | 0.49 / 0.54 s | same |
+| First text, later turn, OpenCode | 0.30 / 0.34 s | same |
+| Two first turns at once, Claude Code | n/a | 1.00 / 1.04 s |
+| Pool of two filled from empty | n/a | 11.9 s (one run) |
+| Pool full again after one is taken | n/a | 6.1 / 6.3 s |
+| Idle pooled sandbox | n/a | about 6 MiB and 0.1 % CPU; its sidecar about 68 MiB |
+
+The Batch C security changes did not move these figures beyond run-to-run variation. Not
+measured in this batch: restore from a snapshot and an agent switch as separate timings (both
+cost a sandbox start plus the copy; the integration tests exercise them without timing them),
+storage per chat, and Codex. No live figure was taken.
 
 Not measured: any comparison with provider billing, and anything on OpenAI. The application records per
 turn: sandbox ready, first output, waiting for the user, active time, input, output, cache-read
@@ -700,12 +822,15 @@ Milestone 06:
 - The Debian 13 sidecar candidate with a live provider request, and on arm64 (its lock file
   is x86-64 only). It passed the real-sandbox and HTTPS suites with the stand-in on this machine.
 - A security scan through Security QA (registered, disabled, never run).
+- **Batch C:** everything in its "Release blockers that remain" list; a picture shown to a real
+  model; the web accessibility fixes looked at by a person (they are covered by unit tests and
+  the browser suite, not by a screen reader); the HTTP/2 path through the sidecar end to end;
+  the Debian 13 sidecar variant, which does not yet have the new port filter or TLS library.
 - **Batch B:** previews in any browser but Chromium (they need `*.localhost` to resolve to this
   machine; Firefox should, Safari does not); the real UI UX Pro Max script test on a machine
   without that package installed (it is skipped there, CI included; a synthetic skill with a
   script is always run); Codex and OpenAI with a real key; a provider connection test or model discovery
-  against the real services; questions to the user from Codex and OpenCode; attachments with
-  Codex; a real development server's hot reload through the preview gateway; the stopped
+  against the real services; questions to the user from Codex and OpenCode; the stopped
   ("files saved") state looked at in a browser; the administrator's stop, snapshot and delete
   pressed on the screen against a real sandbox (the delete dialog is browser-tested against a
   stand-in); the API process killed and started again with an open breaker; sandbox ports
@@ -729,7 +854,9 @@ Milestone 06:
 - A firewall between sandbox ports and everything but the preview gateway.
 - Self-service registration and password reset, e-mail, single sign-on, a second factor, more than the two roles.
 - Starting an agent before the first message.
-- A cloud deployment document. The five-minute video.
+- A deployment that was ever carried out (docs/DEPLOYMENT.md is a runbook nobody has executed,
+  with its own list of gaps: no production packaging, no backup commands). The five-minute video.
+- A per-account spending limit. A way to close the sandbox preview port on the Docker runtime.
 
 ## Next
 
@@ -747,3 +874,11 @@ Milestone 06:
    ports reachable by the gateway only.
 9. Owner: approve (or not) a small live check of effort, answer size and a skill in a real turn.
 10. Record the video; final check from a clean clone on 22 December.
+11. Owner (Batch C): read the providers' consoles and say what has been charged and what is
+    left of USD 3 and USD 2, and whether an OpenAI project with an enforced limit exists; only
+    then can the small live matrix run (one turn each for Claude Code, OpenCode and Codex,
+    effort, a skill, a picture, connection test and model discovery).
+12. Owner (Batch C): the sign-in ceiling (lockout by ten addresses against an unbounded spread
+    guess); whether users may see the routing and skill record of their own turns; a per-account
+    spending limit; the OpenSandbox server image; whether UI UX Pro Max version 2 goes into use;
+    whether to add the preview origin to Browser QA; whether to rotate the local secrets now.
