@@ -9,10 +9,10 @@
  *   - its own port (3101), on loopback only.
  *
  * One administrator is created so that the authenticated surface can be tested. Its password is
- * generated here and written to the private, untracked folder; it is never printed.
+ * generated here and written to an untracked local folder; it is never printed.
  *
  * Run with `pnpm --filter @incorta/api security-qa-server`; it stops on Ctrl+C. Starting it
- * authorises nothing: a scan is started separately, by the owner.
+ * authorises nothing: a scan is started separately, by the operator.
  */
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';

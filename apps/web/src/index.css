@@ -8,7 +8,7 @@
 @source "../node_modules/@streamdown/code/dist/*.js";
 
 /*
- * Incorta reference tokens (docs/design-reference/Incorta.css), mapped onto the variables
+ * Incorta reference tokens, mapped onto the variables
  * shadcn/ui and AI Elements read. Light theme only. `--caption` does not reach 4.5:1 on
  * white, so no text uses it; it is the field boundary colour (`--input`).
  */

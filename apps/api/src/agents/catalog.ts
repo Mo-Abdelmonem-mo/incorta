@@ -1,9 +1,8 @@
 /**
  * The agents, providers and models this deployment allows, and which combinations are valid.
  *
- * This is the single place a combination is authorised. It is static for now; when admin
- * management arrives it becomes the seed and shape of what an administrator edits. A model
- * a user asks for is never trusted: it is looked up here on the backend.
+ * This is the single place a combination is authorised. It is fixed in code: an
+ * administrator can switch a combination off, but not add one. A model a user asks for is never trusted: it is looked up here on the backend.
  */
 
 export type ProviderId = 'anthropic' | 'openai';

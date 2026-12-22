@@ -55,7 +55,7 @@ export const ONLY: ReadonlySet<string> | undefined = ((): ReadonlySet<string> | 
   return named.length === 0 ? undefined : new Set(named);
 })();
 
-/** The scenarios kept from the earlier walk-through cost turns of their own, so a live run takes them only when asked. */
+/** The extra scenarios cost turns of their own, so a live run takes them only when asked. */
 export const EXTRAS = process.env['LIVE_EXTRAS'] === '1' || !LIVE;
 
 /**

@@ -8,7 +8,7 @@ if (requested !== undefined && requested !== '' && requested !== APPROVAL) {
   throw new Error(`LIVE_PROVIDER_TESTS is set but is not the approval phrase. Unset it for a dry run, or set it to exactly "${APPROVAL}".`);
 }
 
-/** True only with the owner's explicit approval in the environment. */
+/** True only with the operator's explicit approval in the environment. */
 export const LIVE = requested === APPROVAL;
 export const MODE: 'live' | 'dry' = LIVE ? 'live' : 'dry';
 
@@ -22,8 +22,8 @@ const API_PORT = '3901';
  * the walk-through itself and is not evidence of a live provider integration. Needs
  * `pnpm infra:up` and free host ports 80, 3901 and 5273.
  *
- * Live: nothing is started here. It drives the owner's running `pnpm dev` at localhost:5173,
- * which calls the real providers with the keys and limits in the owner's `.env`. Needs
+ * Live: nothing is started here. It drives the operator's running `pnpm dev` at localhost:5173,
+ * which calls the real providers with the keys and limits in the operator's `.env`. Needs
  * LIVE_ADMIN_EMAIL, LIVE_ADMIN_PASSWORD, LIVE_PROVIDERS, LIVE_MAX_USD_ANTHROPIC and
  * LIVE_MAX_USD_OPENAI (e2e/live/plan.ts). Nothing is recorded that could hold a cookie or
  * a typed password: no trace, no video, no failure screenshots.

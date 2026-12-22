@@ -1,11 +1,12 @@
-# NOT THE DEFAULT. An alternative to egress/Dockerfile for the owner to decide on: the same
+# NOT THE DEFAULT. An optional alternative to egress/Dockerfile: the same
 # OpenSandbox egress sidecar, rebuilt from upstream source on Debian 13 (trixie), with the same
 # hardening. It exists because three of the five Critical scanner matches in the default
 # sidecar (glibc and SQLite) have no fix in Debian 12, which is what upstream publishes.
 #
 # Tested on 21 Dec 2026 on x86-64: the real-sandbox suite and the HTTPS credential suite pass
-# with it (pnpm test:integration, pnpm test:tls), scripted provider only. What stands between
-# it and being the default is in CURRENT_STATE.md: the lock file is x86-64 only, the build
+# with it (pnpm test:integration, pnpm test:tls), scripted provider only. That was before the
+# default image gained the port filter and the preview guard, which this one lacks. What stands between
+# it and being the default: the lock file is x86-64 only, the build
 # fetches upstream source from GitHub, and it has never carried a live provider request.
 #
 #   pnpm egress:build:trixie            builds incorta-egress:trixie

@@ -37,7 +37,7 @@ import {
  * again after every scenario.
  *
  * Dry mode runs against the scripted provider and proves this file, not a provider. Live mode
- * (see playwright.live.config.ts) drives the owner's running application, which calls the real
+ * (see playwright.live.config.ts) drives the operator's running application, which calls the real
  * providers: every turn below is then a paid request, on the cheapest model of its provider.
  */
 
@@ -314,7 +314,7 @@ test('walks through the workspace and the control center, and records what each 
     turns: TurnPlan;
     /** Providers it cannot do without. */
     needs?: ReadonlyArray<ProviderId>;
-    /** Kept from the earlier walk-through: taken in a live run only with LIVE_EXTRAS=1 or by name. */
+    /** An extra: taken in a live run only with LIVE_EXTRAS=1 or by name. */
     extra?: boolean;
     body: (measurements: Measurements) => Promise<string>;
   }
@@ -1262,7 +1262,7 @@ test('walks through the workspace and the control center, and records what each 
       body: async (m) => {
         const control = adminPage();
         if (!LIVE) {
-          // A fixture of the dry run only. On the owner's application the scenario takes whatever skill is in use and activates nothing.
+          // A fixture of the dry run only. On the operator's application the scenario takes whatever skill is in use and activates nothing.
           const name = 'walkthrough-notes';
           const skillMd = `---\nname: ${name}\ndescription: Notes for the dry walk-through.\n---\n# Notes\n\nRule: walkthrough-rule-7c1e.\n`;
           const { version } = (await change(control, 'post', '/api/admin/skills/import', { skillMd, files: [], note: 'Dry walk-through fixture' })) as { version: number };
@@ -1307,7 +1307,7 @@ test('walks through the workspace and the control center, and records what each 
       },
     },
 
-    /* Kept from the earlier walk-through. */
+    /* Extras. */
 
     {
       id: 'attach-text',
@@ -1588,7 +1588,7 @@ test('walks through the workspace and the control center, and records what each 
     expect((await target.request.post('/api/session/sign-in', { data: { email, password } })).status(), 'the user signs in').toBe(200);
   };
 
-  /** What only the dry run does to the test server before it looks at it: nothing here is ever done to the owner's application. */
+  /** What only the dry run does to the test server before it looks at it: nothing here is ever done to the operator's application. */
   const prepareDryServer = async (admin: Page): Promise<void> => {
     if (LIVE) return;
     if (ENABLED.has('openai')) {
@@ -1610,7 +1610,7 @@ test('walks through the workspace and the control center, and records what each 
   };
 
   /**
-   * Reads, and changes nothing on the owner's application: are the credentials present, what
+   * Reads, and changes nothing on the operator's application: are the credentials present, what
    * are the limits, do they hold the ceilings given for this run, is there room for the planned
    * turns. Returns what stops the run before any turn, and what is only worth knowing.
    */

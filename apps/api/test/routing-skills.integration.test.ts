@@ -334,7 +334,7 @@ describe('skills, effort and fallback through the harness, with a scripted provi
       await admin.json('PUT', `/admin/skills/${NAME}`, { enabled: false });
     });
 
-    // The real package, when this machine has it: not in the repository, so skipped elsewhere.
+    // The full package is not in the repository: skipped unless it is installed locally.
     const PACKAGE = process.env['UI_UX_PRO_MAX_DIR'] ?? join(homedir(), '.claude', 'skills', 'ui-ux-pro-max');
     it.skipIf(!existsSync(join(PACKAGE, 'SKILL.md')))('provisions the full UI UX Pro Max package and runs its search script in the sandbox', async () => {
       const { skillMd, files } = await readSkillDirectory(PACKAGE, { onlySkillMd: false, exclude: [] });
