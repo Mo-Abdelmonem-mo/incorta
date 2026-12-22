@@ -107,9 +107,11 @@ describe('turn lifecycle with a scripted agent', () => {
   });
 
   it('rejects a second message while the chat is running a turn', async () => {
+    const holding = runner.holding;
     const chat = await user.createChat();
     const held = await user.send(chat.id, 'hold');
-    await until(() => isRunning(chat.id));
+    // Not merely recorded as running: `release` only opens the gate for a turn that has reached it.
+    await until(() => runner.holding > holding);
     const second = await user.send(chat.id, 'another');
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({ code: 'turn_in_progress' });
@@ -119,6 +121,7 @@ describe('turn lifecycle with a scripted agent', () => {
   });
 
   it('keeps the turn running when the browser disconnects, and replays it in order on reconnect', async () => {
+    const holding = runner.holding;
     const chat = await user.createChat();
     const leaving = new AbortController();
     const first = await fetch(`${api.url}/api/chats/${chat.id}/turns`, {
@@ -129,7 +132,8 @@ describe('turn lifecycle with a scripted agent', () => {
     });
     expect(first.status).toBe(200);
     leaving.abort();
-    await until(() => isRunning(chat.id));
+    // Not merely recorded as running: `release` only opens the gate for a turn that has reached it.
+    await until(() => runner.holding > holding);
 
     // A refresh, and a second tab, both rejoin from the beginning.
     const [tabOne, tabTwo] = await Promise.all([user.request('GET', `/chats/${chat.id}/stream`), user.request('GET', `/chats/${chat.id}/stream`)]);
@@ -145,7 +149,9 @@ describe('turn lifecycle with a scripted agent', () => {
 
   it('stops a turn, keeps the partial answer and leaves other chats running', async () => {
     const [chat, other] = await Promise.all([user.createChat(), user.createChat()]);
+    const holding = runner.holding;
     const otherStream = await user.send(other.id, 'hold');
+    await until(() => runner.holding > holding);
     const stream = await user.send(chat.id, 'words:400');
     const turnId = stream.headers.get('x-turn-id') ?? '';
     await until(async () => messageText((await open(chat.id)).messages[1]).length > 0 || runner.runs.at(-1)?.abortSignal.aborted === true, 15_000);
