@@ -228,6 +228,32 @@ function runStep(conversation: ReadonlyArray<unknown>, tools: unknown): { tool: 
   return { tool, input: { [SHELL_TOOLS[tool] ?? 'command']: Buffer.from(encoded, 'base64').toString() } };
 }
 
+/** The question tool this application offers to an agent without one of its own, and what the script asks with it. */
+const HOST_QUESTIONS = 'askUserQuestions';
+const HOST_QUESTION = {
+  allowPartialAnswers: false,
+  questions: [
+    {
+      id: 'colour',
+      question: 'Which colour should the button be?',
+      header: 'Colour',
+      options: [
+        { id: 'blue', label: 'Blue' },
+        { id: 'green', label: 'Green' },
+      ],
+    },
+  ],
+};
+
+/** Whether a request with the ask marker is to be answered with the question, or already carries the answer to it. */
+function hostQuestionStep(conversation: ReadonlyArray<unknown>, tools: unknown): 'ask' | 'answered' | undefined {
+  const offered = (Array.isArray(tools) ? tools : []).some((tool) => (tool as { name?: unknown } | null)?.name === HOST_QUESTIONS);
+  const prompt = conversation.findLastIndex((item) => (item as { role?: unknown } | null)?.role === 'user');
+  if (!offered || prompt < 0 || !ownText(conversation[prompt]).includes(ASK)) return undefined;
+  const answered = conversation.slice(prompt + 1).some((item) => (item as { type?: unknown } | null)?.type === 'function_call_output');
+  return answered ? 'answered' : 'ask';
+}
+
 async function writeEvents(response: ServerResponse, events: string[], delayMs: number): Promise<void> {
   response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
   for (const event of events) {
@@ -395,7 +421,10 @@ export class ScriptedProvider {
       return;
     }
     if (path.endsWith('/responses')) {
-      await writeEvents(response, openaiText(model, REPLY, this.usage), delayMs);
+      const question = hostQuestionStep(conversation, json.tools);
+      const events =
+        question === 'ask' ? openaiToolCall(model, HOST_QUESTIONS, HOST_QUESTION) : openaiText(model, question === 'answered' ? 'Thanks, noted.' : REPLY, this.usage);
+      await writeEvents(response, events, delayMs);
     } else if (path.endsWith('/messages')) {
       const build = buildStep(conversation, json.tools);
       if (build !== undefined) {

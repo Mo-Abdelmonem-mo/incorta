@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Sessions } from '../src/auth/principal.js';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
-import { NO_POOL, sandboxes, sh } from './support/sandbox.js';
-import { REPLY, run, RUN_DONE, ScriptedProvider, SLOW, STAND_INS } from './support/scripted-provider.js';
+import { credentialRules, NO_POOL, sandboxes, sh } from './support/sandbox.js';
+import { ASK, REPLY, run, RUN_DONE, ScriptedProvider, SLOW, STAND_INS } from './support/scripted-provider.js';
 
 /**
  * Codex through the pinned harness adapter: the real Codex CLI in a real sandbox. Only the model
@@ -90,6 +90,30 @@ describe('Codex through the harness, with a scripted provider', () => {
     // Same sandbox, and the model is sent the earlier exchange by Codex's own session.
     expect(await sandboxOf(id)).toBe(sandboxId);
     expect(provider.modelRequests().at(-1)?.messages ?? 0).toBeGreaterThan(before);
+  });
+
+  it('asks the user a question, keeps the credential away while it waits, and continues with the answer', async () => {
+    const id = await createChat();
+    const stream = await user.send(id, `${ASK} Pick a colour.`);
+    interface Opened {
+      activeTurn: { id: string; status: string; pendingQuestion: { toolCallId: string; input: unknown } | null } | null;
+      messages: Array<{ parts: unknown[] }>;
+    }
+    await until(async () => (await user.json<Opened>('GET', `/chats/${id}`)).activeTurn?.status === 'awaiting_answer', 60_000);
+    const { activeTurn } = await user.json<Opened>('GET', `/chats/${id}`);
+    const toolCallId = activeTurn?.pendingQuestion?.toolCallId;
+    expect(JSON.stringify(activeTurn?.pendingQuestion?.input)).toContain('Which colour should the button be?');
+    expect(await credentialRules(await sandboxOf(id))).toEqual({ credentials: [], bindings: [] });
+
+    const answer = { action: 'answered', answers: { colour: { optionIds: ['blue'] } } };
+    expect((await user.request('POST', `/chats/${id}/turns/${activeTurn?.id}/answer`, { toolCallId, output: answer })).status).toBe(204);
+    const chunks = await readStream(stream);
+    expect(textOf(chunks)).toContain('Thanks, noted.');
+    expect((await finished(id)).status).toBe('completed');
+    // The model was sent the user's choice, and the conversation keeps it once.
+    expect(provider.modelRequests().at(-1)?.body).toContain('blue');
+    expect(chunks.filter((chunk) => chunk.type === 'tool-output-available' && chunk.toolCallId === toolCallId)).toEqual([{ type: 'tool-output-available', toolCallId, output: answer }]);
+    expect((await user.json<Opened>('GET', `/chats/${id}`)).messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ toolCallId, state: 'output-available', output: answer }));
   });
 
   it('runs a shell command the model asks for, inside the sandbox, as the sandbox user', async () => {

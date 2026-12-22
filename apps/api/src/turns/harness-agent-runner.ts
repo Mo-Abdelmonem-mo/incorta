@@ -1,3 +1,4 @@
+import { HARNESS_V1_BUILTIN_TOOLS } from '@ai-sdk/harness';
 import { type HarnessAgentResumeSessionState, HarnessAgent } from '@ai-sdk/harness/agent';
 import { createClaudeCode } from '@ai-sdk/harness-claude-code';
 import { createCodex } from '@ai-sdk/harness-codex';
@@ -17,6 +18,17 @@ import { AgentRunFailed, classifyAgentError, type AgentRunner, type AgentTurnOut
 import { PROVIDER_DESTINATIONS, type ProviderDestinations, resolveDestination } from './provider-destination.js';
 
 const QUESTIONS_TOOL = 'askUserQuestions';
+/**
+ * The harness's own question tool, offered by the host to an agent that has none (Codex). It has
+ * no `execute`, so the harness pauses the turn on it exactly as it does on a built-in question.
+ */
+const HOST_QUESTIONS = {
+  [QUESTIONS_TOOL]: {
+    ...HARNESS_V1_BUILTIN_TOOLS.askUserQuestions,
+    description:
+      'Ask the user one or more questions and wait for the answers. Use it when the user asks to be asked, or when a decision is theirs and guessing would waste work. Offer options where you can, each with a short id and label.',
+  },
+};
 /** Where a message's attachments are placed inside the workspace. */
 const ATTACHMENTS_DIRECTORY = '/workspace/.attachments';
 
@@ -173,6 +185,7 @@ export class HarnessAgentRunner implements AgentRunner {
           .filter((part) => part !== undefined)
           .join('\n\n'),
         skills: request.runtime.skills.map(({ name, description, content, files }) => ({ name, description, content, files })),
+        ...(selection.agent.id === 'codex' ? { tools: HOST_QUESTIONS } : {}),
         // Every session works in /workspace itself. By default each gets a directory of its own under
         // it, and an agent the chat moves to then would not find what the last one made.
         sandboxConfig: { workDir: '.' },
@@ -380,6 +393,8 @@ export class HarnessAgentRunner implements AgentRunner {
       return createClaudeCode({
         auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { ANTHROPIC_BASE_URL: standIn }) },
         ...(runtime.effort === undefined ? {} : { effort: runtime.effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' }),
+        // The turn's own limit on the wait ends it with a clear reason; the agent's comes after it.
+        questionTimeoutMs: (this.config.turns.questionWaitSeconds + 60) * 1000,
         env: {
           // Claude Code names each new session with a request of its own to the chat's model, and does
           // not count it in the usage it reports. Nothing here shows that name.
