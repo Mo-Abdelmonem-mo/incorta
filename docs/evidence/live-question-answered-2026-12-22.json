@@ -1,0 +1,36 @@
+{
+ "what": "A question answered in the page, then the page loaded again, in Chromium with real providers",
+ "at": "2026-12-22T11:59:51.035Z",
+ "runs": [
+  {
+   "agentId": "claude-code",
+   "modelId": "claude-haiku-5-5",
+   "shownRightAfter": "You answered: Green",
+   "shownAfterReload": "You answered: Green",
+   "shownAsUnanswered": 0,
+   "passed": true,
+   "recordedAs": [
+    {
+     "agent_id": "claude-code",
+     "model_id": "claude-haiku-5-5",
+     "status": "completed"
+    }
+   ]
+  },
+  {
+   "agentId": "opencode",
+   "modelId": "claude-haiku-5-5",
+   "shownRightAfter": "You answered: Green",
+   "shownAfterReload": "You answered: Green",
+   "shownAsUnanswered": 0,
+   "passed": true,
+   "recordedAs": [
+    {
+     "agent_id": "opencode",
+     "model_id": "claude-haiku-5-5",
+     "status": "completed"
+    }
+   ]
+  }
+ ]
+}

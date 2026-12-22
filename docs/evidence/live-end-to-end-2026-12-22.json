@@ -1,0 +1,112 @@
+{
+ "what": "One chat from start to end in Chromium with real providers: build and preview a page, change it while the browser is refreshed, move to another agent and provider, attach a picture, answer a question, stop an answer",
+ "at": "2026-12-22T11:59:51.032Z",
+ "steps": [
+  {
+   "name": "the chat is the one asked for",
+   "ok": true,
+   "ms": 25,
+   "seen": "Claude Haiku 5.5"
+  },
+  {
+   "name": "prompt 1: build and serve the page",
+   "ok": true,
+   "ms": 12500,
+   "seen": "ended"
+  },
+  {
+   "name": "Files tab and viewer",
+   "ok": true,
+   "ms": 285,
+   "seen": "index.html open"
+  },
+  {
+   "name": "Preview tab",
+   "ok": true,
+   "ms": 170,
+   "seen": "Quarterly report"
+  },
+  {
+   "name": "prompt 2 with a refresh while it runs",
+   "ok": true,
+   "ms": 6260,
+   "seen": {
+    "runningAtRefresh": true
+   }
+  },
+  {
+   "name": "preview after the edit",
+   "ok": true,
+   "ms": 36,
+   "seen": "new heading shown"
+  },
+  {
+   "name": "change to OpenCode, GPT-5.4 mini",
+   "ok": true,
+   "ms": 276,
+   "seen": "OpenCode / GPT-5.4 mini\nOpenAI"
+  },
+  {
+   "name": "prompt 3: picture, question, answer",
+   "ok": true,
+   "ms": 13753,
+   "seen": {
+    "heading": true,
+    "picture": true,
+    "style": true
+   }
+  },
+  {
+   "name": "prompt 4, then Stop",
+   "ok": true,
+   "ms": 4432,
+   "seen": {
+    "keptCharacters": 269
+   }
+  },
+  {
+   "name": "usage line and control center",
+   "ok": true,
+   "ms": 213,
+   "seen": "est. $0.0107"
+  }
+ ],
+ "turns": [
+  {
+   "agent_id": "claude-code",
+   "model_id": "claude-haiku-5-5",
+   "status": "completed",
+   "sandbox_pooled": true,
+   "sandbox_ready_ms": 85,
+   "first_output_ms": 10634,
+   "usage_cost_microusd": "10677"
+  },
+  {
+   "agent_id": "claude-code",
+   "model_id": "claude-haiku-5-5",
+   "status": "completed",
+   "sandbox_pooled": false,
+   "sandbox_ready_ms": 62,
+   "first_output_ms": 3811,
+   "usage_cost_microusd": "5393"
+  },
+  {
+   "agent_id": "opencode",
+   "model_id": "gpt-5.4-mini",
+   "status": "completed",
+   "sandbox_pooled": true,
+   "sandbox_ready_ms": 1722,
+   "first_output_ms": 7186,
+   "usage_cost_microusd": "8881"
+  },
+  {
+   "agent_id": "opencode",
+   "model_id": "gpt-5.4-mini",
+   "status": "cancelled",
+   "sandbox_pooled": false,
+   "sandbox_ready_ms": 50,
+   "first_output_ms": 1401,
+   "usage_cost_microusd": null
+  }
+ ]
+}

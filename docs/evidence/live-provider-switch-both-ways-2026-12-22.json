@@ -1,0 +1,268 @@
+{
+ "what": "Six paid turns in three chats, sent by a script through the running application (its API), on Docker Desktop for Windows while other tests ran on the same machine, so the times are not a benchmark. Synthetic content only.",
+ "at": "2026-12-22T11:36:18.291Z",
+ "chats": [
+  {
+   "name": "Anthropic to OpenAI: Claude Code, Sonnet 5.5, then OpenCode, GPT-5.6 Sol",
+   "first": {
+    "firstOutputMs": 4427,
+    "totalMs": 7775,
+    "tools": [
+     "askUserQuestions",
+     "write"
+    ],
+    "asked": true,
+    "answer": "I created `/workspace/choice.txt` containing `mark-0ec81a74 Green`."
+   },
+   "second": {
+    "firstOutputMs": 9253,
+    "totalMs": 12792,
+    "tools": [
+     "bash"
+    ],
+    "answer": "Green\nmark-0ec81a74 Green"
+   },
+   "passed": true,
+   "turns": [
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "claude-code",
+     "model_id": "claude-sonnet-5-5",
+     "input_tokens": "6",
+     "output_tokens": "246",
+     "cache_read_tokens": "37685",
+     "cache_write_tokens": "19056",
+     "reported_cost_microusd": "53881",
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "53881",
+     "sandbox_ready_ms": 131,
+     "sandbox_created": true,
+     "first_output_ms": 7031,
+     "waiting_ms": "650",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 3,
+      "stream_open": 1761,
+      "first_output": 7031,
+      "prompt_ready": 910,
+      "agent_session": 885,
+      "sandbox_ready": 131
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    },
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "opencode",
+     "model_id": "gpt-5.6-sol",
+     "input_tokens": "6",
+     "output_tokens": "79",
+     "cache_read_tokens": "6496",
+     "cache_write_tokens": "6581",
+     "reported_cost_microusd": null,
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "46780",
+     "sandbox_ready_ms": 2155,
+     "sandbox_created": true,
+     "first_output_ms": 9233,
+     "waiting_ms": "0",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 2,
+      "stream_open": 2713,
+      "first_output": 9233,
+      "prompt_ready": 2578,
+      "agent_session": 2551,
+      "sandbox_ready": 2156
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    }
+   ],
+   "deleted": 204
+  },
+  {
+   "name": "OpenAI to Anthropic and back: Codex, GPT-5.4 mini; OpenCode, Sonnet 5.5; Codex, GPT-5.6 Sol",
+   "first": {
+    "firstOutputMs": 3161,
+    "totalMs": 6871,
+    "tools": [
+     "bash",
+     "bash"
+    ],
+    "answer": "I’ll create the files, launch the static server detached, then verify it with `curl`.`curl` isn’t installed here, so I’m verifying the server another way.Done."
+   },
+   "preview": {
+    "status": 200,
+    "hasHeading": true
+   },
+   "second": {
+    "firstOutputMs": 6805,
+    "totalMs": 7540,
+    "tools": [
+     "bash"
+    ],
+    "answer": "Violet\nmark-e159e0fa Violet"
+   },
+   "third": {
+    "firstOutputMs": 3550,
+    "totalMs": 4766,
+    "tools": [
+     "bash"
+    ],
+    "answer": "I’ll print the file once and return only the requested two lines.Violet\nmark-e159e0fa Violet"
+   },
+   "passed": true,
+   "turns": [
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "codex",
+     "model_id": "gpt-5.4-mini",
+     "input_tokens": "8333",
+     "output_tokens": "302",
+     "cache_read_tokens": "15104",
+     "cache_write_tokens": "0",
+     "reported_cost_microusd": null,
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "8742",
+     "sandbox_ready_ms": 106,
+     "sandbox_created": true,
+     "first_output_ms": 3142,
+     "waiting_ms": "0",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 3,
+      "stream_open": 540,
+      "first_output": 3142,
+      "prompt_ready": 420,
+      "agent_session": 390,
+      "sandbox_ready": 106
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    },
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "opencode",
+     "model_id": "claude-sonnet-5-5",
+     "input_tokens": "6",
+     "output_tokens": "75",
+     "cache_read_tokens": "11592",
+     "cache_write_tokens": "11669",
+     "reported_cost_microusd": null,
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "31094",
+     "sandbox_ready_ms": 1920,
+     "sandbox_created": true,
+     "first_output_ms": 7510,
+     "waiting_ms": "0",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 2,
+      "stream_open": 2327,
+      "first_output": 7510,
+      "prompt_ready": 2219,
+      "agent_session": 2192,
+      "sandbox_ready": 1920
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    },
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "codex",
+     "model_id": "gpt-5.6-sol",
+     "input_tokens": "6",
+     "output_tokens": "93",
+     "cache_read_tokens": "10031",
+     "cache_write_tokens": "10141",
+     "reported_cost_microusd": null,
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "71217",
+     "sandbox_ready_ms": 1947,
+     "sandbox_created": true,
+     "first_output_ms": 3537,
+     "waiting_ms": "0",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 2,
+      "stream_open": 2361,
+      "first_output": 3537,
+      "prompt_ready": 2252,
+      "agent_session": 2224,
+      "sandbox_ready": 1947
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    }
+   ],
+   "deleted": 204
+  },
+  {
+   "name": "Preview: OpenCode, GPT-5.4 mini",
+   "first": {
+    "firstOutputMs": 5853,
+    "totalMs": 15334,
+    "tools": [
+     "fileChange",
+     "bash",
+     "bash"
+    ],
+    "answer": "Creating the page and bringing up the detached static server, then I’ll verify it with `curl`.`curl` isn’t installed here, so I’m verifying the server with Python’s HTTP client instead.Created `index.html`, started the detached server on port `8080`, and verified it responds with HTTP 200."
+   },
+   "preview": {
+    "status": 200,
+    "hasHeading": true
+   },
+   "passed": true,
+   "turns": [
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "opencode",
+     "model_id": "gpt-5.4-mini",
+     "input_tokens": "7593",
+     "output_tokens": "867",
+     "cache_read_tokens": "19456",
+     "cache_write_tokens": "0",
+     "reported_cost_microusd": null,
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "11056",
+     "sandbox_ready_ms": 81,
+     "sandbox_created": true,
+     "first_output_ms": 5831,
+     "waiting_ms": "0",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 3,
+      "stream_open": 490,
+      "first_output": 5831,
+      "prompt_ready": 374,
+      "agent_session": 348,
+      "sandbox_ready": 80
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    }
+   ],
+   "deleted": 204
+  }
+ ]
+}

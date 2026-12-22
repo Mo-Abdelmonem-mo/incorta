@@ -1,0 +1,945 @@
+{
+ "what": "A measured series with real providers through the running application: a first turn and a follow-up in a new chat, for each agent and model, one after another with no tests running. Prompts: a one-sentence greeting without tools, then a question about the first message.",
+ "at": "2026-12-22T11:52:34.511Z",
+ "environment": "Windows 11, Docker Desktop, warm pool of 2 per provider",
+ "clocks": "firstOutputMs, sandboxReadyMs: the API, from the start of the turn. clientFirstTextMs, clientTotalMs: the caller.",
+ "cost": "usageCostMicroUsd is an estimate from the reported tokens and list prices, not an invoice.",
+ "turns": [
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 63,
+   "firstOutputMs": 2537,
+   "clientFirstTextMs": 2562,
+   "clientTotalMs": 3201,
+   "tokens": {
+    "input": 2,
+    "output": 7,
+    "cache_read": 0,
+    "cache_write": 19306
+   },
+   "usageCostMicroUsd": 12085
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 52,
+   "firstOutputMs": 1657,
+   "clientFirstTextMs": 1679,
+   "clientTotalMs": 1846,
+   "tokens": {
+    "input": 2,
+    "output": 29,
+    "cache_read": 19305,
+    "cache_write": 62
+   },
+   "usageCostMicroUsd": 1078
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 52,
+   "firstOutputMs": 1829,
+   "clientFirstTextMs": 1843,
+   "clientTotalMs": 2606,
+   "tokens": {
+    "input": 2,
+    "output": 18,
+    "cache_read": 14881,
+    "cache_write": 3602
+   },
+   "usageCostMicroUsd": 10678
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 54,
+   "firstOutputMs": 1347,
+   "clientFirstTextMs": 1362,
+   "clientTotalMs": 1561,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 18482,
+    "cache_write": 48
+   },
+   "usageCostMicroUsd": 2267
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 61,
+   "firstOutputMs": 4020,
+   "clientFirstTextMs": 4034,
+   "clientTotalMs": 4056,
+   "tokens": {
+    "input": 4,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 11175
+   },
+   "usageCostMicroUsd": 7002
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 57,
+   "firstOutputMs": 1104,
+   "clientFirstTextMs": 1120,
+   "clientTotalMs": 1247,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 11175,
+    "cache_write": 36
+   },
+   "usageCostMicroUsd": 656
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-sonnet-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 54,
+   "firstOutputMs": 3808,
+   "clientFirstTextMs": 3821,
+   "clientTotalMs": 3956,
+   "tokens": {
+    "input": 4,
+    "output": 15,
+    "cache_read": 0,
+    "cache_write": 11177
+   },
+   "usageCostMicroUsd": 28101
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-sonnet-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 58,
+   "firstOutputMs": 785,
+   "clientFirstTextMs": 804,
+   "clientTotalMs": 1001,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 11177,
+    "cache_write": 45
+   },
+   "usageCostMicroUsd": 1529
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.4-mini",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 54,
+   "firstOutputMs": 6234,
+   "clientFirstTextMs": 6246,
+   "clientTotalMs": 6325,
+   "tokens": {
+    "input": 6255,
+    "output": 23,
+    "cache_read": 0,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 4795
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.4-mini",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 51,
+   "firstOutputMs": 2576,
+   "clientFirstTextMs": 2587,
+   "clientTotalMs": 2659,
+   "tokens": {
+    "input": 145,
+    "output": 63,
+    "cache_read": 6144,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 854
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.6-sol",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 58,
+   "firstOutputMs": 4007,
+   "clientFirstTextMs": 4020,
+   "clientTotalMs": 4140,
+   "tokens": {
+    "input": 3,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 6252
+   },
+   "usageCostMicroUsd": 39270
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.6-sol",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 53,
+   "firstOutputMs": 871,
+   "clientFirstTextMs": 886,
+   "clientTotalMs": 1127,
+   "tokens": {
+    "input": 3,
+    "output": 19,
+    "cache_read": 6252,
+    "cache_write": 34
+   },
+   "usageCostMicroUsd": 3924
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.4-mini",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 53,
+   "firstOutputMs": 1357,
+   "clientFirstTextMs": 1370,
+   "clientTotalMs": 1423,
+   "tokens": {
+    "input": 7513,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 5662
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.4-mini",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 56,
+   "firstOutputMs": 795,
+   "clientFirstTextMs": 807,
+   "clientTotalMs": 931,
+   "tokens": {
+    "input": 123,
+    "output": 23,
+    "cache_read": 7424,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 753
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.6-sol",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 62,
+   "firstOutputMs": 1630,
+   "clientFirstTextMs": 1644,
+   "clientTotalMs": 1697,
+   "tokens": {
+    "input": 3,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 9690
+   },
+   "usageCostMicroUsd": 60758
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.6-sol",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 48,
+   "firstOutputMs": 2562,
+   "clientFirstTextMs": 2575,
+   "clientTotalMs": 2634,
+   "tokens": {
+    "input": 3,
+    "output": 41,
+    "cache_read": 9690,
+    "cache_write": 34
+   },
+   "usageCostMicroUsd": 6303
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 53,
+   "firstOutputMs": 2067,
+   "clientFirstTextMs": 2087,
+   "clientTotalMs": 2703,
+   "tokens": {
+    "input": 2,
+    "output": 6,
+    "cache_read": 19306,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 982
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 53,
+   "firstOutputMs": 1581,
+   "clientFirstTextMs": 1600,
+   "clientTotalMs": 1768,
+   "tokens": {
+    "input": 2,
+    "output": 29,
+    "cache_read": 19305,
+    "cache_write": 61
+   },
+   "usageCostMicroUsd": 1077
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 57,
+   "firstOutputMs": 1758,
+   "clientFirstTextMs": 1772,
+   "clientTotalMs": 2436,
+   "tokens": {
+    "input": 2,
+    "output": 18,
+    "cache_read": 18483,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 2033
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 47,
+   "firstOutputMs": 1287,
+   "clientFirstTextMs": 1301,
+   "clientTotalMs": 1498,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 18530,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 2151
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 59,
+   "firstOutputMs": 4113,
+   "clientFirstTextMs": 4127,
+   "clientTotalMs": 4171,
+   "tokens": {
+    "input": 4,
+    "output": 6,
+    "cache_read": 11175,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 576
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 54,
+   "firstOutputMs": 952,
+   "clientFirstTextMs": 966,
+   "clientTotalMs": 1074,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 11211,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 636
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-sonnet-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 53,
+   "firstOutputMs": 3689,
+   "clientFirstTextMs": 3702,
+   "clientTotalMs": 3788,
+   "tokens": {
+    "input": 4,
+    "output": 15,
+    "cache_read": 11177,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 1276
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-sonnet-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 67,
+   "firstOutputMs": 836,
+   "clientFirstTextMs": 853,
+   "clientTotalMs": 1066,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 11222,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 1421
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.4-mini",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 57,
+   "firstOutputMs": 4784,
+   "clientFirstTextMs": 4799,
+   "clientTotalMs": 4874,
+   "tokens": {
+    "input": 6255,
+    "output": 22,
+    "cache_read": 0,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 4791
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.4-mini",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 68,
+   "firstOutputMs": 1167,
+   "clientFirstTextMs": 1183,
+   "clientTotalMs": 1254,
+   "tokens": {
+    "input": 145,
+    "output": 54,
+    "cache_read": 6144,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 813
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.6-sol",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 54,
+   "firstOutputMs": 4583,
+   "clientFirstTextMs": 4596,
+   "clientTotalMs": 4726,
+   "tokens": {
+    "input": 3,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 6252
+   },
+   "usageCostMicroUsd": 39270
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.6-sol",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 55,
+   "firstOutputMs": 1456,
+   "clientFirstTextMs": 1469,
+   "clientTotalMs": 1594,
+   "tokens": {
+    "input": 3,
+    "output": 19,
+    "cache_read": 6252,
+    "cache_write": 34
+   },
+   "usageCostMicroUsd": 3924
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.4-mini",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 59,
+   "firstOutputMs": 1763,
+   "clientFirstTextMs": 1776,
+   "clientTotalMs": 1827,
+   "tokens": {
+    "input": 7513,
+    "output": 7,
+    "cache_read": 0,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 5667
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.4-mini",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 49,
+   "firstOutputMs": 871,
+   "clientFirstTextMs": 882,
+   "clientTotalMs": 1075,
+   "tokens": {
+    "input": 124,
+    "output": 21,
+    "cache_read": 7424,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 745
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.6-sol",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 55,
+   "firstOutputMs": 1576,
+   "clientFirstTextMs": 1590,
+   "clientTotalMs": 1665,
+   "tokens": {
+    "input": 3,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 9690
+   },
+   "usageCostMicroUsd": 60758
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.6-sol",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 67,
+   "firstOutputMs": 918,
+   "clientFirstTextMs": 935,
+   "clientTotalMs": 1140,
+   "tokens": {
+    "input": 3,
+    "output": 20,
+    "cache_read": 9690,
+    "cache_write": 34
+   },
+   "usageCostMicroUsd": 5673
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 52,
+   "firstOutputMs": 2024,
+   "clientFirstTextMs": 2043,
+   "clientTotalMs": 2654,
+   "tokens": {
+    "input": 2,
+    "output": 6,
+    "cache_read": 19306,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 982
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 58,
+   "firstOutputMs": 1495,
+   "clientFirstTextMs": 1514,
+   "clientTotalMs": 1697,
+   "tokens": {
+    "input": 2,
+    "output": 29,
+    "cache_read": 19366,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 1042
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 53,
+   "firstOutputMs": 2389,
+   "clientFirstTextMs": 2402,
+   "clientTotalMs": 3132,
+   "tokens": {
+    "input": 2,
+    "output": 18,
+    "cache_read": 18483,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 2033
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-sonnet-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 69,
+   "firstOutputMs": 1740,
+   "clientFirstTextMs": 1758,
+   "clientTotalMs": 2005,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 18530,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 2151
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 65,
+   "firstOutputMs": 4129,
+   "clientFirstTextMs": 4144,
+   "clientTotalMs": 4214,
+   "tokens": {
+    "input": 4,
+    "output": 6,
+    "cache_read": 11175,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 576
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 68,
+   "firstOutputMs": 848,
+   "clientFirstTextMs": 864,
+   "clientTotalMs": 982,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 11211,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 636
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-sonnet-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 68,
+   "firstOutputMs": 4128,
+   "clientFirstTextMs": 4143,
+   "clientTotalMs": 4260,
+   "tokens": {
+    "input": 4,
+    "output": 15,
+    "cache_read": 11177,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 1276
+  },
+  {
+   "agent": "opencode",
+   "model": "claude-sonnet-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 63,
+   "firstOutputMs": 1052,
+   "clientFirstTextMs": 1069,
+   "clientTotalMs": 1231,
+   "tokens": {
+    "input": 4,
+    "output": 29,
+    "cache_read": 11222,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 1421
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.4-mini",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 59,
+   "firstOutputMs": 4792,
+   "clientFirstTextMs": 4804,
+   "clientTotalMs": 4911,
+   "tokens": {
+    "input": 6255,
+    "output": 25,
+    "cache_read": 0,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 4804
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.4-mini",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 62,
+   "firstOutputMs": 2466,
+   "clientFirstTextMs": 2481,
+   "clientTotalMs": 2521,
+   "tokens": {
+    "input": 145,
+    "output": 46,
+    "cache_read": 6144,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 777
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.6-sol",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 52,
+   "firstOutputMs": 3883,
+   "clientFirstTextMs": 3896,
+   "clientTotalMs": 3995,
+   "tokens": {
+    "input": 3,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 6252
+   },
+   "usageCostMicroUsd": 39270
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.6-sol",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 68,
+   "firstOutputMs": 678,
+   "clientFirstTextMs": 694,
+   "clientTotalMs": 779,
+   "tokens": {
+    "input": 3,
+    "output": 19,
+    "cache_read": 6252,
+    "cache_write": 34
+   },
+   "usageCostMicroUsd": 3924
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.4-mini",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 55,
+   "firstOutputMs": 2084,
+   "clientFirstTextMs": 2095,
+   "clientTotalMs": 2155,
+   "tokens": {
+    "input": 7513,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 5662
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.4-mini",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 70,
+   "firstOutputMs": 1058,
+   "clientFirstTextMs": 1077,
+   "clientTotalMs": 1280,
+   "tokens": {
+    "input": 123,
+    "output": 22,
+    "cache_read": 7424,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 749
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.6-sol",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 56,
+   "firstOutputMs": 1389,
+   "clientFirstTextMs": 1401,
+   "clientTotalMs": 1452,
+   "tokens": {
+    "input": 3,
+    "output": 6,
+    "cache_read": 0,
+    "cache_write": 9690
+   },
+   "usageCostMicroUsd": 60758
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.6-sol",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 51,
+   "firstOutputMs": 1922,
+   "clientFirstTextMs": 2695,
+   "clientTotalMs": 2773,
+   "tokens": {
+    "input": 3,
+    "output": 62,
+    "cache_read": 9690,
+    "cache_write": 34
+   },
+   "usageCostMicroUsd": 6933
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 62,
+   "firstOutputMs": 2176,
+   "clientFirstTextMs": 2195,
+   "clientTotalMs": 2814,
+   "tokens": {
+    "input": 2,
+    "output": 7,
+    "cache_read": 19306,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 984
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 52,
+   "firstOutputMs": 1619,
+   "clientFirstTextMs": 1638,
+   "clientTotalMs": 1806,
+   "tokens": {
+    "input": 2,
+    "output": 29,
+    "cache_read": 19367,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 1042
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "first",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 63,
+   "firstOutputMs": 1846,
+   "clientFirstTextMs": 1861,
+   "clientTotalMs": 2497,
+   "tokens": {
+    "input": 2,
+    "output": 7,
+    "cache_read": 19306,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 984
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "turn": "follow-up",
+   "status": "completed",
+   "sandboxPooled": false,
+   "sandboxReadyMs": 62,
+   "firstOutputMs": 1490,
+   "clientFirstTextMs": 1504,
+   "clientTotalMs": 1709,
+   "tokens": {
+    "input": 2,
+    "output": 29,
+    "cache_read": 19367,
+    "cache_write": 0
+   },
+   "usageCostMicroUsd": 1042
+  }
+ ]
+}

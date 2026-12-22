@@ -1,0 +1,55 @@
+{
+ "what": "Idle stop and restore with a real provider. The first turn writes a file with a random mark; the sandbox is left idle until it is saved and stopped; the next message starts a new sandbox and asks for the content and the name of the file.",
+ "at": "2026-12-22",
+ "settings": "IDLE_SANDBOX_SECONDS=60 (default 900); the check for idle sandboxes runs once a minute",
+ "sandboxStates": [
+  {
+   "state": "running",
+   "afterMs": 2
+  },
+  {
+   "state": "saving",
+   "afterMs": 112105
+  },
+  {
+   "state": "stopped",
+   "afterMs": 113652
+  }
+ ],
+ "passed": true,
+ "decidedBy": "the second answer holds the random mark read from the restored file, and the file name that only the first message named",
+ "turns": [
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 90,
+   "firstOutputMs": 4438,
+   "clientTotalMs": 5116,
+   "tokens": {
+    "input": 4,
+    "output": 125,
+    "cache_read": 35006,
+    "cache_write": 3798
+   },
+   "usageCostMicroUsd": 4439
+  },
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "status": "completed",
+   "sandboxPooled": true,
+   "sandboxReadyMs": 150,
+   "firstOutputMs": 3203,
+   "clientTotalMs": 4040,
+   "tokens": {
+    "input": 4,
+    "output": 112,
+    "cache_read": 35227,
+    "cache_write": 3985
+   },
+   "usageCostMicroUsd": 4534
+  }
+ ]
+}
