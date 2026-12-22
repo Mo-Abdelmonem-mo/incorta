@@ -80,14 +80,34 @@ it.
 
 ## Features
 
+### Must-haves implemented
+
 | Area | What works |
 |---|---|
 | Chats | Create, open, rename and delete in the sidebar. Stored in PostgreSQL. Agent and model are chosen per chat and can be changed between turns, across providers |
 | Agent turns | Text, reasoning and tool calls stream into AI Elements. Stop keeps the partial answer. A refresh resumes the running answer from Redis. An agent's question is answered in the page |
 | Sandboxes | One OpenSandbox sandbox per chat behind the AI SDK harness interface. Follow-ups continue the same agent session. The status is always visible |
-| Workspace | File tree with a read-only viewer, live preview with hot reload, and file and image attachments; images are also sent to the model as images |
-| Beyond the basics | Warm sandbox pool, provider keys that never enter a sandbox, idle stop with verified restore, tokens and estimated cost per turn and per chat, active time per turn |
-| Control center | Usage and cost, running turns with emergency stop, sandbox inventory, encrypted provider keys, models and profiles, routing with fallback, skills, playground, users with spending limits, audit log |
+| Workspace panel | File tree with a read-only viewer, live preview with hot reload, and file and image attachments; images are also sent to the model as images |
+
+### Stretch goals implemented
+
+| Goal | What works |
+|---|---|
+| Fast first reply | A warm sandbox pool. The sandbox target is met when one is waiting, the first-token target only in part: see [Numbers](#numbers) |
+| Keys never enter the sandbox | A sidecar outside the sandbox adds the provider key to the agent's requests |
+| Idle stop, seamless resume | An idle sandbox is saved and stopped; the next message restores the files, and the agent's session where it can be used |
+| Tokens and cost | Tokens and estimated cost per turn and per chat |
+| "Worked for 1m 12s" | Active time per turn, without the time spent waiting for the user |
+| More agents and models | Claude Code, OpenCode and Codex, with the models below |
+| Operations view | A control center: usage and cost, running turns with emergency stop, sandbox inventory |
+| Cloud-ready | [A design for AWS and GCP](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling). It has not been run on either |
+
+### Beyond the assignment
+
+Sign-in and users with spending limits, encrypted provider keys, models and profiles, routing with fallback, skills,
+a playground and an audit log, all in the control center.
+
+### Agents and models
 
 | Agent | Models |
 |---|---|
@@ -97,9 +117,6 @@ it.
 
 Every pair in this table has completed a turn with its real provider. All three agents can ask the user a question
 during a turn.
-
-**Cloud.** [DEPLOYMENT.md, section 13](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling) is a design for AWS and GCP. It has not
-been run on either.
 
 Each requirement of the assignment, with its implementation, evidence and gaps, is in
 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).

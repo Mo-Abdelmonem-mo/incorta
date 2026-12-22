@@ -5,11 +5,12 @@ packaging in `deploy/` was built and exercised locally with Docker Desktop, synt
 sandbox server. A [rehearsal](../deploy/test/rehearsal.sh) then ran it whole on a throwaway Ubuntu 24.04 machine, with the
 real sandbox server. [Section 12](#12-open-points) lists what is still open.
 
-**The demonstration** runs on one Linux server that also serves other things, in an account with a Docker of its own
-(rootless), behind the server's web server and a second password. That is less than the dedicated machine that
-[section 2](#2-prerequisites) asks for: the kernel is shared, and the operator chose it for a demonstration only. It runs the
-application code of commit `1d254e7`; later commits change documents only. Checked
-there by hand, on public HTTPS with publicly issued certificates and real providers:
+The live demonstration runs in an isolated, resource-constrained Linux account using rootless Docker, with HTTPS and
+authenticated access. The deployment shares the host kernel and is intended for evaluation purposes.
+
+That is less than the dedicated machine that [section 2](#2-prerequisites) asks for. The server's web server and a second
+password stand in front of the application. It runs the application code of commit `1d254e7`; later commits change
+documents only. Checked there by hand, on public HTTPS with publicly issued certificates and real providers:
 
 - Claude Code built a page with an imported skill, which the turn's record names as used; preview and files were shown.
 - A follow-up changed the page, and its answer was there after the page was loaded again. Codex then worked on the same files.
