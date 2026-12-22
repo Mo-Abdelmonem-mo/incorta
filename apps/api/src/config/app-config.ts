@@ -61,7 +61,7 @@ const envSchema = z.object({
   MAX_TURN_SECONDS: z.coerce.number().int().positive().default(600),
   MAX_ACTIVE_TURNS: z.coerce.number().int().positive().default(2),
   MAX_ACTIVE_TURNS_PER_USER: z.coerce.number().int().positive().default(2),
-  QUESTION_WAIT_SECONDS: z.coerce.number().int().positive().default(900),
+  QUESTION_WAIT_SECONDS: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: z.coerce.number().int().positive().default(5),
   RATE_LIMIT_TURNS_PER_MINUTE: z.coerce.number().int().positive().default(20),
   RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(240),
@@ -138,7 +138,7 @@ export interface AppConfig {
     maxActive: number;
     /** Turns one user may have running at once, so that one account cannot hold every place. */
     maxActivePerUser: number;
-    /** How long a turn may wait for the user to answer a question. Not counted in `maxSeconds`. */
+    /** How long a turn may wait for the user to answer a question. Not counted in `maxSeconds`, and never above `idleStopSeconds`. */
     questionWaitSeconds: number;
   };
   /** Requests allowed per window. Counted in this process. */
@@ -243,7 +243,8 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       maxSeconds: values.MAX_TURN_SECONDS,
       maxActive: values.MAX_ACTIVE_TURNS,
       maxActivePerUser: values.MAX_ACTIVE_TURNS_PER_USER,
-      questionWaitSeconds: values.QUESTION_WAIT_SECONDS,
+      // Never longer than an unused sandbox is kept: a question nobody answers holds one too.
+      questionWaitSeconds: values.IDLE_SANDBOX_SECONDS === 0 ? values.QUESTION_WAIT_SECONDS : Math.min(values.QUESTION_WAIT_SECONDS, values.IDLE_SANDBOX_SECONDS),
     },
     rateLimits: {
       signInsPerQuarterHour: values.RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR,

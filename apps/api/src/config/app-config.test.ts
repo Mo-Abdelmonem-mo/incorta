@@ -18,8 +18,15 @@ describe('loadAppConfig', () => {
     expect(config.providers.openai).toEqual({ apiKey: 'key', spendLimitMicroUsd: 0 });
     const limited = loadAppConfig({ ...complete, ANTHROPIC_SPEND_LIMIT_USD: '3', TURN_RESERVATION_USD: '0.25' });
     expect(limited.providers.anthropic.spendLimitMicroUsd).toBe(3_000_000);
-    expect(limited.turns).toEqual({ reservationMicroUsd: 250_000, maxSeconds: 600, maxActive: 2, maxActivePerUser: 2, questionWaitSeconds: 900 });
+    expect(limited.turns).toEqual({ reservationMicroUsd: 250_000, maxSeconds: 600, maxActive: 2, maxActivePerUser: 2, questionWaitSeconds: 300 });
     expect(() => loadAppConfig({ ...complete, OPENAI_SPEND_LIMIT_USD: '-1' })).toThrow(/OPENAI_SPEND_LIMIT_USD/);
+  });
+
+  it('gives up on an unanswered question before an unused sandbox would be stopped', () => {
+    const wait = (values: Record<string, string>): number => loadAppConfig({ ...complete, ...values }).turns.questionWaitSeconds;
+    expect(wait({})).toBeLessThan(loadAppConfig(complete).sandbox.idleStopSeconds);
+    expect(wait({ IDLE_SANDBOX_SECONDS: '60' })).toBe(60);
+    expect(wait({ IDLE_SANDBOX_SECONDS: '0', QUESTION_WAIT_SECONDS: '1200' })).toBe(1200);
   });
 
   it('marks the session cookie Secure only for an HTTPS origin, and accepts no other outside origin', () => {
