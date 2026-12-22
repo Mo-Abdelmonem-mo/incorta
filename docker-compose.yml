@@ -58,7 +58,14 @@ configs:
 
 services:
   postgres:
-    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    # The official image, with the Alpine fixes it was published without. The versions are the first
+    # with those fixes: Alpine keeps no dated archive, so they are a lower bound, not a pin. Raise
+    # them when a scan names later ones, and drop them when a newer official image has them.
+    build:
+      dockerfile_inline: |
+        FROM postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        RUN apk add --no-cache --upgrade 'krb5-libs>=1.22.5-r0' 'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13'
+    image: incorta-postgres:local
     # The entrypoint starts as root to prepare the data directory and then drops to `postgres`,
     # so capabilities are kept; nothing in it may gain more than it starts with.
     security_opt: ["no-new-privileges:true"]
@@ -79,7 +86,12 @@ services:
       retries: 20
 
   redis:
-    image: redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
+    # As for PostgreSQL above.
+    build:
+      dockerfile_inline: |
+        FROM redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
+        RUN apk add --no-cache --upgrade 'busybox>=1.37.0-r24' 'busybox-binsh>=1.37.0-r24' 'ssl_client>=1.37.0-r24'
+    image: incorta-redis:local
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Run `pnpm setup:env` to create .env}", "--save", "", "--appendonly", "no"]
     ports:
       - "127.0.0.1:${REDIS_PORT:-56379}:6379"
@@ -135,12 +147,43 @@ services:
     mem_limit: 512m
     pids_limit: 256
 
+  # Holds the Docker socket and passes on only what the sandbox server needs (docker-guard/guard.mjs).
+  docker-guard:
+    build: ./docker-guard
+    image: incorta-docker-guard:local
+    # No network at all: the only way in is the socket it opens on the volume shared with the server.
+    network_mode: none
+    read_only: true
+    # It owns the Docker socket's user id, so it needs no capability to use it.
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - docker-guard-socket:/run/docker-guard
+    environment:
+      LISTEN_SOCKET: /run/docker-guard/docker.sock
+      # Containers without this value, those of other projects included, do not exist for the server.
+      SCOPE: ${COMPOSE_PROJECT_NAME}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-incorta-sandbox:local}
+      # These have to match the configuration of the server at the top of this file.
+      EGRESS_IMAGE: ${OPENSANDBOX_EGRESS_IMAGE:-incorta-egress:local}
+      EXECD_IMAGE: "opensandbox/execd:release-1.3.1@sha256:773e18fdef801f446f084bda3ed38271731e79549abf27e505a3e8cc8915cda8"
+      PUBLISH_HOST: ${OPENSANDBOX_PUBLISH_HOST:-127.0.0.1}
+      PORT_MIN: "40000"
+      PORT_MAX: "40999"
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get({socketPath:'/run/docker-guard/docker.sock',path:'/_ping'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   opensandbox:
     # The upstream image pinned by digest, without curl and with Debian's fixes (server/Dockerfile).
     build: ./server
     image: incorta-opensandbox:local
-    # It owns the Docker socket's user id, so it needs no capability to use it. This limits what a
-    # break-in could do inside this container only: whoever reaches the socket controls the host.
+    # It owns the guard's socket, so it needs no capability to use it.
     # `read_only` is left out because Compose cannot place the configuration below in such a container.
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
@@ -151,15 +194,17 @@ services:
     ports:
       - "127.0.0.1:${OPENSANDBOX_PORT:-8090}:8090"
     volumes:
-      # The lifecycle server is the only component that talks to the Docker daemon.
-      # Agent sandboxes never receive this socket.
-      - /var/run/docker.sock:/var/run/docker.sock
+      # The guard's socket, not Docker's. Agent sandboxes receive neither.
+      - docker-guard-socket:/run/docker-guard:ro
       - opensandbox-state:/root/.opensandbox
     configs:
       - source: opensandbox-config
         target: /etc/opensandbox/config.toml
     environment:
       SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+      DOCKER_HOST: unix:///run/docker-guard/docker.sock
+    depends_on:
+      docker-guard: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3).status == 200 else 1)\""]
       interval: 5s
@@ -177,3 +222,4 @@ volumes:
   postgres-data:
   objectstore-data:
   opensandbox-state:
+  docker-guard-socket:

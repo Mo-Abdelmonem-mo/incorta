@@ -22,29 +22,34 @@ RUN pnpm --filter @incorta/api exec tsc -p tsconfig.build.json --sourceMap false
  && pnpm --filter @incorta/web build
 
 FROM manifests AS api-dependencies
-RUN pnpm install --frozen-lockfile --prod --filter @incorta/api
+RUN pnpm install --frozen-lockfile --prod --filter @incorta/api \
+ && ln -s dist apps/api/src
 
-FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS api
+# The C and C++ libraries Node needs, and neither a shell nor a package manager: the API runs
+# nothing but Node. `docker compose exec api node ...` works, `exec api sh` does not.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS api
 ENV NODE_ENV=production
-# Nothing installs packages at run time.
-RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+COPY --from=manifests /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app/apps/api
 COPY --from=api-dependencies /app /app
 COPY --from=build /app/apps/api/dist dist
 COPY apps/api/migrations migrations
 # The host scripts, run by Node itself, which strips their types. They import `../src/*.js`:
-# here that is the compiled code.
+# here that is the compiled code, through the link made above.
 COPY apps/api/scripts/create-admin.ts apps/api/scripts/import-skill.ts apps/api/scripts/rekey-credentials.ts scripts/
-RUN ln -s dist src
 # Files belong to root; the process can read them and change none.
-USER node
+USER nonroot
 CMD ["node", "dist/main.js"]
 
 FROM caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS web
 # The copy drops the binary's file capability (binding ports below 1024). Caddy listens on
 # high ports here, and with every capability dropped the original would not even start.
 # curl and its library are not used and carry many scanner matches.
+# The versions named are the first with the fixes the base image does not have yet. Raise them when
+# a scan names later ones: Alpine keeps no dated archive, so this is a lower bound, not a pin.
 RUN apk del --no-network curl \
+ && apk add --no-cache --upgrade 'zlib>=1.4-r0' 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
+      'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35' \
  && cp /usr/bin/caddy /usr/bin/caddy-plain && mv /usr/bin/caddy-plain /usr/bin/caddy \
  && adduser -D -H -u 10001 web && chown -R web:web /data /config
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

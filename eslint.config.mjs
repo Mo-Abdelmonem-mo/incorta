@@ -3,7 +3,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', '_incorta-local/**', 'docs/design-reference/**', 'sandbox/.bootstrap/**', 'registry/*.d.mts'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', '_incorta-local/**', 'docs/design-reference/**', 'sandbox/.bootstrap/**', 'registry/*.d.mts', 'docker-guard/*.d.mts'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {

@@ -1,6 +1,6 @@
 # The pinned OpenSandbox egress sidecar, hardened where it holds the provider credential.
 #
-# Six changes on top of the upstream image; nothing upstream is edited:
+# Seven changes on top of the upstream image; nothing upstream is edited:
 #
 # 1. Brotli and h11 move to fixed releases. Upstream ships Brotli 1.1.0 (GHSA-9v8h-qqgm-4m35,
 #    known to be exploited) and h11 0.14.0 (GHSA-vqfr-h8mv-ghfj), because mitmproxy 11.0.2
@@ -19,6 +19,9 @@
 #    that file).
 # 6. The sandbox's preview port takes connections from outside only through incorta_preview.py,
 #    which lets nothing but the API in (see that file and incorta_ports.py, which starts it).
+# 7. Perl, SQLite and the Kerberos and RPC libraries are deleted. In this image only Debian's
+#    package tools, two Python modules mitmproxy does not import (_sqlite3, nis) and `ss` use
+#    them. dpkg would not do this unforced, so nothing can be installed with apt after it.
 #
 # Remove a change when an OpenSandbox release makes it unnecessary.
 FROM opensandbox/egress:release-1.3.1@sha256:848590c0e39639f6054337834b200bbc610e3cb3a0769bad5faf978b2956c9dd
@@ -52,6 +55,16 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
  && rm -rf /var/lib/apt/lists/* \
  && python3 -c "import mitmproxy, brotli, h11; assert (brotli.__version__, h11.__version__) == ('1.2.1', '0.16.0')" \
  && mitmdump --version && nft --version && command -v pkill && command -v iptables
+# The ldd check shows that no program or library left behind asks for a deleted one; that the
+# sidecar still does its work is shown by the integration tests.
+RUN dpkg --purge --force-remove-essential --force-depends \
+      perl-base libsqlite3-0 libtirpc3 libtirpc-common libnsl2 \
+      libgssapi-krb5-2 libkrb5-3 libk5crypto3 libkrb5support0 \
+ && rm -f /usr/lib/python3.11/lib-dynload/_sqlite3.*.so /usr/lib/python3.11/lib-dynload/nis.*.so /usr/bin/ss \
+ && ! command -v perl \
+ && ! find /usr/bin /usr/sbin /usr/lib /opt -xdev -type f \( -perm -u+x -o -name '*.so*' \) -exec ldd {} + 2>/dev/null \
+      | grep -E '(sqlite3|tirpc|nsl|gssapi|krb5|k5crypto).* not found' \
+ && mitmdump --version && nft --version && iptables --version && update-ca-certificates
 # Read by mitmdump, which runs as its own unprivileged user.
 COPY --chmod=0444 incorta_guard.py /opt/incorta_guard.py
 RUN python3 -c "import ast; ast.parse(open('/opt/incorta_guard.py').read())"
