@@ -18,8 +18,10 @@ export interface UserAccount {
   lastSignInAt: string | null;
   chats: number;
   turns: number;
-  /** Reservation accounting: what counts against the spending limits. */
+  /** Reservation accounting: what counts against the spending limits, the account's own included. */
   chargedMicroUsd: number;
+  /** The account's own limit by that accounting, over all time. Null: none beyond the provider limits. */
+  spendLimitMicroUsd: number | null;
   lastTurnAt: string | null;
 }
 
@@ -42,7 +44,7 @@ const UNIQUE_VIOLATION = '23505';
 
 const USAGE = `(select count(*)::int from chats where chats.owner_id = users.id and chats.kind = 'chat') as chats,
   (select count(*)::int from turns where turns.owner_id = users.id) as turns,
-  (select coalesce(sum(coalesce(charged_microusd, reserved_microusd)), 0)::float8 from turns where turns.owner_id = users.id) as "chargedMicroUsd",
+  (select coalesce(sum(coalesce(charged_microusd, reserved_microusd) + abandoned_microusd), 0)::float8 from turns where turns.owner_id = users.id) as "chargedMicroUsd",
   (select max(started_at) from turns where turns.owner_id = users.id) as "lastTurnAt"`;
 
 /** Long enough to resist guessing, typed once and then replaced by its owner. */
@@ -53,6 +55,10 @@ const newPassword = (): string => randomBytes(15).toString('base64url');
  * here: only regular users are created, no role is ever changed, and an administrator account
  * is not touched at all (administrators are managed on the host with `pnpm admin:create`), so
  * no administrator can lock out or take over another, or themselves.
+ *
+ * The spending limit is the one thing set on any account, administrators included: it changes
+ * neither who may sign in nor what the control center allows, and an administrator's Playground
+ * turns are charged to that administrator like any other turn.
  */
 @Injectable()
 export class UsersService {
@@ -67,6 +73,7 @@ export class UsersService {
         `select users.id, users.email, users.role, users.created_at as "createdAt", users.disabled_at as "disabledAt",
                 (select count(*)::int from auth_sessions where auth_sessions.user_id = users.id and auth_sessions.expires_at > now()) as "activeSessions",
                 (select max(at) from audit_log where audit_log.actor_id = users.id and audit_log.action = 'sign_in') as "lastSignInAt",
+                users.spend_limit_microusd::float8 as "spendLimitMicroUsd",
                 ${USAGE}
          from users where users.email is not null order by users.role, users.created_at, users.email`,
       ),
@@ -152,6 +159,33 @@ export class UsersService {
     const stoppedTurns = await this.stopTurns(userId);
     await recordAudit(this.database, { actorId: actor.userId, action: 'user_sessions_revoked', target: account.email, detail: { revoked, stoppedTurns } });
     return { revoked, stoppedTurns };
+  }
+
+  /**
+   * Sets an account's own spending limit, or removes it with null. The limit is counted like the
+   * provider limits (over all time, by reservation accounting) and is checked in addition to
+   * them when a turn starts, so a value above them changes nothing. Running turns are not stopped.
+   */
+  async setSpendLimit(actor: Principal, userId: string, limitMicroUsd: number | null): Promise<void> {
+    await this.database.transaction(async (client) => {
+      // Turn admission holds this lock shared: once this returns, no turn starts under the old limit.
+      await client.query(`select pg_advisory_xact_lock(hashtext('settings'))`);
+      const found = UUID.test(userId)
+        ? await client.query<{ email: string; previous: string | null }>(
+            'select email, spend_limit_microusd as previous from users where id = $1 and email is not null for update',
+            [userId],
+          )
+        : undefined;
+      const account = found?.rows[0];
+      if (account === undefined) throw new ApiError(404, 'user_not_found', 'That account does not exist.');
+      await client.query('update users set spend_limit_microusd = $2 where id = $1', [userId, limitMicroUsd]);
+      await recordAudit(client, {
+        actorId: actor.userId,
+        action: 'user_spend_limit_changed',
+        target: account.email,
+        detail: { previousMicroUsd: account.previous === null ? null : Number(account.previous), limitMicroUsd },
+      });
+    });
   }
 
   /** The account, if it is one these routes may change: it exists, can sign in, and is not an administrator. */

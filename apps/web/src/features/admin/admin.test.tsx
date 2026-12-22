@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { CatalogView, Limits } from '@/api/admin';
+import type { CatalogView, Limits, UserAccount } from '@/api/admin';
 import { ApiError } from '@/api/client';
+import { describeError } from '@/api/errors';
 import type { TurnUsage } from '@/api/types';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { TurnUsageLine, usageParts } from '@/features/conversation/TurnUsageLine';
@@ -9,7 +10,18 @@ import { compactDetail } from './AuditLog';
 import { agentOptions, catalogPairs, limitProblems, pairFromKey, pairKey, pairLabel } from './catalog';
 import { readLimitsForm } from './LimitsScreen';
 import { signInFailureText } from '@/features/auth/LoginPage';
-import { accountStatus, createFailureText } from './UsersScreen';
+import {
+  AccountLimit,
+  accountStatus,
+  createFailureText,
+  readSpendLimitForm,
+  SPEND_LIMIT_MEANING,
+  spendLimitFailureText,
+  SpendLimitInput,
+  spendLimitNote,
+  spendLimitNotice,
+  spendLimitText,
+} from './UsersScreen';
 
 const catalog: CatalogView = {
   pricingVersion: '2026-12-20',
@@ -137,6 +149,98 @@ describe('accounts', () => {
     expect(createFailureText(new ApiError(409, 'email_in_use', 'x'), 'fallback')).toBe('An account with that e-mail address already exists.');
     expect(createFailureText(new ApiError(400, 'invalid_input', 'x'), 'fallback')).toContain('full e-mail address');
     expect(createFailureText(new ApiError(500, 'http_500', 'x'), 'fallback')).toBe('fallback');
+  });
+});
+
+describe('the spending limit of an account', () => {
+  const account = (changes: Partial<UserAccount>): UserAccount => ({
+    id: 'u1',
+    email: 'nora@example.test',
+    role: 'user',
+    createdAt: '2026-12-21T10:00:00Z',
+    disabledAt: null,
+    activeSessions: 0,
+    lastSignInAt: null,
+    chats: 0,
+    turns: 0,
+    chargedMicroUsd: 0,
+    spendLimitMicroUsd: null,
+    lastTurnAt: null,
+    ...changes,
+  });
+
+  it('reads an amount in dollars, zero included', () => {
+    expect(readSpendLimitForm({ userId: 'u1', amount: '1.2' })).toEqual({ limitMicroUsd: 1_200_000 });
+    expect(readSpendLimitForm({ userId: 'u1', amount: ' $25 ' })).toEqual({ limitMicroUsd: 25_000_000 });
+    expect(readSpendLimitForm({ userId: 'u1', amount: '0' })).toEqual({ limitMicroUsd: 0 });
+  });
+
+  it('refuses what is not an amount, never takes an empty field for "no limit", and asks for an account', () => {
+    for (const amount of ['lots', '-1', '1.2345678', '1,5']) {
+      expect(readSpendLimitForm({ userId: 'u1', amount })).toEqual({ problems: { amount: 'Enter an amount in US dollars, such as 25 or 0.5.' } });
+    }
+    const empty = readSpendLimitForm({ userId: 'u1', amount: '  ' });
+    expect(empty.limitMicroUsd).toBeUndefined();
+    expect(empty.problems?.amount).toContain('use Remove limit');
+    expect(readSpendLimitForm({ userId: '', amount: '5' })).toEqual({ problems: { account: 'Choose an account.' } });
+    expect(Object.keys(readSpendLimitForm({ userId: '', amount: '' }).problems ?? {}).sort()).toEqual(['account', 'amount']);
+  });
+
+  it('labels the field and ties its error and its note to it', () => {
+    const invalid = renderToStaticMarkup(<SpendLimitInput disabled={false} error="Enter an amount in US dollars." note="How it counts." onChange={() => undefined} value="lots" />);
+    const id = /<label[^>]*for="([^"]+)"[^>]*>Spending limit \(USD\)<\/label>/.exec(invalid)?.[1];
+    expect(id).toBeDefined();
+    expect(invalid).toContain(`id="${id}"`);
+    expect(invalid).toContain('aria-invalid="true"');
+    expect(invalid).toContain(`aria-describedby="${id}-error ${id}-note"`);
+    expect(invalid).toMatch(new RegExp(`<p[^>]*id="${id}-error"[^>]*role="alert"[^>]*>Enter an amount in US dollars\\.</p>`));
+    expect(invalid).toContain('inputMode="decimal"');
+
+    const valid = renderToStaticMarkup(<SpendLimitInput disabled={false} error={undefined} note="How it counts." onChange={() => undefined} value="5" />);
+    expect(valid).toContain('aria-invalid="false"');
+    expect(valid).toMatch(/aria-describedby="[^" ]+-note"/);
+    expect(valid).not.toContain('role="alert"');
+  });
+
+  it('says on the screen that the limit is the application\u2019s own accounting and not a cap at the provider', () => {
+    const screen = renderToStaticMarkup(
+      <AccountLimit onChanged={() => undefined} users={[account({}), account({ id: 'a1', email: 'admin@example.test', role: 'admin' })]} />,
+    );
+    expect(SPEND_LIMIT_MEANING).toContain('own accounting, not a cap at the provider');
+    expect(SPEND_LIMIT_MEANING).toContain('Only the provider caps real charges.');
+    expect(screen).toContain(SPEND_LIMIT_MEANING);
+    for (const text of ['Spending limit per account', '>Account</label>', 'Spending limit (USD)', 'Save limit', 'Remove limit']) expect(screen).toContain(text);
+    // Until an account is chosen the note still says how a limit counts.
+    expect(screen).toContain('Counted over all time');
+  });
+
+  it('shows where the chosen account stands and how the limit counts', () => {
+    expect(spendLimitText(null)).toBe('None');
+    expect(spendLimitText(0)).toBe('$0.00');
+    expect(spendLimitText(1_200_000)).toBe('$1.20');
+    expect(spendLimitNote(account({ chargedMicroUsd: 1_000_000, spendLimitMicroUsd: 1_200_000 }))).toMatch(/^Charged so far: \$1\.00\. Limit now: \$1\.20\. Counted over all time/);
+    expect(spendLimitNote(account({}))).toContain('Limit now: none.');
+    for (const note of [spendLimitNote(undefined), spendLimitNote(account({}))]) {
+      expect(note).toContain('goes on only when the limit is raised or removed');
+      expect(note).toContain('0 lets the account start no turns');
+      expect(note).toContain('A limit above the provider spending limits changes nothing');
+    }
+  });
+
+  it('explains a refused change and confirms a saved one', () => {
+    expect(spendLimitFailureText(new ApiError(400, 'invalid_input', 'x'), 'fallback')).toBe('Nothing was saved. Enter an amount in US dollars, such as 25 or 0.5.');
+    expect(spendLimitFailureText(new ApiError(404, 'user_not_found', 'x'), 'fallback')).toContain('that account no longer exists');
+    expect(spendLimitFailureText(new ApiError(500, 'http_500', 'x'), 'fallback')).toBe('Nothing was saved. fallback');
+    expect(spendLimitNotice('nora@example.test', 1_200_000)).toBe('The spending limit of nora@example.test is $1.20. It applies to turns that start from now on.');
+    expect(spendLimitNotice('nora@example.test', null)).toBe('nora@example.test has no spending limit of its own now. The provider limits still apply.');
+  });
+
+  it('tells the account whose turn was refused that it is limited, and not at what amount', () => {
+    const text = describeError(new ApiError(403, 'account_spend_limit_reached', 'server text'));
+    expect(text).toContain('reached the spending limit an administrator set for it');
+    expect(text).toContain('the turn was not started');
+    expect(text).not.toMatch(/\d/);
+    expect(describeError(new ApiError(503, 'account_limit_unreadable', 'server text'))).toContain('cannot be read');
   });
 });
 

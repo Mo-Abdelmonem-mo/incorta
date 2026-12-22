@@ -150,6 +150,23 @@ const TURN_COLUMNS = `id, status, assistant_message_id as "assistantMessageId",
 const ACTIVE = `('running', 'awaiting_answer')`;
 /** What a turn counts against a limit: its charge, or its reservation while it runs, plus attempts it gave up on. */
 const CHARGE = `coalesce(charged_microusd, reserved_microusd) + abandoned_microusd`;
+/** An account's own limit, read with the totals: digits, `none` for an account without one, null when the account has no row. */
+const accountLimitOf = (owner: string): string => `(select coalesce(spend_limit_microusd::text, 'none') from users where id = ${owner})`;
+
+/**
+ * The account's limit as a number, or null when it has none. Undefined when it cannot be read:
+ * no row, or a value that is not an exact whole amount. The caller then starts nothing, because
+ * "no limit" is the loosest answer and must never be the guess.
+ */
+function readAccountLimit(stored: string | null | undefined): number | null | undefined {
+  if (stored === 'none') return null;
+  const value = typeof stored === 'string' && /^\d+$/.test(stored) ? Number(stored) : Number.NaN;
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** Whether one more reservation would pass the account's limit. A limit of nothing allows nothing, also on a host that reserves nothing. */
+const overAccountLimit = (limit: number | null, counted: number, reservation: number): boolean =>
+  limit !== null && (limit === 0 || counted + reservation > limit);
 const PERSIST_INTERVAL_MS = 2000;
 /** How long a stopped agent gets to wind down before the turn is recorded without it. */
 const STOP_GRACE_MS = 15_000;
@@ -410,20 +427,31 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         );
         const promptVersion = pinned.rows[0]?.promptVersion ?? route.promptVersion ?? settings.activePromptVersion;
         const instructions = promptVersion === null ? undefined : await this.settings.promptBody(promptVersion, client);
-        const totals = await client.query<{ spent: string; operationSpent: string; running: string; own: string }>(
+        const totals = await client.query<{ spent: string; operationSpent: string; running: string; own: string; ownSpent: string; accountLimit: string | null }>(
           `select coalesce(sum(${CHARGE}) filter (where provider_id = $1), 0) as spent,
                   coalesce(sum(${CHARGE}) filter (where operation = $2), 0) as "operationSpent",
                   count(*) filter (where status in ${ACTIVE}) as running,
-                  count(*) filter (where status in ${ACTIVE} and owner_id = $3) as own
+                  count(*) filter (where status in ${ACTIVE} and owner_id = $3) as own,
+                  coalesce(sum(${CHARGE}) filter (where owner_id = $3), 0) as "ownSpent",
+                  ${accountLimitOf('$3')} as "accountLimit"
            from turns`,
           [selection.provider.id, operation, principal.userId],
         );
+        const accountLimit = readAccountLimit(totals.rows[0]?.accountLimit);
+        if (accountLimit === undefined) {
+          throw new ApiError(503, 'account_limit_unreadable', "This account's spending limit cannot be read, so no turn may start. An administrator must save it again.");
+        }
         const spent = Number(totals.rows[0]?.spent ?? 0);
         if (spent + reservation > limits.spendLimitMicroUsd[selection.provider.id]) {
           throw new ApiError(403, 'spend_limit_reached', `The spending limit for ${selection.provider.label} has been reached.`);
         }
         if (route.budgetMicroUsd !== null && Number(totals.rows[0]?.operationSpent ?? 0) + reservation > route.budgetMicroUsd) {
           throw new ApiError(403, 'operation_budget_reached', 'The budget an administrator set for this kind of turn has been reached.');
+        }
+        // The account's own limit comes on top of the two above and never replaces them, so it
+        // cannot let an account spend past the provider limit. The amounts are not told to the user.
+        if (overAccountLimit(accountLimit, Number(totals.rows[0]?.ownSpent ?? 0), reservation)) {
+          throw new ApiError(403, 'account_spend_limit_reached', 'This account has reached the spending limit an administrator set for it, so the turn was not started.');
         }
         if (Number(totals.rows[0]?.running ?? 0) >= limits.maxActiveTurns) {
           throw new ApiError(429, 'too_many_active_turns', 'Too many turns are running. Try again shortly.');
@@ -819,7 +847,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
    *
    * It goes through admission again, under the same locks: the next model must be offered,
    * allowed, configured and not known to be down, new turns must not be paused, and the provider
-   * limit must have room for a second reservation. The attempt that is given up keeps its
+   * limit and the account's own limit must have room for a second reservation. The attempt that is given up keeps its
    * reservation as a charge of its own, because its request did reach the provider.
    */
   private async nextAttempt(turnId: string, chatId: string, plan: TurnPlan, failed: AgentSelection, providerStatus: number | undefined): Promise<AgentSelection | undefined> {
@@ -842,19 +870,26 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       ];
       const { chosen, skipped } = this.choose(settings, route, candidates, plan.runtime, true);
       if (chosen === undefined) return undefined;
-      const totals = await client.query<{ spent: string; operationSpent: string; reserved: string }>(
+      const owner = '(select owner_id from turns where id = $2)';
+      const totals = await client.query<{ spent: string; operationSpent: string; reserved: string; ownSpent: string; accountLimit: string | null }>(
         `select coalesce(sum(${CHARGE}) filter (where provider_id = $1), 0) as spent,
                 coalesce(sum(${CHARGE}) filter (where operation = $3), 0) as "operationSpent",
-                coalesce(max(reserved_microusd) filter (where id = $2), 0) as reserved
+                coalesce(max(reserved_microusd) filter (where id = $2), 0) as reserved,
+                coalesce(sum(${CHARGE}) filter (where owner_id = ${owner}), 0) as "ownSpent",
+                ${accountLimitOf(owner)} as "accountLimit"
          from turns`,
         [chosen.provider.id, turnId, plan.runtime.operation],
       );
       const reserved = Number(totals.rows[0]?.reserved ?? 0);
+      const accountLimit = readAccountLimit(totals.rows[0]?.accountLimit);
       // The turn's own reservation is already in the sums; the new attempt needs a second one,
-      // within the provider's limit and within the operation's own budget.
+      // within the provider's limit, the operation's own budget and the account's own limit.
+      // An account limit that cannot be read allows no further attempt.
       if (
         Number(totals.rows[0]?.spent ?? 0) + reserved > settings.limits.spendLimitMicroUsd[chosen.provider.id] ||
-        (route.budgetMicroUsd !== null && Number(totals.rows[0]?.operationSpent ?? 0) + reserved > route.budgetMicroUsd)
+        (route.budgetMicroUsd !== null && Number(totals.rows[0]?.operationSpent ?? 0) + reserved > route.budgetMicroUsd) ||
+        accountLimit === undefined ||
+        overAccountLimit(accountLimit, Number(totals.rows[0]?.ownSpent ?? 0), reserved)
       ) {
         this.availability.release(availabilityKey(chosen.provider.id, chosen.model.id));
         return undefined;

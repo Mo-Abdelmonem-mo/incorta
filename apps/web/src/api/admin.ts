@@ -215,6 +215,8 @@ export interface UserAccount {
   chats: number;
   turns: number;
   chargedMicroUsd: number;
+  /** The account's own limit on `chargedMicroUsd`, over all time. Null: none beyond the provider limits. */
+  spendLimitMicroUsd: number | null;
   lastTurnAt: string | null;
 }
 
@@ -238,6 +240,10 @@ export const resetUserPassword = (userId: string): Promise<{ password: string }>
 
 export const revokeUserSessions = (userId: string): Promise<{ revoked: number }> =>
   api(`/admin/users/${encodeURIComponent(userId)}/sessions/revoke`, { method: 'POST' });
+
+/** Sets an account's own spending limit; `null` removes it. The application's accounting, not a cap at the provider. */
+export const setUserSpendLimit = (userId: string, limitMicroUsd: number | null): Promise<void> =>
+  api(`/admin/users/${encodeURIComponent(userId)}/spend-limit`, { method: 'PUT', json: { limitMicroUsd } });
 
 /* Model routing. Mirrors apps/api/src/admin/routing.controller.ts and apps/api/src/turns/routing.ts. */
 

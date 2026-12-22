@@ -6,6 +6,9 @@ const ACTIONABLE: Readonly<Record<string, string>> = {
     'No API key is configured for this model\u2019s provider. An administrator can add one under Providers & API Keys in the control center. Nothing was run.',
   turn_in_progress: 'This chat is already running a turn. Wait for it to finish or stop it first.',
   spend_limit_reached: 'The spending limit for this provider has been reached, so the turn was not started.',
+  account_spend_limit_reached:
+    'This account has reached the spending limit an administrator set for it, so the turn was not started. An administrator can raise or remove the limit.',
+  account_limit_unreadable: 'This account\u2019s spending limit cannot be read, so the turn was not started. An administrator must save the limit again.',
   too_many_active_turns: 'Too many turns are running right now. Try again in a moment.',
   stream_unavailable: 'The live stream is unavailable, so nothing was run. Try again in a moment.',
   turns_paused: 'An administrator has paused new turns, so nothing was run. Try again later.',
