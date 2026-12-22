@@ -21,6 +21,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --allow-downgrades "do
 sudo systemctl stop docker.socket docker.service containerd.service
 sudo systemctl mask docker.socket docker.service containerd.service 2>/dev/null
 sudo ip link delete docker0 2>/dev/null || true
+sudo rm -f /run/docker.sock
 sudo sysctl -q -w net.ipv4.ip_forward=0
 echo "AppArmor limits unprivileged namespaces: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)"
 
@@ -32,7 +33,7 @@ own_docker() {
   sudo loginctl enable-linger "$name"
   for _ in $(seq 1 30); do [ -S "/run/user/$id/bus" ] && break; sleep 1; done
   (cd / && sudo -u "$name" env -i HOME="$(getent passwd "$name" | cut -d: -f6)" USER="$name" XDG_RUNTIME_DIR="/run/user/$id" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$id/bus" PATH=/usr/bin:/usr/sbin:/bin:/sbin dockerd-rootless-setuptool.sh install --skip-iptables 2>&1 | tail -2) || { sudo journalctl "_UID=$id" --no-pager | tail -40; exit 1; }
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$id/bus" PATH=/usr/bin:/usr/sbin:/bin:/sbin dockerd-rootless-setuptool.sh install --skip-iptables 2>&1 | tail -2) || { sudo journalctl "_UID=$id" --no-pager | grep dockerd | tail -20; exit 1; }
 }
 
 step "The account of another project"

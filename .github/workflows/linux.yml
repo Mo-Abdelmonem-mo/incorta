@@ -15,9 +15,6 @@ jobs:
       - if: always()
         run: |
           set +e
-          sudo journalctl --no-pager -n 400 | grep -iE "docker|rootless|slirp|apparmor" | tail -40
-          O=$(id -u other); (cd / && sudo -u other env -i HOME=/home/other USER=other XDG_RUNTIME_DIR=/run/user/$O PATH=/usr/bin:/usr/sbin:/bin:/sbin timeout 15 dockerd-rootless.sh 2>&1 | tail -25)
-          journalctl --user -u docker --no-pager | tail -30
           I=alpine:3; export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
           rootlesskit --version; slirp4netns --version | head -1; docker pull -q caddy:2.11-alpine; docker pull -q $I
           for variant in "slirp4netns true" "slirp4netns false" "builtin true" "builtin false"; do
