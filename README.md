@@ -90,9 +90,9 @@ it.
 | OpenCode | Claude Sonnet 5.5, Claude Haiku 5.5, GPT-5.6 Sol, GPT-5.4 mini |
 | Codex | GPT-5.6 Sol, GPT-5.4 mini |
 
-**Assignment coverage.** Must-haves: all 13 work; agent questions work with Claude Code and OpenCode, not
-with Codex. Stretch goals done: keys outside the sandbox, active time, more agents and models, operations
-view. Partly done: fast first reply, idle stop and resume, tokens and cost, cloud-ready document.
+**Assignment coverage.** All 13 must-haves work, agent questions with all three agents. Stretch goals done: keys
+outside the sandbox, idle stop and resume, tokens and cost, active time, more agents and models, operations
+view. Partly done: fast first reply (not in every case) and the cloud-ready document (not tried on a server).
 
 Every pair in this table has completed a turn with its real provider. Each requirement of the assignment,
 with its evidence and gaps, is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
@@ -118,7 +118,7 @@ Browser (React, Vite, AI Elements)
 NestJS API ─────────────────── preview gateway (same process, own listener)
    │   ├ PostgreSQL     users, chats, messages, turns, encrypted keys, snapshot records
    │   ├ Redis          one replayable event stream per turn, circuit-breaker state
-   │   └ object store   saved workspaces
+   │   └ object store   saved workspaces and agent sessions
    │  OpenSandbox SDK                                                    trusted
 ───┼─────────────────────────────────────────────────────────────────────────────
    │  HTTP and WebSocket                                               untrusted
@@ -145,7 +145,7 @@ Where to start reading:
 | `apps/api/src/preview`, `apps/api/src/workspace` | Preview gateway; files, attachments and sandbox status |
 | `apps/api/src/admin`, `auth`, `providers`, `skills` | Control center, sign-in, provider keys, skills |
 | `apps/web/src/features` | The web app, by feature |
-| `sandbox/`, `egress/`, `server/`, `registry/` | The images: agent runtime, sidecar, OpenSandbox server, package mirror |
+| `sandbox/`, `egress/`, `server/`, `docker-guard/`, `registry/` | The images: agent runtime, sidecar, OpenSandbox server, filter in front of Docker, package mirror |
 | `deploy/` | Packaging for one Linux server |
 
 The reasons behind this shape are in [DECISIONS.md](DECISIONS.md); the trust boundaries and controls are
@@ -160,6 +160,8 @@ in [docs/SECURITY.md](docs/SECURITY.md).
 | `pnpm test:integration` | Real sandboxes and agent CLIs, scripted provider | `pnpm infra:up`, free port 80 |
 | `pnpm test:tls` | Key injection over HTTPS; restarts the local OpenSandbox server | `pnpm infra:up`, free port 443 |
 | `pnpm test:browser` | The web app in Chromium on the same stack, with accessibility checks | `pnpm infra:up`; free ports 80, 3901, 5273; stop `pnpm dev` first |
+| `pnpm test:https` | A preview page that attacks the application, on one domain over HTTPS, in Chromium | `pnpm infra:up`, free port 5443 |
+| `pnpm test:proxy` | The deployed proxy: password, cookies, streaming, WebSockets | Docker, free port 18445 |
 | `pnpm test:live` | The live checklist through the web app; scripted unless paid requests are switched on | See [docs/VALIDATION.md](docs/VALIDATION.md) |
 | `pnpm bench` | The product's own share of a turn's time, scripted provider | `pnpm infra:up`, free port 80 |
 | `pnpm scan:secrets` | Secret scan of staged changes, or of all commits with `--history` | Docker |
@@ -183,8 +185,8 @@ validation with real providers are in [docs/VALIDATION.md](docs/VALIDATION.md).
 | First output, first turn: Codex, Claude Code, OpenCode | 1.6 to 1.8 s, 1.8 to 2.1 s, 3.8 to 4.8 s | Measured, real provider: medians by model, short prompt, 3 to 5 chats each |
 | First output, follow-up: Codex, Claude Code, OpenCode | 0.9 to 1.9 s, 1.4 to 1.6 s, 0.8 to 2.5 s | Same series |
 | First output of turns with real work | about 2 to 11 s, once 20 s after a package installation | Measured, real provider, single turns |
-| First text, first turn, pooled: Codex, OpenCode, Claude Code | 0.9 s, 3.7 s, 1.3 s | Measured, **scripted** provider, median of 5 |
-| Cost of a turn, Haiku 5.5 and GPT-5.4 mini | USD 0.001 to 0.020 | **Estimated** from token counts and list prices |
+| First text, first turn, pooled: Codex, OpenCode, Claude Code | 0.9 s, 2.3 s, 1.3 s | Measured, **scripted** provider, median of 5 (OpenCode: 6) |
+| Cost of a turn, Haiku 5.5 and GPT-5.4 mini | USD 0.001 to 0.033 | **Estimated** from token counts and list prices |
 | Cost of a turn, Sonnet 5.5 and GPT-5.6 Sol | USD 0.001 to 0.07 | **Estimated** in the same way; the first turn costs most |
 
 A sandbox is ready in under one second when one is waiting. A first token in under two seconds on a first
@@ -194,15 +196,18 @@ all figures: [docs/VALIDATION.md](docs/VALIDATION.md#performance).
 
 ## Known limitations
 
-- **The OpenSandbox server holds the Docker socket.** Control of that container is control of the host.
-  Host this only on a machine used for nothing else.
+- **Control of the OpenSandbox server is control of every sandbox.** It reaches Docker only through a guard that
+  refuses everything a sandbox does not need, but the guard holds the socket. Host this only on a machine used for
+  nothing else.
 - **Code in a sandbox can spend the provider key during a turn**, at a bounded rate, without being able
   to read it. Only a limit at the provider bounds the cost.
 - Costs are estimates from the tokens the agents report, not invoices.
 - One API process: rate limits and running turns are kept in its memory.
-- An agent's own session is not moved. After a change of agent or model, or an idle restore, a new
-  session receives the files and the conversation as text, without the earlier tool history.
-- The pinned Codex adapter has no question tool. OpenCode retries a failed model request up to five times
+- After an idle stop an agent continues its own session in the new sandbox. After a change of agent or model,
+  or when the saved session cannot be used, a new session receives the files and the conversation as text,
+  without the earlier tool history.
+- GPT-5.4 mini in Codex often writes a question as text instead of using the question tool.
+- OpenCode retries a failed model request up to five times
   and offers no setting for it.
 - There is no self-service registration or password reset, e-mail, single sign-on or second factor.
 - Tested in Chromium on Windows with Docker Desktop and on a native Linux runner. macOS, Firefox and

@@ -1,21 +1,23 @@
 # Deployment runbook: one private Linux server
 
 **Status: not deployed; the current verdict is no-go.** The production packaging in `deploy/` was built and exercised locally with
-Docker Desktop, synthetic secrets and a stand-in for the sandbox server. It has not been run on a
-Linux server. [Section 12](#12-open-blockers) lists what must be closed first.
+Docker Desktop, synthetic secrets and a stand-in for the sandbox server. A
+[rehearsal](../deploy/test/rehearsal.sh) then ran it whole on a throwaway Ubuntu 24.04 machine, with the real sandbox
+server. It has not been run on a server. [Section 12](#12-open-blockers) lists what must be closed first.
 
 The target is a **private demonstration** on one server, for the operator and a few named reviewers: every
 page behind sign-in, no registration, and only chosen addresses, a VPN or an SSH tunnel can connect at all.
 It is not designed or load-tested as a public service.
 
-| Checked locally | Not checked |
+| Checked | Not checked |
 |---|---|
-| Both images build and run as non-root users; no `.env`, private key or project source map in any layer | The packaging on Linux: Docker's firewall rules, `docker0`, file ownership, a reboot |
-| The Compose files resolve, and a missing required value stops them; the only public ports are the proxy's two | The real sandbox server, sandboxes and turns behind this packaging |
+| Both images build and run as non-root users; no `.env`, private key or project source map in any layer | A reboot, and Docker's firewall rules seen from another machine |
+| The Compose files resolve, and a missing required value stops them; the only public ports are the proxy's two | A turn behind this packaging |
 | HTTPS with a test authority, redirect from HTTP, security headers, `Secure` cookies, sign-in, health `200`, and `503` with a dependency down | Public DNS, a publicly issued certificate, a request from the internet |
 | Events passed one by one and a WebSocket was carried under a preview name, with a stand-in behind the proxy | A real turn's stream and a real preview through the proxy; the preview frame under the page's policy |
 | The control center and the new-chat page in Chromium under a hosted name and the Content-Security-Policy. Each page load reports one blocked `eval`; the screens worked regardless | Code blocks and attachments under that policy |
-| Backup and restore: into a throwaway database, and in place, with a row and an object compared | The scripts on Linux, a restore on a second machine, a large database |
+| Backup and restore: into a throwaway database, and in place, with a row and an object compared | A restore on a second machine, a large database |
+| The rehearsal on Linux, behind another web server: preflight, start, the password, creating the administrator, sign-in, a waiting sandbox made through `docker-guard`, no port on every address, backup, a restore into a second database, removal. A container of another project kept running throughout | The other web server itself, with its reload |
 | `preflight.sh`, `firewall.sh` and `monitor.sh` in a Debian container: wrong settings are found, and a listed client reaches the published port while another does not. `firewall.sh` refuses beside other published containers | The same scripts beside a real Docker daemon and its own firewall rules |
 
 The development form of the same stack does run on native Linux: the
@@ -32,7 +34,8 @@ Steps marked *untested* below have not been run in any form.
 | `proxy` | Caddy: TLS, the web app's files, `/api`, the preview domain | through `net` |
 | `api` | NestJS API and preview gateway | no |
 | `postgres`, `redis`, `objectstore` | Data, event streams, saved workspaces | no |
-| `opensandbox` | Creates sandboxes through the Docker socket | no |
+| `docker-guard` | Holds the Docker socket and passes on only what a sandbox needs. No network | no |
+| `opensandbox` | Creates sandboxes through `docker-guard` | no |
 | `registry` | Read-only npm mirror for sandboxes | `docker0` address only |
 
 - **Why one namespace.** The API's listening address and the hosts of its dependencies are fixed to
@@ -46,8 +49,8 @@ Steps marked *untested* below have not been run in any form.
 
 ## 2. Prerequisites
 
-- **A dedicated x86-64 VM, used for nothing else.** The sandbox server holds the Docker socket, and
-  sandboxes share the server's kernel. gVisor is not an option: OpenSandbox 1.3.1 refuses a network
+- **A dedicated x86-64 VM, used for nothing else.** Control of the sandbox server is control of every
+  sandbox, `docker-guard` holds the Docker socket, and sandboxes share the server's kernel. gVisor is not an option: OpenSandbox 1.3.1 refuses a network
   policy together with it. Kata, which it names instead, needs hardware virtualization and was not tested.
 - Docker Engine with Compose 2.24.4 or newer, git, curl, OpenSSL, Node.js 24 and pnpm 10.34.10. Node.js is used on the
   server only to create `.env` and to build the sandbox image.
@@ -96,6 +99,7 @@ Add to `.env`:
 | `APP_HOST` | `app.example.org` |
 | `PREVIEW_BASE_DOMAIN` | `app-preview.example.org`. Replace the template's `localhost` value: the API does not report it as an error |
 | `PUBLISH_ADDRESS` | From the first table. Never `0.0.0.0` |
+| `GATE_USER`, `GATE_PASSWORD_HASH` | The name and password the browser asks everybody for before it gets anything of the application. Use a random password of 20 characters or more: guesses are not limited. Hash: `docker run --rm -it caddy:2.11-alpine caddy hash-password`, in single quotes |
 | `APP_TLS` | `/certs/<app chain>.pem /certs/<app key>.pem`. An e-mail address instead lets Caddy obtain this certificate, but only while ports 80 and 443 are open to everyone |
 | `PREVIEW_TLS` | `/certs/<preview chain>.pem /certs/<preview key>.pem` |
 | `TLS_CERT_DIR` | Directory with only these certificate files. The keys belong to user id 10001 with mode 400 |
@@ -110,8 +114,6 @@ the certificate files readable by it as well:
 
 ```caddyfile
 (incorta) {
-	@stranger not remote_ip 203.0.113.7 198.51.100.0/24
-	abort @stranger
 	reverse_proxy https://127.0.0.1:18443 {
 		header_up Host {host}
 		flush_interval -1
@@ -130,14 +132,16 @@ app.example.org {
 }
 ```
 
-- Access is decided there. Do not run `deploy/firewall.sh`: it would cut other containers off, and refuses when it sees any.
+- The password is asked by the application's own proxy, not there. To admit listed addresses only, add to `(incorta)`:
+  `@stranger not remote_ip 203.0.113.7` and `abort @stranger`.
+- Do not run `deploy/firewall.sh`: it would cut other containers off, and refuses when it sees any.
 - Use `deploy/preflight.sh --behind-proxy --dns <public address>`.
 - Turn off that server's access log for the preview names: such a name is the credential that opens the preview.
 - With another `INCORTA_SUBNET`, set `FRONT_PROXY` to its first address with `/32`, or every visitor shares one sign-in limit.
 - Checked with two Caddy containers and stand-ins behind them: listed and unlisted clients, a forged `X-Forwarded-For`, both
-  names. Not checked on a server, nor with another web server than Caddy.
-- **Sharing the server is a risk of its own:** whoever takes over the sandbox server's container controls everything
-  else on the machine too.
+  names. The password, streaming, WebSockets and planted cookies: `pnpm test:proxy`. Not checked on a server, nor with another web server than Caddy.
+- **Sharing the server is a risk of its own:** `docker-guard` holds the Docker socket, sandboxes share the kernel, and a
+  sandbox server that is taken over can start code on Docker's default bridge, where other containers may listen.
 
 **Without a domain** two forms pass the API's check. Neither has been run, and both use Caddy's own certificate authority,
 whose root each visitor's device must trust:
@@ -273,11 +277,11 @@ dc exec api node scripts/create-admin.ts <admin e-mail>
 
 | Check | Expected |
 |---|---|
-| `curl -s https://app.example.org/api/health` | `200`, three checks `up` |
-| `/api/chats` without a cookie; plain HTTP on port 80 | `401`; a redirect to HTTPS |
+| `curl -s https://app.example.org/api/health`, then with `-u <gate user>` | `401`, then `200` with three checks `up` |
+| `/api/chats` with the password and without a cookie; plain HTTP on port 80 | `401`; a redirect to HTTPS |
 | Sign in as administrator | Lands in the control center; the cookie is `Secure`, `HttpOnly`, `SameSite=Strict` |
 | Fail sign-ins from two networks | Each has its own limit. If they share one, Docker hides client addresses, as it does on Docker Desktop. Through a tunnel they always share one |
-| `https://<40 zeros>.preview-example.net/` | `404` |
+| `https://<40 zeros>.app-preview.example.org/` | `404` |
 | Port check and scan of section 4 | As described there |
 | Send a message with no provider key | Refused as `provider_not_configured`; no sandbox is created |
 | Store a key, "Test connection", routing dry run | A named result and the chosen agent and model; no charge |
@@ -340,7 +344,7 @@ If a step fails, put the old value back in `.env` from your copy of that file be
 ## 10. Monitoring
 
 - **[`deploy/monitor.sh`](../deploy/monitor.sh)** prints only what is wrong, and exits with status 1 when something is:
-  `/api/health` not `200` for two minutes, a missing, stopped or unhealthy service, a file system above 80%, a served
+  no answer at the application's address for two minutes or one without a password, a missing, stopped or unhealthy service, a file system above 80%, a served
   certificate with under 14 days left, or no complete backup in 24 hours. Cron mails what a job prints:
 
   ```cron
@@ -364,13 +368,16 @@ If a step fails, put the old value back in `.env` from your copy of that file be
 1. Pause turns, take a backup, and keep the current images under the running commit:
 
    ```bash
-   images="incorta-api:candidate incorta-web:candidate incorta-sandbox:local incorta-egress:local incorta-opensandbox:local incorta-registry:local"
+   images="incorta-api:candidate incorta-web:candidate incorta-sandbox:local incorta-egress:local incorta-opensandbox:local incorta-docker-guard:local incorta-registry:local incorta-postgres:local incorta-redis:local"
    old=$(git rev-parse --short HEAD) && echo "$old"
    for i in $images; do docker tag "$i" "${i%%:*}:$old"; done
    ```
 2. Check out the new commit and compare `.env.example` with `.env`. Then `pnpm install --frozen-lockfile`,
    both image builds of section 6, `preflight.sh`, `dc build` and `dc up -d --wait`.
 3. Run the smoke tests.
+
+From a release without `docker-guard`: stop every sandbox in the control center first, which saves its files. The new
+sandbox server does not see older sandboxes, so they would neither be saved nor removed.
 
 **Rollback:** put the old images back under their usual names, with `old` and `images` as above:
 
@@ -390,11 +397,11 @@ Close each one, or accept it explicitly, before a deployment.
 
 | Blocker | What closes it |
 |---|---|
-| **No Linux rehearsal of this packaging** | This runbook on a disposable VM: sandbox ports and mirror reachable from containers only, a turn, a preview, a reboot |
+| **The Linux rehearsal is not complete** | `deploy/test/rehearsal.sh` passed on a throwaway machine. Still open on a disposable VM: a turn, a preview, a scan from outside, a reboot |
 | **Server, access and preview domain** | A confirmed dedicated VM, the list of addresses or another way in, and both names with their certificates |
-| **The sandbox server holds the Docker socket** | Whoever controls that container controls the server. Its capabilities, memory and processes are limited, which does not change that. Accept it on a dedicated VM, or do not deploy |
+| **The server's Docker access** | The sandbox server reaches Docker only through `docker-guard`. Control of it is still control of every sandbox, and the guard holds the socket ([risk 1](SECURITY.md#open-risks)). Accept that on a dedicated VM, or do not deploy |
 | **Sandbox ports are published on the host** (40000-40999) | The `docker0` address, the firewall and the outside scan. The command and preview ports also demand a per-sandbox secret. This is mitigation on a single-tenant host, not isolation |
-| **Image findings** | Before the last rebuild, on the same base images: `incorta-api` 2 Critical and 60 High scanner matches, all in the Debian base; `incorta-web` 1 Critical and 41 High, nearly all fixed upstream but not yet in the official Caddy image. `incorta-web` faces the internet: take the newest base first. Other images: [Image scans](SECURITY.md#image-scans) |
+| **Image findings** | Scanner matches remain: `incorta-api` 10 High, `incorta-web` 8 High, the sidecar 2 Critical and 46 High, the sandbox server 1 Critical and 31 High. [Image scans](SECURITY.md#image-scans) |
 | **Images must match the release** | Build all of them from the released commit, the egress sidecar included: older sidecars left the DNS server's web ports open to sandboxes |
 | **Code in a sandbox can spend the provider key during a turn** | A blocking limit at the provider (section 5) |
 | **Development credentials were readable by development tools and are not rotated** | New values on the server; revoke the development provider keys |
@@ -427,7 +434,7 @@ a hop count of 2; otherwise all users share one sign-in limit. The scripts of se
 and volumes: with managed services use their snapshots, and take database and bucket from the same moment.
 
 **What limits one server** is memory: up to 2 GiB per live sandbox. The first step in scaling is therefore to move
-the sandbox server to its own machine, which also takes the Docker socket away from the databases.
+the sandbox server to its own machine, which also takes Docker away from the databases.
 
 **What breaks with a second API process on the same database** (from reading the code, not from running two):
 

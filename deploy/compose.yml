@@ -1,7 +1,7 @@
 # Production overlay for one private Linux server. Always used together with the root file,
 # from the repository root:
 #   docker compose --env-file .env -f docker-compose.yml -f deploy/compose.yml up -d --wait
-# Not run on a real Linux server yet: docs/DEPLOYMENT.md says what was checked and what was not.
+# Rehearsed on a throwaway Linux machine (deploy/test/rehearsal.sh), not on a server: docs/DEPLOYMENT.md says what was checked.
 #
 # The API listens on, and looks for its database, Redis, object store and sandbox server at,
 # 127.0.0.1 (fixed in its code). So these services share ONE network namespace, owned by `net`:

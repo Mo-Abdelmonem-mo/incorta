@@ -19,10 +19,10 @@ skill files, saved workspaces and the browser.
    environment's; one that cannot be read leaves the provider with no key. Changing or revoking a key first
    stops the turns that run on it. Destinations are fixed in code. *Cost:* one API process holds the keys in
    memory.
-4. **One mechanism for switching, fallback and resume:** a new sandbox, the files copied in, and a new agent
-   session that is told the conversation. Native sessions are not moved, because nothing shows that they are
-   portable. `tar` runs only inside sandboxes; the host checks the archive's bytes. *Cost:* a sandbox start
-   per change, and the new session does not know the old tool history.
+4. **One mechanism for switching, fallback and resume:** a new sandbox with the files copied in. After an idle
+   stop the same agent, model and provider go on with the agent's own session. In every other case, or when it
+   cannot be used, a new session is told the conversation. `tar` runs only inside sandboxes; the host checks
+   the archive's bytes. *Cost:* a sandbox start per change, which also loses the old tool history.
 5. **Fallback needs evidence that nothing was done.** It runs before anything is sent, or after an outage
    with a silent stream, no model output and an unchanged workspace. Otherwise the turn ends and the user
    decides. *Cost:* some recoverable turns are not recovered.
@@ -49,10 +49,9 @@ skill files, saved workspaces and the browser.
 14. **Plain SQL migrations, exact dependency versions, images pinned by digest.** Builds repeat. *Cost:*
     security updates arrive only when a pin is moved.
 
-**Cut.** More than one API process; self-service accounts; providers beyond Anthropic and OpenAI; moving an
-agent's native session; starting an agent before the first message; an executed deployment (the
-[runbook](docs/DEPLOYMENT.md) is untested on a server).
+**Cut.** More than one API process; self-service accounts; providers beyond Anthropic and OpenAI;
+starting an agent before the first message; an executed deployment (the
+[runbook](docs/DEPLOYMENT.md) was rehearsed on a throwaway machine only).
 
-**With another week.** Something narrower than the Docker socket for the sandbox server; running turns and
-rate limits in Redis, so that the API can scale out; real sandboxes in CI on every push; a dynamic security
-scan and a rehearsed deployment.
+**With another week.** The sandbox server on a machine of its own; running turns and rate limits in Redis, so
+that the API can scale out; real sandboxes in CI on every push; a dynamic security scan; a deployment.

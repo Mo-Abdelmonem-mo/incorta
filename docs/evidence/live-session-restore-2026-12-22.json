@@ -1,0 +1,34 @@
+{
+ "what": "The agent's own session after a stop, with real providers. The first turn runs a command that prints a random value and answers with one word, so the value is in the tool result only and not in the conversation text. The sandbox is then saved and stopped from the control center. The next message starts a new sandbox and asks for the value. With Codex, a third turn attaches a plain green picture and asks for its colour.",
+ "at": "2026-12-22",
+ "sentBy": "a script, through the running API",
+ "notRecorded": "times and token counts: the script failed to read them after the turns, and had deleted its chats",
+ "results": [
+  {
+   "agent": "claude-code",
+   "model": "claude-haiku-5-5",
+   "markOnlyInToolResult": true,
+   "savedAndStopped": true,
+   "recalledAfterRestore": true,
+   "toolCallsInSecondTurn": 0
+  },
+  {
+   "agent": "codex",
+   "model": "gpt-5.4-mini",
+   "markOnlyInToolResult": true,
+   "savedAndStopped": true,
+   "recalledAfterRestore": true,
+   "toolCallsInSecondTurn": 0,
+   "pictureColour": "green",
+   "pictureToolCalls": 0
+  },
+  {
+   "agent": "opencode",
+   "model": "gpt-5.4-mini",
+   "markOnlyInToolResult": true,
+   "savedAndStopped": true,
+   "recalledAfterRestore": true,
+   "toolCallsInSecondTurn": 0
+  }
+ ]
+}

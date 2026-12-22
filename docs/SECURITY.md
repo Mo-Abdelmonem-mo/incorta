@@ -8,7 +8,7 @@ system is not claimed to be free of vulnerabilities. A test shows the case it ru
 | Trusted | Untrusted |
 |---|---|
 | The API process: provider keys, database, Redis, object store | The sandbox: agent, model output, packages, user code |
-| The OpenSandbox server, which holds the Docker socket | The page a sandbox serves |
+| The Docker guard, which holds the Docker socket, and the OpenSandbox server, which can only ask it for sandboxes | The page a sandbox serves |
 | Each sandbox's egress sidecar, which holds a credential during a turn | Skill files, attachments and saved workspaces |
 | The package mirror | The browser, and every request from it |
 
@@ -34,12 +34,13 @@ Tests are in [apps/api/test](../apps/api/test) or beside the code in `apps/api/s
 
 | Control | Shown by |
 |---|---|
+| The sandbox server cannot ask Docker for anything but a sandbox, its sidecar and their volume. Everything not on the list is refused, and requests are written anew | `docker-guard.test.ts` |
 | Unprivileged user, no root through the runtime daemon, memory, CPU and process limits | `sandbox-isolation.integration.test.ts` |
 | Outbound traffic is denied except to the sandbox's provider and the package mirror. The host, the management plane and the web ports of the DNS server are closed | Same file |
 | The command service demands a per-sandbox token, the preview port a signed challenge that only the API can answer. The sandbox holds neither secret | `sandbox-access.integration.test.ts`, `preview-guard.test.ts` |
 | A pooled sandbox holds no key, file or agent, and goes to exactly one chat | `sandbox-pool.integration.test.ts`, `sandbox-pool.backend.test.ts` |
 | The mirror is read-only and serves only sandboxes with a signed address, each with its own limits | `package-mirror.integration.test.ts`, `registry-proxy.test.ts` |
-| A saved workspace is checked for paths, links, entry kinds, sizes and hash, holds no credential, and is never unpacked on the host | `workspace-archive.test.ts`, `continuity.integration.test.ts` |
+| A saved workspace is checked for paths, links, entry kinds, sizes and hash, holds no credential, and is never unpacked on the host. A saved agent session is a separate object holding only that conversation's files | `workspace-archive.test.ts`, `continuity.integration.test.ts`, `agent-session-restore.integration.test.ts` |
 
 ### Application
 
@@ -55,6 +56,7 @@ Tests are in [apps/api/test](../apps/api/test) or beside the code in `apps/api/s
 | Sign-in attempts are limited by address, by account and by known browser | `hardening.backend.test.ts` |
 | Every request, reading included, is refused when a browser says it comes from another origin. One that changes something also needs a JSON body. Uploads are refused unread without a session | `hardening.backend.test.ts`, `workspace.backend.test.ts`, `skills.backend.test.ts` |
 | Previews have their own origin and never receive the application's cookie. Each request re-checks session, account and chat owner | `preview.backend.test.ts`, `workspace.e2e.ts` |
+| Hosted, the proxy asks for a password before any page, file or API call, and passes it on to nobody. Previews are not asked: each has an unguessable name, given out after sign-in | `pnpm test:proxy` |
 | Over HTTPS the session cookie has the `__Host-` prefix: no other host can set, replace or shadow it. The proxy passes on only the application's two cookies | `hardening.backend.test.ts`, `same-site-preview.https.ts` |
 | A hostile preview on the application's own domain cannot read from it, change anything in it, sign the user out, frame it or join its origin | `same-site-preview.https.ts`, in Chromium over HTTPS |
 | Turns, chats, attachments, streams and spending are limited per account | `turns.backend.test.ts`, `hardening.backend.test.ts`, `account-limits.backend.test.ts` |
@@ -98,31 +100,28 @@ Grype 0.124.0. Counts are scanner matches by package version, not confirmed expl
 
 | Image | Critical | High | Note |
 |---|---|---|---|
-| OpenSandbox server, from [server/Dockerfile](../server/Dockerfile) | 3 | 78 | Upstream image: 19 and 168. Left: CPython CVE-2026-115557 and two in `perl-base`, not fixed in this Debian release |
-| Egress sidecar, holds the credential | 5 | 99 | No fix in Debian 12, see below |
-| Sandbox | 18 | 172 | Holds no secret |
-| Package mirror | 2 | 60 | Both Critical in `perl-base` |
+| OpenSandbox server, from [server/Dockerfile](../server/Dockerfile) | 1 | 31 | Upstream image: 19 and 168. Left: CPython CVE-2026-115557, fixed only in Python 3.11.18 |
+| Egress sidecar, holds the credential | 2 | 46 | glibc, see below. 6 High have fixes upstream does not take yet |
+| Sandbox | 22 | 190 | Holds no secret, and code in it may run anything anyway. 2 Critical and 50 High have fixes: three packages inside npm, pnpm and the pinned agent runtimes |
+| Package mirror | 0 | 10 | Node.js on a base without a shell |
+| Docker guard | 0 | 10 | The same base |
 | OpenSandbox execution daemon, upstream | 0 | 25 | |
-| PostgreSQL 18.7 | 1 | 9 | Alpine packages with fixes published |
+| PostgreSQL 18.7, Redis 8.4 | 0 | 0 | The official images with Alpine's fixes |
 | Object store | 0 | 1 | glibc |
-| Deployment: API | 2 | 60 | Debian base |
-| Deployment: web | 1 | 41 | Internet-facing: take the newest base before use |
+| Deployment: API | 0 | 10 | Node.js on a base without a shell |
+| Deployment: web | 0 | 8 | Internet-facing. 7 are in Caddy's own program, with no newer official build |
 
-The sidecar's five Critical matches:
+The sidecar's two Critical matches are CVE-2026-5450 in two glibc packages: a one-byte overflow in `scanf` with one
+format. No such format was found in the image; formats built at run time **cannot be excluded**.
 
-| CVE | Package | Assessment |
-|---|---|---|
-| CVE-2026-5450, two packages | glibc | One-byte overflow in `scanf` with one format. No such format was found in the image; formats built at run time **cannot be excluded** |
-| CVE-2025-7458 | SQLite | Needs arbitrary SQL. Only Python's unused `_sqlite3` module links it |
-| CVE-2026-151128, CVE-2026-151129 | `perl-base` | Concern `Module::Load`, which is not in the image |
-
-A Debian 13 sidecar ([egress/trixie](../egress/trixie), 2 Critical and 102 High) removes the glibc and SQLite
-matches. It is **not the default**: it builds on x86-64 only, has never carried a real provider request, and
+A Debian 13 sidecar ([egress/trixie](../egress/trixie), 2 Critical and 102 High) removes the glibc
+matches and has others. It is **not the default**: it builds on x86-64 only, has never carried a real provider request, and
 lacks the port filter, the preview guard and the newer libraries. `pnpm egress:build:trixie` builds it, and
 `OPENSANDBOX_EGRESS_IMAGE=incorta-egress:trixie` in `.env` selects it.
 
 Other tools: Gitleaks found no secret in the history or the working tree. `pnpm audit` reports no known
-vulnerabilities. Semgrep Community gave six results, none assessed as a defect; its rule set is thin. **No
+vulnerabilities. Semgrep Community gave ten results, none assessed as a defect: a made-up address in a test, log lines and a start
+command of the sidecar, and images whose user is set by their base or needed by the sidecar. Its rule set is thin. **No
 dynamic scan of the running application was made.** For one, `pnpm --filter @incorta/api security-qa-server`
 starts the API as an isolated target: its own database, no provider key, spending limits of 0, port 3101.
 
@@ -132,11 +131,12 @@ None of these is accepted here on behalf of whoever runs the system.
 
 **Before any hosted use**
 
-1. **The OpenSandbox server holds the Docker socket.** Control of that container is control of the host. It
-   runs without capabilities and with memory and process limits, which does not change that. A socket proxy
-   would narrow the access, not remove it. OpenSandbox 1.3.1 refuses gVisor together with the network policy
-   that contains the credential; Kata needs hardware virtualization. The realistic boundary is a machine used
-   for nothing else.
+1. **Control of the OpenSandbox server is still control of every sandbox.** It reaches Docker only through a guard
+   that refuses privileged containers, host mounts and namespaces, and containers it did not create. What is left:
+   any code in the sandbox and sidecar images, with network administration rights on Docker's default bridge and
+   without the egress filter; and the guard itself, which holds the socket. OpenSandbox 1.3.1 refuses gVisor
+   together with the network policy that contains the credential; Kata needs hardware virtualization. The
+   realistic boundary is a machine used for nothing else.
 2. **The image matches above** have no complete fix.
 3. **Development secrets must not be reused.** Generate new infrastructure secrets, master key and administrator
    password, and revoke development provider keys. Rotation was rehearsed on a throwaway stack for PostgreSQL,
@@ -187,6 +187,7 @@ None of these is accepted here on behalf of whoever runs the system.
 19. **Nothing checks what a skill's text tells an agent to do.** Importing one is an administrator's judgement.
 20. **Pinned packages age.** The sidecar and server images use Debian's packages of 21 December 2026. Later fixes
     arrive only when that date is moved and the images are rebuilt and tested.
+    The Alpine fixes are lower bounds, not pins.
 21. **The object store image is a `latest` tag pinned by digest,** so there is no version tag to follow. MinIO is
     licensed under AGPLv3 and runs unmodified as a separate service; offering this to others as a service raises
     source obligations to review.
