@@ -125,7 +125,7 @@ export async function signInAsAdmin(page: Page): Promise<void> {
 }
 
 /** Moves to one of the control-center screens through its navigation. */
-export async function openAdminScreen(page: Page, name: 'Overview' | 'Agents & Models' | 'Model Routing' | 'Skills' | 'Playground' | 'Users' | 'Limits & Security'): Promise<void> {
+export async function openAdminScreen(page: Page, name: 'Overview' | 'Agents & Models' | 'Providers & API Keys' | 'Model Routing' | 'Skills' | 'Playground' | 'Users' | 'Limits & Security'): Promise<void> {
   await page.getByRole('navigation', { name: 'Control Center' }).getByRole('link', { name }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }

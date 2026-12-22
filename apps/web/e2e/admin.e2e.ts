@@ -135,6 +135,28 @@ test('fits the sign-in page and every screen on a narrow screen without sideways
   await expectNoAccessibilityViolations(page);
 });
 
+test('scrolls the content of a long screen, never the page around it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await signInAsAdmin(page);
+  for (const name of [
+    'Overview',
+    'Agents & Models',
+    'Providers & API Keys',
+    'Model Routing',
+    'Skills',
+    'Playground',
+    'Users',
+    'Limits & Security',
+  ] as const) {
+    await openAdminScreen(page, name);
+    await page.waitForLoadState('networkidle');
+    const extra = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+    expect.soft(extra, `${name}: pixels the page itself can scroll`).toBeLessThanOrEqual(0);
+  }
+  // The content is longer than the window, so there was something to scroll.
+  expect(await page.getByRole('main').evaluate((main) => main.scrollHeight > main.clientHeight)).toBe(true);
+});
+
 test('shows real usage on the four screens after scripted turns, and saves a tighter limit', async ({ page }) => {
   test.setTimeout(360_000);
   await signInAsAdmin(page);

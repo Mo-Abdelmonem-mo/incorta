@@ -124,7 +124,8 @@ export function AdminApp({ principal, screen, onSignedOut }: AdminAppProps) {
             </ul>
           </nav>
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto" id="main" tabIndex={-1}>
+        {/* Positioned, so that hidden labels inside it lengthen this area and not the page. */}
+        <main className="relative min-h-0 flex-1 overflow-y-auto" id="main" tabIndex={-1}>
           <div className="mx-auto grid w-full max-w-7xl gap-4 px-4 py-5">
             {/* Keyed by the screen, so moving to another one clears a crash. */}
             <ErrorBoundary className="rounded-2xl border bg-paper py-10" key={screen} region="This screen">
