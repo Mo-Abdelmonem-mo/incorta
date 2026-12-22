@@ -184,6 +184,38 @@ The run writes a sanitized record (status per scenario, timings, token counts an
 money figures as the application shows them; no keys, cookies, e-mail addresses or long
 message text) to `docs/evidence/`.
 
+## Results of 22 December 2026: a change of provider inside one chat
+
+Four turns in two chats, sent by a script through the running application's API, after the
+startup fix below. Record:
+[live-provider-switch-2026-12-22.json](evidence/live-provider-switch-2026-12-22.json).
+
+| Chat | Turn | Live status | What decided it |
+|---|---|---|---|
+| 1 | Claude Code, **Claude Sonnet 5.5** | PASS | Asked a multiple-choice question, was answered, and wrote the chosen colour with a random word to a file. The answer is stored with the conversation |
+| 1 | switched to OpenCode, GPT-5.6 Sol | **FAIL**, a defect of this application | Ended before any model request. See below |
+| 2 | OpenCode, **GPT-5.6 Sol** | PASS | The same question and file |
+| 2 | switched to Claude Code, Claude Haiku 5.5 | PASS, after the fix | Named the colour from the conversation and printed the file with its random word: both came along to a new sandbox and the other provider |
+
+**The defect.** A change of provider takes a waiting sandbox from the pool and moves the files into
+it before the chat is pointed at it. The pool's own clean-up looked for sandboxes that no chat
+names, and judged by their age since creation; one that had waited longer than 90 seconds was
+removed while the files were still being moved. The scripted tests had always used a fresh
+sandbox. The same applied to a chat whose files are restored after an idle stop. The clean-up now
+counts from the moment a sandbox was handed out (`sandbox-pool.backend.test.ts`, seen failing
+before the change). The sandbox used in the passing run had waited 22 minutes.
+
+| | First output | Tokens: input, output, cache read, cache write | Estimate |
+|---|---|---|---|
+| Claude Code, Claude Sonnet 5.5, first turn | 3.7 s (the question), 6.5 s (first text) | 6, 243, 37,681, 19,052 | USD 0.054 |
+| OpenCode, GPT-5.6 Sol, first turn | 6.6 s (the question), 10.4 s (first text) | 9, 180, 12,721, 6,539 | USD 0.053 |
+| Claude Code, Claude Haiku 5.5, first turn after the switch, files moved first | 5.3 s | 4, 336, 19,837, 20,197 | USD 0.014, an upper bound; Claude Code reported 0.003 |
+
+These are single turns, not a series. Claude Code took 20.2 to 35.5 s before the startup fix, so
+the wait is gone; **the target of two seconds is not met**. Sandbox ready: 0.08 to 0.09 s from the
+pool, 2.1 s with the files moved. The application's count is now USD 2.80 of 3.00 for Anthropic
+and USD 1.50 of 2.00 for OpenAI, the failed turn's reservation included.
+
 ## Results of 22 December 2026: OpenAI
 
 Gates, read before the first paid turn: the key is in the local `.env` and no stored key takes
@@ -202,7 +234,7 @@ OpenAI's console; the application's own limit is USD 2. Record:
 | `question-opencode` | PASS | Shown as a form, answered in the page, and the turn went on |
 | `fallback-presend` | PASS, **across providers** | Claude Code with Claude Sonnet 5.5 was switched off; OpenCode with GPT-5.4 mini answered; nothing was sent to Anthropic |
 | Codex with `gpt-5.6-sol` (one turn, sent by a script through the API, not in the browser) | PASS | Wrote a random value to a file, printed it with its shell tool and answered with it. The API's log has no model-metadata warning for this turn. [Record](evidence/live-codex-gpt-5.6-sol-2026-12-22.json) |
-| `switch-provider` | NOT RUN | It needs an Anthropic turn, and the application's Anthropic count is past the line where the run stops |
+| `switch-provider` | Not in this run | Run later the same day, above |
 
 **The two failed attempts of `codex-openai`.** The first turn said not to repeat what the command
 prints, and the follow-up then asked for it; the model answered "I can't provide the exact value
@@ -235,6 +267,13 @@ by the consoles; they can lag, and neither is an invoice.
 The Anthropic estimate is about five times the console's figure. That is consistent with the
 catalog pricing Claude Haiku 5.5 at its tier for prompts above 100,000 tokens, five times the
 lower tier: a fifth of the estimate is USD 0.023. It was not checked request by request.
+
+Read again at about 13:30, after the change-of-provider turns:
+
+| | Console, this month | The application's estimate | Counted against the limit |
+|---|---|---|---|
+| OpenAI, project Incorta-Test | USD 0.18 of 2.00 | USD 0.178 | USD 1.50 |
+| Anthropic, workspace Incorta-Test | USD 0.08 of 3.00 | USD 0.181, an upper bound | USD 2.80 |
 
 ## Results of 22 December 2026: Anthropic
 
@@ -281,8 +320,8 @@ showed this, because Claude Code asks only when it talks to Anthropic's own addr
 
 The sidecar now answers that question, and the one about policy limits, with an empty 404
 itself. Nothing more reaches the provider than before. Measured in a sandbox with a synthetic
-key: from the start of Claude Code to its model request, 18 to 21 s before and 1.0 s after. **No paid
-turn has been made since the change, so the live time to first output is not known.**
+key: from the start of Claude Code to its model request, 18 to 21 s before and 1.0 s after. Two paid
+turns since then gave their first output after 3.7 and 5.3 s (above).
 
 ## Results of 21 December 2026
 

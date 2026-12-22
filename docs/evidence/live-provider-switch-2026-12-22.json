@@ -1,0 +1,205 @@
+{
+ "what": "Four paid turns in two chats, sent by a script through the running application (its API), on Docker Desktop for Windows. No message content beyond the check itself.",
+ "runs": [
+  {
+   "result": "The provider switch FAILED: the pool removed the sandbox the turn had just taken. The first turn passed.",
+   "from": "claude-code / claude-sonnet-5-5",
+   "to": "opencode / gpt-5.6-sol",
+   "at": "2026-12-22T11:05:40.953Z",
+   "question": {
+    "shape": [
+     "input",
+     "toolCallId"
+    ],
+    "answered": 204
+   },
+   "first": {
+    "firstOutputMs": 3745,
+    "totalMs": 7158,
+    "tools": [
+     "askUserQuestions",
+     "write"
+    ],
+    "asked": true,
+    "answerOutputs": 1,
+    "errors": [],
+    "answer": "I created `/workspace/choice.txt` with the line `mark-652ba060 Green`."
+   },
+   "storedConversationHasAnswer": true,
+   "switched": 200,
+   "second": {
+    "totalMs": 3294,
+    "tools": [],
+    "asked": false,
+    "answerOutputs": 0,
+    "errors": [
+     "The agent could not complete this turn."
+    ],
+    "answer": "",
+    "hasFile": false,
+    "hasColour": false
+   },
+   "turns": [
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "claude-code",
+     "model_id": "claude-sonnet-5-5",
+     "input_tokens": "6",
+     "output_tokens": "243",
+     "cache_read_tokens": "37681",
+     "cache_write_tokens": "19052",
+     "reported_cost_microusd": "53840",
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "53841",
+     "sandbox_ready_ms": 89,
+     "sandbox_created": true,
+     "first_output_ms": 6462,
+     "waiting_ms": "551",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 6,
+      "stream_open": 1035,
+      "first_output": 6462,
+      "prompt_ready": 878,
+      "agent_session": 851,
+      "sandbox_ready": 89
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    },
+    {
+     "status": "failed",
+     "error_code": "agent_failed",
+     "agent_id": "opencode",
+     "model_id": "gpt-5.6-sol",
+     "input_tokens": null,
+     "output_tokens": null,
+     "cache_read_tokens": null,
+     "cache_write_tokens": null,
+     "reported_cost_microusd": null,
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": null,
+     "sandbox_ready_ms": null,
+     "sandbox_created": null,
+     "first_output_ms": null,
+     "waiting_ms": "0",
+     "sandbox_pooled": null,
+     "phase_ms": {
+      "first_event": 3
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    }
+   ],
+   "deleted": 204
+  },
+  {
+   "result": "PASS after the fix in apps/api/src/sandbox/sandbox-pool.ts, with a pooled sandbox that had waited 22 minutes.",
+   "from": "opencode / gpt-5.6-sol",
+   "to": "claude-code / claude-haiku-5-5",
+   "at": "2026-12-22T11:08:38.335Z",
+   "question": {
+    "shape": [
+     "input",
+     "toolCallId"
+    ],
+    "answered": 204
+   },
+   "first": {
+    "firstOutputMs": 6587,
+    "totalMs": 10523,
+    "tools": [
+     "askUserQuestions",
+     "fileChange"
+    ],
+    "asked": true,
+    "answerOutputs": 1,
+    "errors": [],
+    "answer": "Created `/workspace/choice.txt` with Green."
+   },
+   "storedConversationHasAnswer": true,
+   "switched": 200,
+   "second": {
+    "firstOutputMs": 5286,
+    "totalMs": 7677,
+    "tools": [
+     "bash"
+    ],
+    "asked": false,
+    "answerOutputs": 0,
+    "errors": [],
+    "answer": "Green\nmark-3b7d0b57 Green",
+    "hasFile": true,
+    "hasColour": true
+   },
+   "turns": [
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "opencode",
+     "model_id": "gpt-5.6-sol",
+     "input_tokens": "9",
+     "output_tokens": "180",
+     "cache_read_tokens": "12721",
+     "cache_write_tokens": "6539",
+     "reported_cost_microusd": null,
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "52675",
+     "sandbox_ready_ms": 82,
+     "sandbox_created": true,
+     "first_output_ms": 10373,
+     "waiting_ms": "538",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 3,
+      "stream_open": 793,
+      "first_output": 10372,
+      "prompt_ready": 674,
+      "agent_session": 646,
+      "sandbox_ready": 82
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    },
+    {
+     "status": "completed",
+     "error_code": null,
+     "agent_id": "claude-code",
+     "model_id": "claude-haiku-5-5",
+     "input_tokens": "4",
+     "output_tokens": "336",
+     "cache_read_tokens": "19837",
+     "cache_write_tokens": "20197",
+     "reported_cost_microusd": "2891",
+     "reserved_microusd": "100000",
+     "charged_microusd": "100000",
+     "usage_cost_microusd": "14457",
+     "sandbox_ready_ms": 2134,
+     "sandbox_created": true,
+     "first_output_ms": 5264,
+     "waiting_ms": "0",
+     "sandbox_pooled": true,
+     "phase_ms": {
+      "first_event": 2,
+      "stream_open": 2808,
+      "first_output": 5264,
+      "prompt_ready": 2663,
+      "agent_session": 2637,
+      "sandbox_ready": 2134
+     },
+     "requested_model_id": null,
+     "abandoned_microusd": "0",
+     "requested_agent_id": null
+    }
+   ],
+   "deleted": 204
+  }
+ ]
+}
