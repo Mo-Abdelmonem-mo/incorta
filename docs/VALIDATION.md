@@ -15,14 +15,16 @@ Scripted provider. Windows 11 with Docker Desktop, unless stated otherwise.
 | Suite | Command | Result |
 |---|---|---|
 | Lint, type checks, builds | `pnpm lint`, `pnpm typecheck`, `pnpm build` | Clean |
-| Web unit | `pnpm test` | 195 passed |
-| API unit | `pnpm test` | 308 passed, 1 skipped: this Windows host may not create a symbolic link |
-| Backend: API, PostgreSQL, Redis, scripted agent | `pnpm test:backend` | 228 passed |
-| Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 147 passed |
+| Web unit | `pnpm test` | 209 passed |
+| API unit | `pnpm test` | 409 passed, 1 skipped: this Windows host may not create a symbolic link |
+| Backend: API, PostgreSQL, Redis, scripted agent | `pnpm test:backend` | 246 passed |
+| Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 186 passed. Three of them first failed on an answer that the restored agent session had changed; the expectation was corrected and their two files passed again |
 | Credential injection over HTTPS | `pnpm test:tls` | 13 passed |
-| Browser: Chromium, with accessibility checks | `pnpm test:browser` | 33 passed |
+| Browser: Chromium, with accessibility checks | `pnpm test:browser` | 34 passed |
+| Preview attack over HTTPS, one domain, Chromium | `pnpm test:https` | 3 passed |
+| Deployed proxy: password, cookies, streaming, WebSockets | `pnpm test:proxy` | 5 passed |
 | Dependency audit | `pnpm audit` | No known vulnerabilities |
-| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 146 passed, 1 skipped: the skill package is not in this repository; TLS 13 passed; browser 33 passed |
+| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 185 passed, 1 skipped: the skill package is not in this repository; TLS 13 passed; proxy 5 passed; deployment rehearsal passed; browser 34 passed |
 
 The backend, integration and TLS tests are in [apps/api/test](../apps/api/test), the browser tests in
 [apps/web/e2e](../apps/web/e2e).
@@ -65,8 +67,8 @@ Every supported pair completed at least one turn.
 | Stop, with the partial answer kept | PASS | Claude Code |
 | Agent question answered in the page | PASS | [Claude Code](evidence/live-agent-question-claude-code.png), [OpenCode](evidence/live-agent-question-opencode.png). With both, the question still showed the answer after the page was loaded again ([record](evidence/live-question-answered-2026-12-22.json)) |
 | One chat from start to end | PASS | Claude Code, then OpenCode with GPT-5.4 mini: page built and previewed, edited during a refresh, provider changed, picture and question answered, stop ([record](evidence/live-end-to-end-2026-12-22.json)) |
-| Agent question with Codex | UNSUPPORTED | The pinned adapter has no question tool |
-| Text file and picture attached | PASS | Text: Claude Code. Picture: Claude Code, and OpenCode with GPT-5.4 mini, named the number and colour drawn in it |
+| Agent question with Codex | PASS | Through a tool the application gives it. GPT-5.6 Sol asked, and used the answer. GPT-5.4 mini did so only when told to use that tool; twice, not told, it wrote the question as text ([record](evidence/live-codex-question-2026-12-22.json)) |
+| Text file and picture attached | PASS | Text: Claude Code. Picture: Claude Code, and OpenCode with GPT-5.4 mini, named the number and colour drawn in it; Codex with GPT-5.4 mini named the colour of a plain one |
 | Reasoning shown | PASS | Claude Code and Codex. Claude Haiku 5.5 sent none in the first run, and some at low and high effort in the last |
 | Effort low and high | PASS | Claude Code (80 and 186 output tokens; 63 and 192 in a second pair) and Codex (64 and 73). Not a comparison of quality |
 | A skill chosen by its rule and used | PASS | Claude Code, with UI UX Pro Max (third-party, MIT-licensed, upstream commit `b2ac9b2`; not in this repository). A tool call of the turn named the skill's folder |
@@ -76,6 +78,7 @@ Every supported pair completed at least one turn.
 | Fallback after a provider outage | NOT RUN live | A real outage cannot be staged. Shown with the scripted provider |
 | API restarted between two turns | PASS | Same sandbox |
 | Idle stop and restore | PASS | Claude Code: saved and stopped in 1.5 s; the next message found the file and the conversation in a new sandbox ([record](evidence/live-idle-restore-2026-12-22.json)). The idle time was set to one minute |
+| The agent's own session after a stop | PASS | Claude Code (Haiku 5.5), Codex and OpenCode (GPT-5.4 mini): in a new sandbox, each named a random value that only an earlier tool result contained, without running anything ([record](evidence/live-session-restore-2026-12-22.json)) |
 | Model switched off and on, emergency stop and resume | PASS | Control center |
 | Connection test and model discovery | PASS | Both providers. No prompt is sent |
 
@@ -220,9 +223,15 @@ own share of a turn, **not the speed of any model**. Client clock, median / 95th
 |---|---|---|---|
 | Sandbox ready, pooled | 0.09 / 0.19 | 0.09 / 0.10 | 0.09 / 0.09 |
 | Sandbox ready, created | 6.6 / 7.3 | 6.6 / 6.7 | 6.0 / 6.7 |
-| First text, first turn, pooled | 1.28 / 1.37 | 3.7 / 3.9 | 0.91 / 1.01 |
+| First text, first turn, pooled | 1.28 / 1.37 | 2.3 / 2.4 (before the change below: 3.7 / 3.9) | 0.91 / 1.01 |
 | First text, first turn, created | 7.6 / 8.3 | 10.3 / 10.7 | 6.9 / 7.4 |
 | First text, later turn | 0.58 / 0.61 | 0.34 / 0.39 | 0.31 / 0.34 |
+
+OpenCode loads its list of models before it answers. The sandbox image now holds a list with the offered providers
+only. Its first-text figure is the median and maximum of 6 runs with it, in turn with 6 runs without it (3.9 s), on a
+busy machine ([with, 1](evidence/benchmark-scripted-latency-r1-latency.json), [with, 2](evidence/benchmark-scripted-latency-r2-latency.json),
+[without, 1](evidence/benchmark-scripted-latency-r1-local.json), [without, 2](evidence/benchmark-scripted-latency-r2-local.json)).
+The figures with real providers above are from before that change.
 
 Before the warm pool, the prepared image and a shorter wait after each command, a first turn took 16.2 s with
 Claude Code and 16.4 s with OpenCode
