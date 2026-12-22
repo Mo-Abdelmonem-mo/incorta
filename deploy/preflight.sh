@@ -2,19 +2,21 @@
 # Checks a server and its .env before the first start and before an upgrade. Changes nothing and
 # prints no secret, only the names of settings.
 #
-#   bash deploy/preflight.sh [--env FILE] [--dns ADDRESS]
+#   bash deploy/preflight.sh [--env FILE] [--dns ADDRESS] [--behind-proxy]
 #
 #   --dns ADDRESS   what the names must resolve to, when that is not PUBLISH_ADDRESS: behind a
 #                   provider's address translation the server does not hold its public address
+#   --behind-proxy  for deploy/behind-proxy.yml: another web server holds 80 and 443. Needs --dns
 #
 # FAIL stops a start, or makes it unsafe. WARN is for the operator to judge. Exit status 1 on any FAIL.
 set -euo pipefail
 
-env_file=.env dns=''
+env_file=.env dns='' behind=false
 while [ $# -gt 0 ]; do
   case $1 in
     --env) env_file=${2:?--env needs a file}; shift 2 ;;
     --dns) dns=${2:?--dns needs an address}; shift 2 ;;
+    --behind-proxy) behind=true; shift ;;
     *) sed -n '5p' "$0" | sed 's/^# *//' >&2; exit 2 ;;
   esac
 done
@@ -81,7 +83,15 @@ fi
 publish=$(setting PUBLISH_ADDRESS)
 publish=${publish:-127.0.0.1}
 public=$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
-case $publish in
+if $behind; then
+  [ -n "$dns" ] || fail "--behind-proxy needs --dns with the server's public address."
+  front=$(setting FRONT_HTTPS_PORT) front=${front:-18443}
+  if ss -Hltn "sport = :$front" 2>/dev/null | grep -q . && ! docker ps --quiet --filter label=com.docker.compose.project=incorta-prod --filter label=com.docker.compose.service=net 2>/dev/null | grep -q .; then
+    fail "Port $front is already in use: set FRONT_HTTPS_PORT to a free one."
+  else
+    ok "Published on 127.0.0.1:$front only. The web server in front decides who may connect."
+  fi
+else case $publish in
   0.0.0.0 | *:*) fail "PUBLISH_ADDRESS must be one IPv4 address of this server, not every address or IPv6." ;;
   127.*) ok "Published on this server only: reach it through an SSH tunnel." ;;
   *)
@@ -96,8 +106,8 @@ case $publish in
       warn "Published on the public interface $public. Run deploy/firewall.sh first (seen only as root)."
     fi
     ;;
-esac
-if ! docker ps --quiet --filter label=com.docker.compose.project=incorta-prod --filter label=com.docker.compose.service=net 2>/dev/null | grep -q .; then
+esac fi
+if ! $behind && ! docker ps --quiet --filter label=com.docker.compose.project=incorta-prod --filter label=com.docker.compose.service=net 2>/dev/null | grep -q .; then
   for port in 80 443; do
     if ss -Hltn "sport = :$port" 2>/dev/null | awk '{print $4}' | grep -qE "^(0\.0\.0\.0|\*|\[::\]|${publish//./\\.}):$port\$"; then fail "Port $port is already in use on $publish."; fi
   done

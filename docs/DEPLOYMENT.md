@@ -16,7 +16,7 @@ It is not designed or load-tested as a public service.
 | Events passed one by one and a WebSocket was carried under a preview name, with a stand-in behind the proxy | A real turn's stream and a real preview through the proxy; the preview frame under the page's policy |
 | The control center and the new-chat page in Chromium under a hosted name and the Content-Security-Policy. Each page load reports one blocked `eval`; the screens worked regardless | Code blocks and attachments under that policy |
 | Backup and restore: into a throwaway database, and in place, with a row and an object compared | The scripts on Linux, a restore on a second machine, a large database |
-| `preflight.sh`, `firewall.sh` and `monitor.sh` in a Debian container: wrong settings are found, and a listed client reaches the published port while another does not | The same scripts beside a real Docker daemon and its own firewall rules |
+| `preflight.sh`, `firewall.sh` and `monitor.sh` in a Debian container: wrong settings are found, and a listed client reaches the published port while another does not. `firewall.sh` refuses beside other published containers | The same scripts beside a real Docker daemon and its own firewall rules |
 
 The development form of the same stack does run on native Linux: the
 [Linux workflow](../.github/workflows/linux.yml) sets it up from a fresh clone on `ubuntu-24.04`.
@@ -95,8 +95,44 @@ Add to `.env`:
 | `PREVIEW_TLS` | `/certs/<preview chain>.pem /certs/<preview key>.pem` |
 | `TLS_CERT_DIR` | Directory with only these certificate files. The keys belong to user id 10001 with mode 400 |
 
-`deploy/compose.yml` sets `WEB_ORIGIN` and `TRUSTED_PROXY_HOPS=1` itself. A larger hop count would let
+`deploy/compose.yml` sets `WEB_ORIGIN` and `TRUSTED_PROXY_HOPS=1` itself, and `behind-proxy.yml` sets 2. A larger hop count would let
 clients forge their address.
+
+**On a server where another web server already holds 80 and 443,** add a third file,
+[`deploy/behind-proxy.yml`](../deploy/behind-proxy.yml), to every `docker compose` command of this guide. The application is
+then published on `127.0.0.1:18443` only (`FRONT_HTTPS_PORT`), and the other web server passes both names on. For Caddy, with
+the certificate files readable by it as well:
+
+```caddyfile
+(incorta) {
+	@stranger not remote_ip 203.0.113.7 198.51.100.0/24
+	abort @stranger
+	reverse_proxy https://127.0.0.1:18443 {
+		header_up Host {host}
+		flush_interval -1
+		transport http {
+			tls_server_name {host}
+		}
+	}
+}
+app.example.org {
+	tls /path/app.pem /path/app.key
+	import incorta
+}
+*.preview-example.net {
+	tls /path/preview.pem /path/preview.key
+	import incorta
+}
+```
+
+- Access is decided there. Do not run `deploy/firewall.sh`: it would cut other containers off, and refuses when it sees any.
+- Use `deploy/preflight.sh --behind-proxy --dns <public address>`.
+- Turn off that server's access log for the preview names: such a name is the credential that opens the preview.
+- With another `INCORTA_SUBNET`, set `FRONT_PROXY` to its first address with `/32`, or every visitor shares one sign-in limit.
+- Checked with two Caddy containers and stand-ins behind them: listed and unlisted clients, a forged `X-Forwarded-For`, both
+  names. Not checked on a server, nor with another web server than Caddy.
+- **Sharing the server is a risk of its own:** whoever takes over the sandbox server's container controls everything
+  else on the machine too.
 
 **Without a second domain,** register an inexpensive one. `app.example.org` with `preview.example.org` is refused, and
 `PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX` does not change that. Two forms pass the API's check and need no second domain;

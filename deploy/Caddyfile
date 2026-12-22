@@ -18,6 +18,10 @@
 	https_port 8443
 	servers {
 		protocols h1 h2
+		# Another web server in front, if there is one (deploy/behind-proxy.yml). Its X-Forwarded-For
+		# is kept; everybody else's is replaced. Without it, only this container's own loopback.
+		trusted_proxies static {$FRONT_PROXY:127.0.0.1/32}
+		trusted_proxies_strict
 	}
 	# An error record would otherwise name the host, which for a preview is its credential.
 	log {

@@ -1,0 +1,17 @@
+# For a server where another web server already holds ports 80 and 443. Used as a third file:
+#   docker compose --env-file .env -f docker-compose.yml -f deploy/compose.yml -f deploy/behind-proxy.yml up -d --wait
+# Nothing is published for the internet then. The other web server passes both names on, over
+# HTTPS, to 127.0.0.1:FRONT_HTTPS_PORT, and decides who may connect: docs/DEPLOYMENT.md, section 3.
+services:
+  net:
+    ports: !override
+      - "127.0.0.1:${FRONT_HTTPS_PORT:-18443}:8443"
+
+  proxy:
+    environment:
+      # The server itself, as this network sees it: the only sender whose word about a client's address is taken.
+      FRONT_PROXY: ${FRONT_PROXY:-10.88.42.1/32}
+
+  api:
+    environment:
+      TRUSTED_PROXY_HOPS: "2"
