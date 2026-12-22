@@ -65,8 +65,8 @@ describe('the workspace is read-only over HTTP', () => {
       for (const path of ['files', 'files/content']) {
         const response = await user.request(method, `/chats/${id}/${path}?path=index.html`, { path: 'index.html', content: 'changed' });
         expect([method, path, response.status]).toEqual([method, path, 404]);
-        // The route is unknown, not the chat: that one is the user's own.
-        expect(await response.text()).toContain(`Cannot ${method}`);
+        // The route is unknown, not the chat: that one is the user's own, and a missing chat has a code of its own.
+        expect(await response.json()).toEqual({ code: 'not_found', message: 'There is nothing at this address.' });
       }
     }
   });

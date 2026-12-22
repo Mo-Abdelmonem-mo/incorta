@@ -136,7 +136,8 @@ describe('a chat whose sandbox was killed underneath it', () => {
 
     const next = await say(chat, 'Second question omicron-94.');
     console.log(`[sandbox-loss] between turns, saved copy: next turn ${JSON.stringify({ status: next.turn?.status, errorCode: next.turn?.errorCode, tookMs: next.tookMs })}`);
-    expect([next.turn?.status, next.turn?.errorCode, next.text]).toEqual(['completed', null, REPLY]);
+    // The script answers so when the earlier command and its result are in the agent's own history: its session came back with the files.
+    expect([next.turn?.status, next.turn?.errorCode, next.text]).toEqual(['completed', null, RUN_DONE]);
     const fresh = await sandboxOf(chat);
     expect(fresh).not.toBe(lost);
     expect(await inSandbox(fresh, 'cat /workspace/app/data.txt')).toBe('saved-state');

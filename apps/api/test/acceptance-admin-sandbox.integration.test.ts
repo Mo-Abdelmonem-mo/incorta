@@ -197,7 +197,8 @@ describe('an administrator saves, stops and deletes real sandboxes', () => {
     expect(stored.messages.map((message) => message.role)).toEqual(['user', 'assistant']);
 
     const next = await say(chat, 'Second question tau-28.');
-    expect(next.text).toBe(REPLY);
+    // The script answers so when the earlier command and its result are in the agent's own history: its session came back with the files.
+    expect(next.text).toBe(RUN_DONE);
     const restored = await sandboxOf(chat);
     expect(restored).not.toBe(sandboxId);
     expect(await inSandbox(restored, `cat ${DATA}; echo; ls /workspace/unsaved.txt 2>/dev/null | wc -l`)).toBe('version-A\n0');
@@ -246,7 +247,7 @@ describe('an administrator saves, stops and deletes real sandboxes', () => {
     expect(await view(chat)).toMatchObject({ status: 'none', lifecycle: { state: 'stopped', error: null } });
 
     const next = await say(chat, 'Third question phi-39.');
-    expect(next.text).toBe(REPLY);
+    expect(next.text).toBe(RUN_DONE);
     const restored = await sandboxOf(chat);
     expect(restored).not.toBe(sandboxId);
     expect(await inSandbox(restored, `cat ${DATA}`)).toBe('version-C');
