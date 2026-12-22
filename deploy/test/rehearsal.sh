@@ -117,7 +117,9 @@ docker ps --filter label=com.docker.compose.project=incorta-prod --format '{{.Po
 
 if $rootless; then
   step "What keeps the two projects apart"
-  denied() { if "${@:2}" >/dev/null 2>&1; then echo "FAIL  $1"; exit 1; else echo "ok    not possible: $1"; fi; }
+  apart=true
+  denied() { if "${@:2}" >/dev/null 2>&1; then echo "FAIL  $1"; apart=false; else echo "ok    not possible: $1"; fi; }
+  id; grep Cap /proc/self/status; ls -ld /home /home/other; sudo ls -ln /home/other/secret.txt; getfacl -p /home/other 2>&1 | head; sudo getfacl -p /home/other/secret.txt 2>&1 | head
   denied "this account uses the other project's Docker" env DOCKER_HOST="unix://$other" docker ps
   denied "this account reads the other project's files" cat /home/other/secret.txt
   # The most a container of this account can be given: every right, and the server's whole file system.
@@ -134,6 +136,7 @@ if $rootless; then
     denied "a container reaches the other project's local port at $from" docker run --rm caddy:2.11-alpine wget -q -T 3 -O - "http://$from:8088/"
   done
   denied "the sandbox server reaches it" dc exec -T opensandbox python -c "import urllib.request; urllib.request.urlopen('http://10.0.2.2:8088/', timeout=3)"
+  $apart || exit 1
   expect "containers this account sees of the other project" "$(docker ps -a --format '{{.Names}}' | grep -c neighbour || true)" 0
   expect "containers the other project sees of this one" "$(theirs ps -a --format '{{.Names}}' | grep -vc '^neighbour$' || true)" 0
   if ! curl -s -o /dev/null -m 3 http://127.0.0.1:8088/; then echo "FAIL  the other project does not answer"; exit 1; fi
