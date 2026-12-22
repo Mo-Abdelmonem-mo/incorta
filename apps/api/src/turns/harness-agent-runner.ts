@@ -20,18 +20,37 @@ const QUESTIONS_TOOL = 'askUserQuestions';
 /** Where a message's attachments are placed inside the workspace. */
 const ATTACHMENTS_DIRECTORY = '/workspace/.attachments';
 
-function isResumeState(value: unknown): value is HarnessAgentResumeSessionState {
+function isResumeState(value: unknown): value is SavedSession {
   return typeof value === 'object' && value !== null && 'type' in value && value.type === 'resume-session';
 }
 
-function addUsage(total: TokenUsage | undefined, usage: LanguageModelUsage): TokenUsage {
+/** What is saved with the chat: the harness's own state, and how much the agent had said the session cost by then. */
+type SavedSession = HarnessAgentResumeSessionState & { reportedSoFarUsd?: unknown };
+
+/**
+ * What the agent says this turn cost. Claude Code states a running total for its process, which
+ * lives on between turns, so what it had stated before is taken off. A total below that comes
+ * from a process that started again from nothing.
+ */
+export function reportedForTurn(totalUsd: number | undefined, beforeUsd: unknown): number | undefined {
+  if (totalUsd === undefined) return undefined;
+  const before = typeof beforeUsd === 'number' && beforeUsd <= totalUsd ? beforeUsd : 0;
+  return Math.round((totalUsd - before) * 1_000_000);
+}
+
+/** Adds one stretch of an agent's work to the turn's count. Exported for its tests. */
+export function addUsage(agentId: AgentSelection['agent']['id'], total: TokenUsage | undefined, usage: LanguageModelUsage): TokenUsage {
   const cacheRead = usage.inputTokenDetails.cacheReadTokens ?? 0;
   const cacheWrite = usage.inputTokenDetails.cacheWriteTokens ?? 0;
+  // Cached tokens are priced separately, so the input count is of the uncached ones. OpenCode's
+  // own input count already leaves the cached tokens out, for both providers; its adapter passes
+  // it on as the total and takes the cache reads out a second time for `noCacheTokens`.
+  const uncached =
+    agentId === 'opencode'
+      ? (usage.inputTokens ?? 0)
+      : (usage.inputTokenDetails.noCacheTokens ?? Math.max(0, (usage.inputTokens ?? 0) - cacheRead - cacheWrite));
   return {
-    // Cached tokens are priced separately, so they are taken out of the input count.
-    inputTokens:
-      (total?.inputTokens ?? 0) +
-      (usage.inputTokenDetails.noCacheTokens ?? Math.max(0, (usage.inputTokens ?? 0) - cacheRead - cacheWrite)),
+    inputTokens: (total?.inputTokens ?? 0) + uncached,
     outputTokens: (total?.outputTokens ?? 0) + (usage.outputTokens ?? 0),
     cacheReadTokens: (total?.cacheReadTokens ?? 0) + cacheRead,
     cacheWriteTokens: (total?.cacheWriteTokens ?? 0) + cacheWrite,
@@ -67,7 +86,7 @@ export function withTranscript(transcript: string, prompt: string, name: string 
 /** What an agent cannot find out by looking around, and needs to know to be useful here. */
 export function workspaceInstructions(packageMirror: boolean): string {
   return [
-    'You are working in an isolated sandbox. Keep the project in /workspace.',
+    'You are working in an isolated sandbox. Keep the project in /workspace, which is your working directory.',
     `The user sees a live preview of whatever listens on port ${PREVIEW_PORT}. To show an app, serve it on 0.0.0.0:${PREVIEW_PORT} and leave it running in the background.`,
     packageMirror
       ? 'There is no internet access. npm and pnpm can install published packages through a read-only mirror that is already configured; git, URL and GitHub dependencies, downloads and publishing do not work. Say so when a request needs something you cannot fetch.'
@@ -124,7 +143,8 @@ export class HarnessAgentRunner implements AgentRunner {
     const { sandbox, resumed, pooled } = await this.openSandbox(request, access);
     request.onSandboxReady(!resumed, pooled);
     try {
-      const resumeFrom = resumed && isResumeState(request.agentSession) ? request.agentSession : undefined;
+      const { reportedSoFarUsd, ...saved } = resumed && isResumeState(request.agentSession) ? request.agentSession : { type: undefined };
+      const resumeFrom = saved.type === undefined ? undefined : saved;
       // A session that starts now knows nothing of what was said before in this chat.
       const transcript = resumeFrom === undefined ? await request.transcript() : undefined;
       const agent = new HarnessAgent({
@@ -134,6 +154,9 @@ export class HarnessAgentRunner implements AgentRunner {
           .filter((part) => part !== undefined)
           .join('\n\n'),
         skills: request.runtime.skills.map(({ name, description, content, files }) => ({ name, description, content, files })),
+        // Every session works in /workspace itself. By default each gets a directory of its own under
+        // it, and an agent the chat moves to then would not find what the last one made.
+        sandboxConfig: { workDir: '.' },
       });
       const session = await agent.createSession({
         sandboxSession: sandbox,
@@ -143,7 +166,7 @@ export class HarnessAgentRunner implements AgentRunner {
       request.onPhase?.('agent_session');
 
       let usage: TokenUsage | undefined;
-      let reportedCostUsd: number | undefined;
+      let reportedTotalUsd: number | undefined;
       let failure: { error: unknown } | undefined;
       let before: string | undefined;
       const evidence = { watched: false, modelOutput: false };
@@ -164,11 +187,11 @@ export class HarnessAgentRunner implements AgentRunner {
         for (;;) {
           const question = await this.forward(result.stream, request, evidence);
           abortSignal.throwIfAborted();
-          usage = addUsage(usage, await result.usage);
+          usage = addUsage(selection.agent.id, usage, await result.usage);
           // The turn-level metadata is only exposed through this accessor in the pinned SDK.
           // eslint-disable-next-line @typescript-eslint/no-deprecated
           const cost = (await result.providerMetadata)?.['claude-code']?.['costUsd'];
-          if (typeof cost === 'number') reportedCostUsd = (reportedCostUsd ?? 0) + cost;
+          if (typeof cost === 'number') reportedTotalUsd = cost;
           if (question === undefined) break;
 
           // The agent makes no model request while it waits, so nothing else may either: the
@@ -194,7 +217,7 @@ export class HarnessAgentRunner implements AgentRunner {
       } finally {
         // Keeps the agent process alive in the sandbox and returns what is needed to rejoin it.
         const state = await session.detach().catch(() => undefined);
-        if (state !== undefined) request = { ...request, agentSession: state };
+        if (state !== undefined) request = { ...request, agentSession: { ...state, reportedSoFarUsd: reportedTotalUsd ?? reportedSoFarUsd } satisfies SavedSession };
       }
       if (failure !== undefined) {
         // A stop is not a failure of the agent: the lifecycle knows why it stopped the turn.
@@ -209,7 +232,7 @@ export class HarnessAgentRunner implements AgentRunner {
       return {
         agentSession: request.agentSession,
         usage,
-        reportedCostMicroUsd: reportedCostUsd === undefined ? undefined : Math.round(reportedCostUsd * 1_000_000),
+        reportedCostMicroUsd: reportedForTurn(reportedTotalUsd, reportedSoFarUsd),
       };
     } finally {
       await sandbox.revokeCredentials().catch(() => undefined);
@@ -335,6 +358,9 @@ export class HarnessAgentRunner implements AgentRunner {
         auth: { [credentialEnv]: apiKey, ...(standIn === undefined ? {} : { ANTHROPIC_BASE_URL: standIn }) },
         ...(runtime.effort === undefined ? {} : { effort: runtime.effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' }),
         env: {
+          // Claude Code names each new session with a request of its own to the chat's model, and does
+          // not count it in the usage it reports. Nothing here shows that name.
+          CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
           ...(runtime.maxOutputTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(runtime.maxOutputTokens) }),
           ...(runtime.providerRetries === undefined ? {} : { CLAUDE_CODE_MAX_RETRIES: String(runtime.providerRetries) }),
         },
