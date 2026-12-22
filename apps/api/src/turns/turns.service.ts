@@ -171,6 +171,8 @@ const PERSIST_INTERVAL_MS = 2000;
 /** How long a stopped agent gets to wind down before the turn is recorded without it. */
 const STOP_GRACE_MS = 15_000;
 const RECORD_ATTEMPTS = 5;
+/** How long an emergency stop waits for turns that are being admitted, to count them. */
+const ADMISSION_WAIT_MS = 2000;
 /** Bounds on one turn's event log, so a runaway agent cannot fill Redis. */
 const MAX_TURN_EVENTS = 50_000;
 const MAX_TURN_EVENT_BYTES = 32 * 1024 * 1024;
@@ -258,8 +260,10 @@ async function assembleMessage(chunks: ReadonlyArray<UIMessageChunk>): Promise<U
 export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(TurnsService.name);
   private readonly active = new Map<string, ActiveTurn>();
-  /** Counts emergency stops, so a turn that was being admitted during one can tell. */
-  private emergencyStops = 0;
+  /** Sends whose admission has not ended yet. */
+  private readonly starting = new Set<Promise<unknown>>();
+  /** The latest emergency stop and the turns it ended: one that was being admitted during it can tell, and adds itself. */
+  private emergencyStop = { ended: new Set<string>() };
 
   constructor(
     @Inject(Database) private readonly database: Database,
@@ -356,7 +360,15 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
    * Starts a turn for a user message, or returns the turn that the same request already
    * started. A repeated request never runs the agent again.
    */
-  async start(
+  start(principal: Principal, chatId: string, message: { id: string; text: string; attachmentIds?: ReadonlyArray<string> | undefined }): Promise<TurnSummary> {
+    const turn = this.admit(principal, chatId, message);
+    const settled = turn.then(() => undefined, () => undefined);
+    this.starting.add(settled);
+    void settled.then(() => this.starting.delete(settled));
+    return turn;
+  }
+
+  private async admit(
     principal: Principal,
     chatId: string,
     message: { id: string; text: string; attachmentIds?: ReadonlyArray<string> | undefined },
@@ -371,7 +383,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (requested === undefined) throw unavailable();
     const operation: OperationId = chat.kind === 'playground' ? 'playground' : 'chat';
 
-    const stopsBefore = this.emergencyStops;
+    const stopBefore = this.emergencyStop;
     let started: { turn: TurnSummary; plan: TurnPlan };
     // The model whose breaker this admission was let through, until the turn is recorded.
     let admitted: string | undefined;
@@ -586,7 +598,10 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     // An emergency stop that ran while this turn was being admitted could not see it in the
     // list of running turns. It is stopped here instead, before anything reaches an agent.
-    if (this.emergencyStops !== stopsBefore) abort.abort(new TurnEnded('cancelled', 'stopped_by_admin'));
+    if (this.emergencyStop !== stopBefore) {
+      this.emergencyStop.ended.add(turn.id);
+      abort.abort(new TurnEnded('cancelled', 'stopped_by_admin'));
+    }
     entry.done = this.run(turn, entry, started.plan);
     return turn;
   }
@@ -1169,10 +1184,14 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Stops every running turn. Returns how many there were. Used by the control center's emergency stop. */
   async stopAll(): Promise<number> {
-    this.emergencyStops += 1;
-    const running = [...this.active.keys()];
-    await Promise.all(running.map((turnId) => this.end(turnId, new TurnEnded('cancelled', 'stopped_by_admin'))));
-    return running.length;
+    const stop = { ended: new Set(this.active.keys()) };
+    this.emergencyStop = stop;
+    const starting = Promise.all(this.starting);
+    await Promise.all([...stop.ended].map((turnId) => this.end(turnId, new TurnEnded('cancelled', 'stopped_by_admin'))));
+    // A turn that is being admitted ends itself. It is waited for so that it is counted, but not
+    // for long: a stop must not hang on an admission that does.
+    await Promise.race([starting, new Promise((resolve) => setTimeout(resolve, ADMISSION_WAIT_MS).unref())]);
+    return stop.ended.size;
   }
 
   /** Stops one turn, whoever owns it. Returns false when it is not running. Control center only. */
