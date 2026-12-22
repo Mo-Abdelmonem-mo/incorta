@@ -48,6 +48,10 @@ Tests are in [apps/api/test](../apps/api/test) or beside the code in `apps/api/s
 | Every route except the health check and sign-in needs a session. The account is checked on each request | `accounts.backend.test.ts` |
 | Another account's chats, turns, files and attachments answer 404, to administrators as well | Same file |
 | No route creates an administrator or changes a role | Same file |
+| Every route of the running server is checked for its session, role and owner | `route-authorization.backend.test.ts` |
+| A password handed out by an administrator opens nothing until its owner replaces it | `issued-password.backend.test.ts` |
+| Administrator actions are recorded, without secrets | `audit.backend.test.ts` |
+| Errors answer with fixed text and quote nothing of the request; the log names class, code and place | `error-answers.backend.test.ts` |
 | Sign-in attempts are limited by address, by account and by known browser | `hardening.backend.test.ts` |
 | Requests that change something need the right origin, fetch metadata and a JSON body. Uploads are refused unread without a session | `hardening.backend.test.ts`, `workspace.backend.test.ts`, `skills.backend.test.ts` |
 | Previews have their own origin and never receive the application's cookie. Each request re-checks session, account and chat owner | `preview.backend.test.ts`, `workspace.e2e.ts` |
@@ -70,6 +74,8 @@ Severities are this project's own assessment; "n/r" means not rated.
 | Medium | Each health check opened new database and Redis connections | Shared connections and a short cache |
 | Low | A turn could start on an account disabled while the turn waited for admission | Checked again under the lock |
 | Low | A NUL or half a surrogate pair in text lost the agent's reply | Replaced before storing |
+| Low | An administrator went on knowing a password they handed out; failed sign-ins kept whatever was typed as the address | The owner must replace it first; an address is kept only when it names an account |
+| Low | An error's text could repeat the start of a request body in the answer or the log | Fixed texts, and a log without the message |
 | Low | Changing requests relied on the Origin header alone; expired sessions stayed stored; a handed-over conversation could close its own marker; a setting could place previews on the application's site | Each closed |
 | n/r | A sandbox's command and preview ports answered any process on the machine | Token and signed challenge |
 | n/r | An unreadable stored key fell back to the environment's; a revoked key stayed in use by running turns | No key; the turns are stopped first |
@@ -155,10 +161,10 @@ None of these is accepted here on behalf of whoever runs the system.
 11. **The lockout attack can be repeated.** Ten or more addresses can keep an account out for 15 minutes on a
     browser it has never used. An administrator's reset ends it; an administrator is freed only on the host
     (`pnpm admin:create`). At most 50 passwords can be tried per window, or 75 with five stolen device cookies.
-12. **Failed sign-ins keep what was typed as the e-mail address** in the audit log, including a password typed
-    there by mistake.
-13. **An administrator knows a password they hand out** until the user changes it. A change is not forced, and
-    there is no second factor.
+12. **Audit entries of failed sign-ins from an earlier version** keep what was typed as the e-mail address,
+    including a password typed there by mistake. New entries do not; the old ones were not altered.
+13. **There is no second factor.** An administrator knows a password they hand out until its owner replaces it, which
+    the first sign-in demands. Until then the administrator could sign in with it first.
 14. **Access to a preview ends up to about 3 s after sign-out, not at once.** A preview address is a credential
     while it lasts: 10 minutes, renewed while the pane is open.
 15. **A preview can show anything,** a false sign-in page included. It has its own origin, but the user has to
@@ -168,8 +174,8 @@ None of these is accepted here on behalf of whoever runs the system.
 
 16. **One API process.** Rate limits and running turns are in its memory. A second process on the same database is
     not supported and could fill the warm pool to twice its size.
-17. **Emergency stop** can report one turn too few when a turn is being admitted at that moment. That turn ends
-    before an agent starts, but is charged its reservation. Stopping a single turn as an administrator asks for
+17. **Emergency stop** waits up to 2 s for turns being admitted. One that takes longer is stopped but not counted: it
+    ends before an agent starts, but is charged its reservation. Stopping a single turn as an administrator asks for
     no confirmation.
 18. **Package install scripts run in the sandbox,** without a secret or another destination. Package names reach
     the mirror's log and the public registry.
