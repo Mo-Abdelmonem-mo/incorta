@@ -8,6 +8,8 @@
 #                   provider's address translation the server does not hold its public address
 #   --behind-proxy  for deploy/behind-proxy.yml: another web server holds 80 and 443. Needs --dns
 #
+# For an account with a Docker of its own (rootless), run it as root with that account's DOCKER_HOST.
+#
 # FAIL stops a start, or makes it unsafe. WARN is for the operator to judge. Exit status 1 on any FAIL.
 set -euo pipefail
 
@@ -41,6 +43,21 @@ if have docker && docker info >/dev/null 2>&1; then
 else
   fail "Docker does not answer: is it running, and is this account in the docker group?"
 fi
+# An account's own Docker has its networks out of this server's sight, and its containers have other user ids here.
+rootless=false key_owner=10001
+if [[ $(docker info --format '{{.SecurityOptions}}' 2>/dev/null || true) == *name=rootless* ]]; then
+  rootless=true socket=${DOCKER_HOST#unix://}
+  account=$(stat -c %U "$socket")
+  first=$(awk -F: -v account="$account" '$1 == account {print $2; exit}' /etc/subuid)
+  key_owner=$((${first:-0} + 10000))
+  ok "This Docker belongs to the account $account alone (rootless)."
+  if [ "$(docker info --format '{{.CgroupDriver}} {{.MemoryLimit}} {{.CPUCfsQuota}} {{.PidsLimit}}')" = "systemd true true true" ]; then
+    ok "It can limit the memory, processor time and processes of a container."
+  else
+    fail "It cannot limit the memory, processor time and processes of a container: delegate the controllers cpu, memory and pids to the account."
+  fi
+  [ "$(setting DOCKER_SOCKET)" = "$socket" ] || fail "DOCKER_SOCKET is not $socket, the socket of this Docker."
+fi
 memory=$(($(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 1048576))
 [ "$memory" -ge 9 ] || warn "$memory GiB of memory. The services may use about 6, and each sandbox 2 more."
 disk=$(($(df --output=avail -k . | tail -n 1) / 1048576))
@@ -67,16 +84,23 @@ done
 [ "$(setting ANTHROPIC_SPEND_LIMIT_USD)" != 0 ] || [ "$(setting OPENAI_SPEND_LIMIT_USD)" != 0 ] || warn "Both spending limits are 0: no turn may run."
 
 # --- Sandbox addresses ---
-bridge=$(ip -4 -o addr show dev docker0 2>/dev/null | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -n 1)
-[ -n "$bridge" ] || fail "There is no docker0 address, where sandboxes are published."
-for name in OPENSANDBOX_ENDPOINT_HOST OPENSANDBOX_PUBLISH_HOST; do
-  [ "$(setting "$name")" = "$bridge" ] || fail "$name is not the docker0 address (${bridge:-none})."
-done
+if $rootless; then
+  # Published on this server's loopback, and reached by the containers at the account's own address (slirp4netns).
+  bridge=10.0.2.100 endpoint=$(setting OPENSANDBOX_ENDPOINT_HOST)
+  [ "$endpoint" = "$bridge" ] || fail "OPENSANDBOX_ENDPOINT_HOST is not $bridge, where containers of a rootless Docker reach published ports."
+  [ "$(setting OPENSANDBOX_PUBLISH_HOST)" = 127.0.0.1 ] || fail "OPENSANDBOX_PUBLISH_HOST is not 127.0.0.1."
+else
+  bridge=$(ip -4 -o addr show dev docker0 2>/dev/null | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -n 1)
+  [ -n "$bridge" ] || fail "There is no docker0 address, where sandboxes are published."
+  for name in OPENSANDBOX_ENDPOINT_HOST OPENSANDBOX_PUBLISH_HOST; do
+    [ "$(setting "$name")" = "$bridge" ] || fail "$name is not the docker0 address (${bridge:-none})."
+  done
+fi
 registry=$(setting PACKAGE_REGISTRY_URL)
 if [ -z "$registry" ]; then
   warn "PACKAGE_REGISTRY_URL is empty: sandboxes cannot install packages."
 elif [[ $registry != "http://$bridge:"* ]]; then
-  fail "PACKAGE_REGISTRY_URL does not name the docker0 address (${bridge:-none})."
+  fail "PACKAGE_REGISTRY_URL does not name the address containers reach (${bridge:-none})."
 fi
 
 # --- Published address ---
@@ -175,8 +199,8 @@ certificate() { # setting, name the certificate must cover
       fail "$1: the key does not belong to the certificate."
     fi
     case $(stat -c '%u %a' "$key") in
-      '10001 400' | '10001 600') ;;
-      *) fail "$1: the key must belong to user id 10001 with mode 400 or 600." ;;
+      "$key_owner 400" | "$key_owner 600") ;;
+      *) fail "$1: the key must belong to user id $key_owner with mode 400 or 600." ;;
     esac
   fi
 }

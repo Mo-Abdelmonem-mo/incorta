@@ -160,7 +160,8 @@ services:
     mem_limit: 256m
     pids_limit: 64
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      # An account with a Docker of its own (rootless) has its socket at /run/user/<id>/docker.sock.
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - docker-guard-socket:/run/docker-guard
     environment:
       LISTEN_SOCKET: /run/docker-guard/docker.sock

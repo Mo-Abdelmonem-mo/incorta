@@ -4,39 +4,20 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  rootless:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: DISPOSABLE_MACHINE=yes ACCOUNT_CPU=300% bash deploy/test/rootless-machine.sh
-      - if: always()
-        run: |
-          set +e
-          I=alpine:3; export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
-          rootlesskit --version; slirp4netns --version | head -1; docker pull -q caddy:2.11-alpine; docker pull -q $I
-          for variant in "slirp4netns true" "slirp4netns false" "builtin true" "builtin false"; do
-            set -- $variant; echo "=== port driver $1, userland proxy $2"
-            printf '[Service]\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=%s\n' $1 >~/.config/systemd/user/docker.service.d/network.conf
-            printf '{ "host-gateway-ips": ["10.0.2.100"], "userland-proxy": %s }\n' $2 >~/.config/docker/daemon.json
-            systemctl --user daemon-reload; docker rm -f web >/dev/null 2>&1; systemctl --user restart docker || journalctl --user -u docker --no-pager | tail -8
-            docker run -d --name web -p 127.0.0.1:40000:80 caddy:2.11-alpine 2>&1 | tail -1 | cut -c1-200; sleep 2
-            curl -s -o /dev/null -w 'machine %{http_code}\n' -m 5 http://127.0.0.1:40000/
-            docker run --rm $I sh -c 'for h in 10.0.2.100 172.17.0.1 10.0.2.2; do wget -q -T 3 -O /dev/null http://$h:40000/ && echo "container reaches it on $h" || echo "not on $h"; done'
-            ss -Hltn | grep 40000
-          done
-          docker run --rm --add-host host.docker.internal:host-gateway $I sh -c 'grep internal /etc/hosts; cat /etc/resolv.conf; ip route'
-          echo "--- another project's port on this machine's loopback"
-          O="sudo -u other env DOCKER_HOST=unix:///run/user/$(id -u other)/docker.sock"
-          $O docker run -d --name neighbour -p 127.0.0.1:8088:80 caddy:2.11-alpine 2>&1 | tail -1; sleep 2
-          curl -s -o /dev/null -w 'machine %{http_code}\n' -m 5 http://127.0.0.1:8088/
-          docker run --rm $I sh -c 'for h in 10.0.2.2 10.0.2.100 172.17.0.1 127.0.0.1; do wget -q -T 3 -O /dev/null http://$h:8088/ && echo "OPEN $h" || echo "closed $h"; done'
-          echo "--- a sidecar's rights: nftables and a per-container setting"
-          docker run --rm --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges=true --sysctl net.ipv6.conf.all.disable_ipv6=1 --memory 256m --cpus 0.5 --pids-limit 100 $I sh -c 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max /sys/fs/cgroup/pids.max; cat /proc/sys/net/ipv6/conf/all/disable_ipv6'
-          echo "--- the other project's files and socket, with everything Docker can give"
-          docker run --rm --privileged -v /:/host $I sh -c "cat /host/home/other/secret.txt; ls /host/run/user/$(id -u other)/; ls /host/home/other; cat /host/etc/shadow | head -1; cat /host/etc/subuid"
-          DOCKER_HOST=unix:///run/user/$(id -u other)/docker.sock docker ps
-          docker ps --format '{{.Names}}'; sysctl net.ipv4.ip_forward; systemctl is-active docker; ip -br addr
-          sudo iptables-save | head -30; ls /etc/apparmor.d | grep -i root
+      - run: DISPOSABLE_MACHINE=yes bash deploy/test/rehearsal.sh
+      - if: failure()
+        run: journalctl --user -u docker --no-pager | tail -40
