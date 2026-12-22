@@ -4,9 +4,9 @@ on:
 permissions:
   contents: read
 jobs:
-  rootless:
+  sandboxes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -18,6 +18,21 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: DISPOSABLE_MACHINE=yes ACCOUNT_CPU=300% bash deploy/test/rootless-machine.sh
-      - run: DISPOSABLE_MACHINE=yes bash deploy/test/rehearsal.sh
+      - run: |
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+          sudo apt-get install -y -q dnsmasq-base >/dev/null
+          upstream=$(awk '/^nameserver/{print $2; exit}' /run/systemd/resolve/resolv.conf)
+          machine=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+          sudo ip address add 10.53.53.53/32 dev lo
+          sudo dnsmasq --bind-interfaces --listen-address=10.53.53.53 --no-hosts --no-resolv --server="$upstream" --address=/host.docker.internal/$machine
+          echo "$machine host.docker.internal" | sudo tee -a /etc/hosts
+          echo '{"dns":["10.53.53.53"],"host-gateway-ips":["10.0.2.100"]}' > ~/.config/docker/daemon.json
+          systemctl --user restart docker
+          docker run --rm alpine:3 nslookup host.docker.internal
+      - run: |
+          pnpm setup:env && echo "DOCKER_SOCKET=/run/user/$(id -u)/docker.sock" >> .env
+          grep -E '^(OPENSANDBOX_(ENDPOINT|PUBLISH)_HOST|PACKAGE_REGISTRY_URL|DOCKER_SOCKET)=' .env
+      - run: pnpm infra:up
+      - run: pnpm --filter @incorta/api test:integration command-output preview-hmr sandbox-access sandbox-contract sandbox-isolation workspace.integration package-mirror
       - if: failure()
-        run: journalctl --user -u docker --no-pager | tail -40
+        run: docker compose ps && docker compose logs --tail 60 opensandbox registry docker-guard
