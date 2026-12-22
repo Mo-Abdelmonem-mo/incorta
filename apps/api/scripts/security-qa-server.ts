@@ -45,6 +45,8 @@ Object.assign(process.env, {
   POSTGRES_DB: DATABASE,
   REDIS_KEY_PREFIX: 'incorta-secqa:',
   API_PORT: process.env['SECURITY_QA_API_PORT'] ?? '3101',
+  // Its own port, so that it starts beside the development application.
+  PREVIEW_GATEWAY_PORT: process.env['SECURITY_QA_PREVIEW_PORT'] ?? '3102',
 });
 
 const config = loadAppConfig(process.env);
