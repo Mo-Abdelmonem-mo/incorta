@@ -614,7 +614,7 @@ test('walks through the workspace and the control center, and records what each 
 
   /** A follow-up that can only be answered from the agent's own session: the value was in a tool result, which the application's transcript leaves out. */
   const recallTurn = async (id: string, label: string, pair: Pair, token: string, m: Measurements): Promise<string> => {
-    const sent = await send(id, label, pair, LIVE ? 'Without using any tool: what exactly did that command print? Reply with that text only.' : 'And again.');
+    const sent = await send(id, label, pair, LIVE ? 'You may repeat the output of that command now. Without using any tool: what exactly did it print? Reply with that text only.' : 'And again.');
     const ended = await finish(sent);
     expect(ended.status, 'the follow-up').toBe('completed');
     m['followUpOnTheSameSandbox'] = ended.sandboxCreated !== true;
@@ -626,7 +626,9 @@ test('walks through the workspace and the control center, and records what each 
       return 'dry: the request of the follow-up carried the first turn\u2019s tool result. Recalling the value in words needs a model';
     }
     if (m['toolCallsInTheFollowUp'] !== 0) throw new Inconclusive('the agent used a tool in the follow-up, so its answer may have come from the file and not from its session');
-    const recalled = (await answerText(sent.answer)).toLowerCase().includes(token);
+    const answer = await answerText(sent.answer);
+    m['followUpAnswer'] = clean(answer).slice(0, 200);
+    const recalled = answer.toLowerCase().includes(token);
     decide(m, 'the follow-up, without a tool call, gave back the value the first turn\u2019s command printed', recalled);
     m['provesTheSameAgentSession'] = m['valueAlsoInTheVisibleAnswer'] !== true;
     return m['valueAlsoInTheVisibleAnswer'] === true
