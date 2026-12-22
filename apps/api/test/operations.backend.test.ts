@@ -276,6 +276,10 @@ describe('operational controls', () => {
         ownerId: owner.userId,
         ownerEmail: owner.email,
         providerId: 'anthropic',
+        agentId: 'claude-code',
+        modelId: 'claude-sonnet-5-5',
+        turns: 2,
+        usageCostMicroUsd: 340,
         lifecycle: 'running',
         runtimeState: 'Running',
         createdAt: '2026-12-21T09:00:00.000Z',
@@ -293,7 +297,7 @@ describe('operational controls', () => {
     const view = JSON.parse(text) as { snapshotsAvailable: boolean; sandboxes: Array<Record<string, unknown>> };
     expect(view.snapshotsAvailable).toBe(true);
     expect(view.sandboxes).toHaveLength(1);
-    expect(view.sandboxes[0]).toMatchObject({ kind: 'chat', sandboxId: 'sbx-1', chatId: chatA, ownerEmail: owner.email, lifecycle: 'running', usage: { memoryUsedMiB: 300 } });
+    expect(view.sandboxes[0]).toMatchObject({ kind: 'chat', sandboxId: 'sbx-1', chatId: chatA, ownerEmail: owner.email, lifecycle: 'running', agentId: 'claude-code', turns: 2, usageCostMicroUsd: 340, usage: { memoryUsedMiB: 300 } });
     expect(Object.keys(view.sandboxes[0] ?? {})).not.toContain('chatTitle');
     expect(text).not.toContain('SECRET-TITLE');
 

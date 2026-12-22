@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { PROFILE_LABELS, type ProfileId } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { formatCount, formatDateTime, formatDuration, formatUsd, MISSING } from '@/lib/format';
 import { adminPath, isPlainClick, navigateTo } from '@/lib/router';
@@ -204,7 +205,7 @@ function OverviewBody({ data, catalog, onChanged, tick }: { data: Overview; cata
         <ActiveTurns catalog={catalog} onChanged={onChanged} turns={data.activeTurns} />
       </Section>
 
-      <SandboxesPanel tick={tick} />
+      <SandboxesPanel catalog={catalog} tick={tick} />
 
       <Section description={`Turns started in ${period}, by agent and model.`} title="By model">
         <DataTable label="Usage by model">
@@ -478,6 +479,27 @@ function ActiveTurns({ turns, catalog, onChanged }: { turns: TurnRecord[]; catal
 const tokens = (turn: TurnRecord): string =>
   turn.inputTokens === null && turn.outputTokens === null ? MISSING : `${formatCount(turn.inputTokens)} / ${formatCount(turn.outputTokens)}`;
 
+/** Where the turn's sandbox came from: the largest difference between two otherwise equal runs. */
+export function sandboxOrigin({ sandboxCreated, sandboxPooled }: Pick<TurnRecord, 'sandboxCreated' | 'sandboxPooled'>): string {
+  if (sandboxCreated === null) return 'No sandbox';
+  if (sandboxPooled === true) return 'From the warm pool';
+  return sandboxCreated ? 'New sandbox' : 'Reused sandbox';
+}
+
+const isProfile = (id: string): id is ProfileId => Object.hasOwn(PROFILE_LABELS, id);
+
+/** The settings a run started with, as recorded on the turn. */
+export function runSettings({ runtime }: Pick<TurnRecord, 'runtime'>): string {
+  if (runtime === null) return 'Settings not recorded';
+  const { effort, maxOutputTokens, profileId, skills } = runtime;
+  return [
+    ...(profileId === null ? [] : [`${isProfile(profileId) ? PROFILE_LABELS[profileId] : profileId} profile`]),
+    effort === null ? 'default effort' : `${effort} effort`,
+    ...(maxOutputTokens === null ? [] : [`at most ${formatCount(maxOutputTokens)} tokens out`]),
+    ...(skills.length === 0 ? [] : [`skills: ${skills.map((skill) => `${skill.name} v${String(skill.version)}`).join(', ')}`]),
+  ].join(', ');
+}
+
 /** Turn records as a table. Used for the recent turns here and for playground runs. */
 export function TurnTable({ turns, catalog, label, promptColumn = false }: { turns: TurnRecord[]; catalog: CatalogView | undefined; label: string; promptColumn?: boolean }) {
   return (
@@ -491,9 +513,14 @@ export function TurnTable({ turns, catalog, label, promptColumn = false }: { tur
             Agent and model
           </th>
           {promptColumn && (
-            <th className={TH} scope="col">
-              Prompt version
-            </th>
+            <>
+              <th className={TH} scope="col">
+                Prompt version
+              </th>
+              <th className={TH} scope="col">
+                Starting conditions
+              </th>
+            </>
           )}
           <th className={TH} scope="col">
             Outcome
@@ -521,12 +548,20 @@ export function TurnTable({ turns, catalog, label, promptColumn = false }: { tur
         </tr>
       </thead>
       <tbody>
-        {turns.length === 0 && <EmptyRow columns={9}>{promptColumn ? 'No playground run yet.' : 'No turn has run yet.'}</EmptyRow>}
+        {turns.length === 0 && <EmptyRow columns={promptColumn ? 10 : 9}>{promptColumn ? 'No playground run yet.' : 'No turn has run yet.'}</EmptyRow>}
         {turns.map((turn) => (
           <tr key={turn.id}>
             <td className={TD}>{formatDateTime(turn.startedAt)}</td>
             <td className={TD}>{pairLabel(catalog, turn)}</td>
-            {promptColumn && <td className={TD}>{turn.promptVersion === null ? 'None' : `Version ${turn.promptVersion}`}</td>}
+            {promptColumn && (
+              <>
+                <td className={TD}>{turn.promptVersion === null ? 'None' : `Version ${turn.promptVersion}`}</td>
+                <td className={cn(TD, 'min-w-44 whitespace-normal')}>
+                  {sandboxOrigin(turn)}
+                  <span className="block text-muted-foreground text-xs">{runSettings(turn)}</span>
+                </td>
+              </>
+            )}
             <td className={TD}>
               <TurnStatusLabel status={turn.status} />
               {!promptColumn && turn.playground && <Tag className="ml-2">Playground</Tag>}
@@ -534,7 +569,14 @@ export function TurnTable({ turns, catalog, label, promptColumn = false }: { tur
             <td className={cn(TD, NUM)}>{formatDuration(turn.activeMs)}</td>
             {!promptColumn && <td className={cn(TD, NUM)}>{formatDuration(turn.waitingMs)}</td>}
             <td className={cn(TD, NUM)}>{formatDuration(turn.firstOutputMs)}</td>
-            <td className={cn(TD, NUM)}>{tokens(turn)}</td>
+            <td className={cn(TD, NUM)}>
+              {tokens(turn)}
+              {promptColumn && (
+                <span className="block text-muted-foreground text-xs">
+                  cache {formatCount(turn.cacheReadTokens)} read, {formatCount(turn.cacheWriteTokens)} written
+                </span>
+              )}
+            </td>
             <td className={cn(TD, NUM)}>{formatUsd(turn.usageCostMicroUsd)}</td>
             <td className={cn(TD, 'font-mono text-xs')}>{turn.errorCode ?? MISSING}</td>
           </tr>

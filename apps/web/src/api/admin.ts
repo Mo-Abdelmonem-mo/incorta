@@ -46,6 +46,8 @@ export interface TurnRecord extends TurnUsage {
   errorCode: string | null;
   playground: boolean;
   promptVersion: number | null;
+  /** Whether the sandbox came from the warm pool. */
+  sandboxPooled: boolean | null;
 }
 
 export interface Overview {
@@ -195,7 +197,7 @@ export const setPaused = (paused: boolean): Promise<LimitsView> => api('/admin/p
 export const emergencyStop = (): Promise<{ stopped: number }> => api('/admin/emergency-stop', { method: 'POST' });
 
 /** Starts a trial chat owned by the administrator. `promptVersion` null follows the active version. */
-export const createPlayground = (input: { agentId: string; modelId: string; promptVersion: number | null }): Promise<Chat> =>
+export const createPlayground = (input: { agentId: string; modelId: string; promptVersion: number | null; profileId: ProfileId | null }): Promise<Chat> =>
   api('/admin/playground', { method: 'POST', json: input });
 
 export const listPlaygroundRuns = (signal?: AbortSignal): Promise<TurnRecord[]> => api('/admin/playground', { signal });
@@ -421,6 +423,12 @@ export interface AdminSandbox {
   ownerId: string | null;
   ownerEmail: string | null;
   providerId: string | null;
+  /** What the chat is set to now. */
+  agentId: string | null;
+  modelId: string | null;
+  turns: number;
+  /** The reported tokens of the chat's turns at the price table: an estimate. */
+  usageCostMicroUsd: number;
   lifecycle: 'running' | 'saving' | 'stopped' | 'warm';
   /** What the sandbox server reports; null when it is gone or was not asked. */
   runtimeState: string | null;

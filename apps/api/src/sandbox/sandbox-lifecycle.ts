@@ -52,6 +52,12 @@ export interface SandboxInventoryItem {
   ownerEmail: string | null;
   /** The provider the sandbox can reach. */
   providerId: string | null;
+  /** What the chat is set to now: the agent that works in the sandbox, and its model. */
+  agentId: string | null;
+  modelId: string | null;
+  /** The chat's turns so far, and what they cost: reported tokens at the price table, an estimate. */
+  turns: number;
+  usageCostMicroUsd: number;
   lifecycle: 'running' | 'saving' | 'stopped' | 'warm';
   /** What the sandbox server reports; null when the sandbox is gone or was not asked. */
   runtimeState: string | null;
@@ -70,6 +76,18 @@ export interface LifecycleStatus {
   state: 'none' | 'running' | 'saving' | 'stopped';
   savedAt: string | null;
   error: string | null;
+}
+
+/** How many sandboxes the list asks the sandbox server about at a time. */
+const INSPECT_BATCH = 8;
+
+/** Maps a few at a time, in order: neither one after another nor all at once. */
+async function inBatches<T, R>(rows: ReadonlyArray<T>, map: (row: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let start = 0; start < rows.length; start += INSPECT_BATCH) {
+    results.push(...(await Promise.all(rows.slice(start, start + INSPECT_BATCH).map(map))));
+  }
+  return results;
 }
 
 const isGone = (error: unknown): boolean => error instanceof SandboxApiException && error.statusCode === 404;
@@ -471,8 +489,14 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
       error: string | null;
       turnId: string | null;
       snapshot: (SnapshotInfo & { reason: string }) | null;
+      agentId: string;
+      modelId: string;
+      turns: number;
+      usageCostMicroUsd: number;
     }>(
-      `select chats.id as "chatId", chats.title, chats.owner_id as "ownerId", users.email as "ownerEmail",
+      `select chats.id as "chatId", chats.title, chats.agent_id as "agentId", chats.model_id as "modelId",
+              (select count(*)::int from turns where chat_id = chats.id) as turns,
+              (select coalesce(sum(usage_cost_microusd), 0)::float8 from turns where chat_id = chats.id) as "usageCostMicroUsd", chats.owner_id as "ownerId", users.email as "ownerEmail",
               chats.sandbox_id as "sandboxId", chats.sandbox_provider_id as "providerId", chats.sandbox_state as state,
               chats.sandbox_used_at as "usedAt", chats.sandbox_error as error,
               (select id from turns where chat_id = chats.id and status in ${ACTIVE} limit 1) as "turnId",
@@ -490,10 +514,9 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
       const [info, usage] = await Promise.all([this.sandboxes.inspect(sandboxId).catch(() => undefined), this.sandboxes.usage(sandboxId)]);
       return { info, usage };
     };
-    const items: SandboxInventoryItem[] = [];
-    for (const chat of chats.rows) {
+    const ofChats = await inBatches(chats.rows, async (chat): Promise<SandboxInventoryItem> => {
       const { info, usage } = await live(chat.sandboxId);
-      items.push({
+      return {
         kind: 'chat',
         sandboxId: chat.sandboxId,
         chatId: chat.chatId,
@@ -501,6 +524,10 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
         ownerId: chat.ownerId,
         ownerEmail: chat.ownerEmail,
         providerId: chat.providerId,
+        agentId: chat.agentId,
+        modelId: chat.modelId,
+        turns: chat.turns,
+        usageCostMicroUsd: chat.usageCostMicroUsd,
         lifecycle: chat.sandboxId === null ? 'stopped' : chat.state,
         runtimeState: info?.state ?? null,
         createdAt: info?.createdAt.toISOString() ?? null,
@@ -511,11 +538,11 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
         usage: usage ?? null,
         snapshot: chat.snapshot,
         error: chat.error,
-      });
-    }
-    for (const sandbox of warm.rows) {
+      };
+    });
+    const waiting = await inBatches(warm.rows, async (sandbox): Promise<SandboxInventoryItem> => {
       const { info, usage } = await live(sandbox.sandboxId);
-      items.push({
+      return {
         kind: 'warm',
         sandboxId: sandbox.sandboxId,
         chatId: null,
@@ -523,6 +550,10 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
         ownerId: null,
         ownerEmail: null,
         providerId: null,
+        agentId: null,
+        modelId: null,
+        turns: 0,
+        usageCostMicroUsd: 0,
         lifecycle: 'warm',
         runtimeState: info?.state ?? null,
         createdAt: sandbox.createdAt.toISOString(),
@@ -533,8 +564,8 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
         usage: usage ?? null,
         snapshot: null,
         error: null,
-      });
-    }
-    return items;
+      };
+    });
+    return [...ofChats, ...waiting];
   }
 }

@@ -32,7 +32,12 @@ const profileSchema = z.object({
 const promptSchema = z.object({ body: z.string().trim().min(1).max(8000), note: z.string().trim().max(200).default('') });
 const activeSchema = z.object({ version: z.number().int().positive().nullable() });
 const pauseSchema = z.object({ paused: z.boolean() });
-const playgroundSchema = z.object({ agentId: id, modelId: id, promptVersion: z.number().int().positive().nullable().default(null) });
+const playgroundSchema = z.object({
+  agentId: id,
+  modelId: id,
+  promptVersion: z.number().int().positive().nullable().default(null),
+  profileId: z.enum(PROFILE_IDS).nullable().default(null),
+});
 const auditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(100),
   before: z.coerce.number().int().positive().optional(),
@@ -163,18 +168,18 @@ export class AdminController {
 
   /**
    * Starts a trial chat owned by the administrator. It runs through the same turn lifecycle,
-   * limits and reservation as any chat; only the prompt version can differ.
+   * limits and reservation as any chat; the prompt version can differ, and a profile can be tried.
    */
   @Post('playground')
   async createPlayground(@CurrentPrincipal() actor: Principal, @Body() body: unknown): Promise<Chat> {
-    const { agentId, modelId, promptVersion } = parseInput(playgroundSchema, body);
+    const { agentId, modelId, promptVersion, profileId } = parseInput(playgroundSchema, body);
     if (promptVersion !== null) await this.settings.promptBody(promptVersion);
-    const chat = await this.chats.create(actor, { title: 'Playground', agentId, modelId }, { promptVersion });
+    const chat = await this.chats.create(actor, { title: 'Playground', agentId, modelId, profileId }, { promptVersion });
     await recordAudit(this.database, {
       actorId: actor.userId,
       action: 'playground_started',
       target: chat.id,
-      detail: { agentId, modelId, promptVersion },
+      detail: { agentId, modelId, promptVersion, profileId },
     });
     return chat;
   }

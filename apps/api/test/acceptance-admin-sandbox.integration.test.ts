@@ -37,6 +37,11 @@ interface Listed {
   lifecycle: string;
   runtimeState: string | null;
   activeTurnId: string | null;
+  agentId: string | null;
+  modelId: string | null;
+  turns: number;
+  usageCostMicroUsd: number;
+  createdAt: string | null;
   snapshot: (Snapshot & { reason: string }) | null;
 }
 
@@ -136,6 +141,13 @@ describe('an administrator saves, stops and deletes real sandboxes', () => {
     const sandboxId = await sandboxOf(chat);
     expect(await listed(chat)).toMatchObject({ kind: 'chat', sandboxId, lifecycle: 'running', runtimeState: 'Running', activeTurnId: null, snapshot: null });
     expect(await listed(chat)).not.toHaveProperty('chatTitle');
+    // What works in it, what the chat has cost so far and how old it is, next to who owns it.
+    const cost = (await user.json<Array<{ usageCostMicroUsd: number | null }>>('GET', `/chats/${chat}/turns`)).reduce((sum, turn) => sum + (turn.usageCostMicroUsd ?? 0), 0);
+    expect(cost).toBeGreaterThan(0);
+    expect(await listed(chat)).toMatchObject({ agentId: 'claude-code', modelId: 'claude-sonnet-5-5', turns: 1, usageCostMicroUsd: cost, ownerId: expect.any(String) as string });
+    const ageMs = Date.now() - Date.parse((await listed(chat))?.createdAt ?? '');
+    expect(ageMs).toBeGreaterThan(0);
+    expect(ageMs).toBeLessThan(10 * 60_000);
 
     const response = await admin.request('POST', `/admin/sandboxes/${chat}/snapshot`);
     expect(response.status).toBe(200);

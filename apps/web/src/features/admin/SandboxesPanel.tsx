@@ -1,6 +1,6 @@
 import { EllipsisIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type AdminSandbox, deleteSandbox, getSandboxes, type SandboxesView, saveSandboxWorkspace, stopSandbox } from '@/api/admin';
+import { type AdminSandbox, type CatalogView, deleteSandbox, getSandboxes, type SandboxesView, saveSandboxWorkspace, stopSandbox } from '@/api/admin';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -12,9 +12,10 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { formatCount, formatDateTime, formatDuration, MISSING } from '@/lib/format';
+import { formatCount, formatDateTime, formatDuration, formatUsd, MISSING } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useResource } from '@/lib/use-resource';
+import { pairLabel } from './catalog';
 import { DataTable, EmptyRow, NUM, ResourceView, Section, Tag, TD, TH, useAdminFailure } from './parts';
 
 /** Sandboxes come and go by themselves, so the list is read again while the screen is open. */
@@ -65,6 +66,12 @@ export function blockedNote(sandbox: AdminSandbox, snapshotsAvailable: boolean):
   return actionBlocked('delete', sandbox, snapshotsAvailable) ?? actionBlocked('stop', sandbox, snapshotsAvailable);
 }
 
+/** Which agent and model work in the sandbox. One in the warm pool has none yet. */
+export const workText = ({ agentId, modelId }: Pick<AdminSandbox, 'agentId' | 'modelId'>, catalog: Pick<CatalogView, 'agents' | 'models'> | undefined): string =>
+  agentId === null || modelId === null ? MISSING : pairLabel(catalog, { agentId, modelId });
+
+export const turnsText = (turns: number): string => `${formatCount(turns)} ${turns === 1 ? 'turn' : 'turns'}`;
+
 interface Confirmation {
   title: string;
   text: string;
@@ -98,7 +105,7 @@ export function confirmation(action: 'stop' | 'delete', sandbox: Pick<AdminSandb
 const age = (since: string | null, now: number): string => (since === null ? MISSING : formatDuration(now - Date.parse(since)));
 
 /** Every sandbox and saved workspace, with what an administrator may do to each. */
-export function SandboxesPanel({ tick }: { tick: number }) {
+export function SandboxesPanel({ catalog, tick }: { catalog: CatalogView | undefined; tick: number }) {
   const sandboxes = useResource<SandboxesView>((signal) => getSandboxes(signal), []);
   const { set } = sandboxes;
   // The API asks the sandbox server about each sandbox, which can take longer than the timer:
@@ -127,17 +134,17 @@ export function SandboxesPanel({ tick }: { tick: number }) {
 
   return (
     <Section
-      description="Every sandbox on this deployment, and every stopped chat whose files are saved. Chats are named by the start of their id and their owner: titles and files are not shown here."
+      description="Every sandbox on this deployment, and every stopped chat whose files are saved. Chats are named by the start of their id and their owner: titles and files are not shown here. The cost is an estimate for all turns of the chat, from the tokens its agents reported."
       title="Sandboxes"
     >
       <ResourceView name="The sandboxes" resource={sandboxes}>
-        {(view) => <Sandboxes onChanged={refresh} view={view} />}
+        {(view) => <Sandboxes catalog={catalog} onChanged={refresh} view={view} />}
       </ResourceView>
     </Section>
   );
 }
 
-function Sandboxes({ view, onChanged }: { view: SandboxesView; onChanged: () => void }) {
+function Sandboxes({ catalog, view, onChanged }: { catalog: CatalogView | undefined; view: SandboxesView; onChanged: () => void }) {
   const report = useAdminFailure();
   const [asking, setAsking] = useState<{ action: 'stop' | 'delete'; sandbox: AdminSandbox } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -197,6 +204,12 @@ function Sandboxes({ view, onChanged }: { view: SandboxesView; onChanged: () => 
             <th className={TH} scope="col">
               Status
             </th>
+            <th className={TH} scope="col">
+              Agent and model
+            </th>
+            <th className={cn(TH, NUM)} scope="col">
+              Est. cost
+            </th>
             <th className={cn(TH, NUM)} scope="col">
               Age
             </th>
@@ -221,7 +234,7 @@ function Sandboxes({ view, onChanged }: { view: SandboxesView; onChanged: () => 
           </tr>
         </thead>
         <tbody>
-          {view.sandboxes.length === 0 && <EmptyRow columns={10}>No sandbox exists and no workspace is saved.</EmptyRow>}
+          {view.sandboxes.length === 0 && <EmptyRow columns={12}>No sandbox exists and no workspace is saved.</EmptyRow>}
           {view.sandboxes.map((sandbox) => {
             const note = blockedNote(sandbox, view.snapshotsAvailable);
             const name = `chat ${shortId(sandbox.chatId)}`;
@@ -241,6 +254,11 @@ function Sandboxes({ view, onChanged }: { view: SandboxesView; onChanged: () => 
                       Last save, stop or restore failed: <span className="font-mono">{sandbox.error}</span>
                     </span>
                   )}
+                </td>
+                <td className={TD}>{workText(sandbox, catalog)}</td>
+                <td className={cn(TD, NUM)}>
+                  {sandbox.kind === 'warm' ? MISSING : formatUsd(sandbox.usageCostMicroUsd)}
+                  {sandbox.kind === 'chat' && <span className="block text-muted-foreground text-xs">{turnsText(sandbox.turns)}</span>}
                 </td>
                 <td className={cn(TD, NUM)}>{age(sandbox.createdAt, now)}</td>
                 <td className={TD}>{formatDateTime(sandbox.lastUsedAt)}</td>

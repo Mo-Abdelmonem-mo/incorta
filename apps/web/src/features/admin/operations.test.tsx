@@ -1,10 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AdminSandbox, RoutingView, SeriesPoint } from '@/api/admin';
+import type { TurnRuntime } from '@/api/types';
 import { formatCount } from '@/lib/format';
 import { bucketLabel, chartLayout, chartMax, chartSummary, latestMeasured, MiniChart } from './charts';
 import { modelHealth } from './HealthPanel';
-import { actionBlocked, blockedNote, confirmation, formatBytes, sandboxStatusText, shortId } from './SandboxesPanel';
+import { actionBlocked, blockedNote, confirmation, formatBytes, sandboxStatusText, shortId, turnsText, workText } from './SandboxesPanel';
+import { runSettings, sandboxOrigin } from './OverviewScreen';
 import { pageRangeText } from './UsageByChat';
 
 const CHAT = '3f2a9c1e-0000-4000-8000-000000000001';
@@ -16,6 +18,10 @@ const sandbox = (over: Partial<AdminSandbox> = {}): AdminSandbox => ({
   ownerId: 'u1',
   ownerEmail: 'nora@example.test',
   providerId: 'anthropic',
+  agentId: 'claude-code',
+  modelId: 'claude-sonnet-5-5',
+  turns: 3,
+  usageCostMicroUsd: 41_000,
   lifecycle: 'running',
   runtimeState: 'Running',
   createdAt: '2026-12-21T09:00:00.000Z',
@@ -29,10 +35,50 @@ const sandbox = (over: Partial<AdminSandbox> = {}): AdminSandbox => ({
   ...over,
 });
 
+describe('starting conditions of a playground run', () => {
+  const runtime: TurnRuntime = {
+    operation: 'playground',
+    profileId: null,
+    effort: null,
+    maxOutputTokens: null,
+    providerRetries: null,
+    timeoutSeconds: 900,
+    promptVersion: null,
+    skills: [],
+    skillsOutcome: 'none',
+    skillsRejected: [],
+    attempts: [],
+  };
+
+  it('tells a new, a pooled and a reused sandbox apart', () => {
+    expect(sandboxOrigin({ sandboxCreated: true, sandboxPooled: false })).toBe('New sandbox');
+    expect(sandboxOrigin({ sandboxCreated: true, sandboxPooled: true })).toBe('From the warm pool');
+    expect(sandboxOrigin({ sandboxCreated: false, sandboxPooled: null })).toBe('Reused sandbox');
+    expect(sandboxOrigin({ sandboxCreated: null, sandboxPooled: null })).toBe('No sandbox');
+  });
+
+  it('names the settings the turn recorded, and says so when it recorded none', () => {
+    expect(runSettings({ runtime })).toBe('default effort');
+    expect(
+      runSettings({
+        runtime: { ...runtime, profileId: 'fast', effort: 'low', maxOutputTokens: 2048, skills: [{ name: 'tables', version: 2, contentHash: 'h', reason: 'always' }] },
+      }),
+    ).toBe('Fast profile, low effort, at most 2,048 tokens out, skills: tables v2');
+    expect(runSettings({ runtime: null })).toBe('Settings not recorded');
+  });
+});
+
 describe('sandboxes in the control center', () => {
   it('names a chat by the start of its id, never by a title', () => {
     expect(shortId(CHAT)).toBe('3f2a9c1e');
     expect(shortId(null)).toBe('\u2014');
+  });
+
+  it('says which agent and model work in a sandbox, and how many turns its cost covers', () => {
+    const catalog = { agents: [{ id: 'claude-code', label: 'Claude Code' }], models: [] };
+    expect(workText(sandbox(), catalog)).toBe('Claude Code \u00b7 claude-sonnet-5-5');
+    expect(workText(sandbox({ agentId: null, modelId: null }), catalog)).toBe('\u2014');
+    expect([turnsText(0), turnsText(1), turnsText(1200)]).toEqual(['0 turns', '1 turn', '1,200 turns']);
   });
 
   it('allows all three actions on an idle sandbox when workspaces can be saved', () => {

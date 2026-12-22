@@ -312,6 +312,13 @@ describe('control center', () => {
     expect(await instructionsOf('c')).toBe('Version one.');
     expect((await admin.request('PUT', '/admin/prompts/active', { version: 9999 })).status).toBe(404);
 
+    // A playground chat can be started from a profile, and only from one for that agent and model.
+    const profiles = (await admin.json<{ profiles: Record<string, { agentId: string; modelId: string }> }>('GET', '/admin/catalog')).profiles;
+    const { agentId, modelId } = profiles['fast'] ?? { agentId: '', modelId: '' };
+    expect(await admin.json('POST', '/admin/playground', { agentId, modelId, profileId: 'fast' })).toMatchObject({ kind: 'playground', profileId: 'fast', agentId, modelId });
+    const mismatch = await admin.request('POST', '/admin/playground', { agentId: 'claude-code', modelId: 'claude-opus-5-5', profileId: 'fast' });
+    expect(mismatch.status).toBe(422);
+
     // A playground chat tries a version without making it the active one.
     const playground = await admin.json<{ id: string; kind: string }>('POST', '/admin/playground', {
       agentId: 'claude-code',

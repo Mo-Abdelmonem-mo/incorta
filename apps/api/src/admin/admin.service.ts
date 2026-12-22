@@ -49,6 +49,8 @@ export interface TurnRecord extends TurnUsage {
   errorCode: string | null;
   playground: boolean;
   promptVersion: number | null;
+  /** Whether the sandbox came from the warm pool. */
+  sandboxPooled: boolean | null;
 }
 
 export interface Overview {
