@@ -15,11 +15,11 @@ work=$(mktemp -d) certs=$(mktemp -d)
 step() { printf '\n== %s\n' "$1"; }
 expect() { if [ "$2" = "$3" ]; then echo "ok    $1: $2"; else echo "FAIL  $1: $2, not $3"; exit 1; fi; }
 dc() { docker compose --env-file .env -f docker-compose.yml -f deploy/compose.yml -f deploy/behind-proxy.yml "$@"; }
-trap 'status=$?; [ $status -eq 0 ] || { dc ps --all; dc logs --tail 40 api proxy opensandbox docker-guard; } || true; exit $status' EXIT
+trap 'status=$?; [ $status -eq 0 ] || { dc ps --all; dc logs --tail 40 api proxy opensandbox docker-guard; } 2>&1 || true; exit $status' EXIT
 
 step "Another project on the same server"
 docker run -d --name neighbour -p 127.0.0.1:8088:80 caddy:2.11-alpine >/dev/null
-neighbour() { docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' neighbour; curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-connrefused http://127.0.0.1:8088/; }
+neighbour() { docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' neighbour; curl -s -o /dev/null -w '%{http_code}' --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:8088/; }
 before=$(neighbour)
 
 step "Settings and certificates"
