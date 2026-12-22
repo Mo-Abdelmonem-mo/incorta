@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2]
+        n: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,8 +38,31 @@ jobs:
           grep -E '^(OPENSANDBOX_(ENDPOINT|PUBLISH)_HOST|PACKAGE_REGISTRY_URL|DOCKER_SOCKET)=' .env
       - run: pnpm infra:up
       - run: pnpm --filter @incorta/api test:integration command-output preview-hmr sandbox-access sandbox-contract sandbox-isolation workspace.integration package-mirror
-      - if: failure()
+      - if: always()
         run: |
-          docker compose logs --no-log-prefix docker-guard | tail -30
-          docker compose logs --no-log-prefix opensandbox | grep -vE "duration=|uvicorn.access" | cut -c1-900 | tail -80
-          journalctl --user -u docker --no-pager | grep -E "level=error|already in use|bind" | grep -v "restoring thread" | cut -c1-600 | tail -20
+          docker compose logs --no-log-prefix opensandbox | grep -iE "sidecar|start failed|retry|ERROR|bind|hostfwd|PortManager" | grep -v "duration=" | cut -c1-1500 | tail -60
+          echo ==== JOURNAL
+          journalctl --user -u docker --no-pager | grep -iE "level=(error|warn)|hostfwd|PortManager" | grep -v "restoring thread" | cut -c1-900 | tail -60
+  ports:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: DISPOSABLE_MACHINE=yes ACCOUNT_CPU=300% bash deploy/test/rootless-machine.sh
+      - run: |
+          docker pull -q alpine:3
+          echo "== held by a listener"
+          python3 -c 'import socket,time;s=socket.socket();s.bind(("127.0.0.1",40001));s.listen();time.sleep(20)' &
+          sleep 1; docker run --rm -p 127.0.0.1:40001:80 alpine:3 true || true
+          echo "== held by an outgoing connection"
+          python3 -c 'import socket,time;l=socket.socket();l.bind(("127.0.0.1",45999));l.listen();s=socket.socket();s.bind(("127.0.0.1",40002));s.connect(("127.0.0.1",45999));time.sleep(20)' &
+          sleep 1; docker run --rm -p 127.0.0.1:40002:80 alpine:3 true || true
+          echo "== taken by another container"
+          docker run -d --name a -p 127.0.0.1:40003:80 alpine:3 sleep 60; docker run --rm -p 127.0.0.1:40003:80 alpine:3 true || true
+          echo "== the same port again, right after removal"
+          for i in $(seq 40); do docker run -d --name r -p 127.0.0.1:40010:80 -p 127.0.0.1:40011:81 -p 127.0.0.1:40012:82 alpine:3 sleep 60 >/dev/null || echo "round $i failed"; docker rm -f r >/dev/null; done 2>&1 | sort | uniq -c | head
+          echo "== many at the same time"
+          for b in $(seq 12); do for n in $(seq 12); do p=$((40100+n*3)); (docker run -d --label many -p 127.0.0.1:$p:80 -p 127.0.0.1:$((p+1)):81 -p 127.0.0.1:$((p+2)):82 alpine:3 sleep 60 >/dev/null 2>$HOME/err-$b-$n || { echo "FAILED $b-$n"; tail -c 700 $HOME/err-$b-$n; }) & done; wait $(jobs -p | tail -12); docker rm -f $(docker ps -aq --filter label=many) >/dev/null; done
+          echo done
