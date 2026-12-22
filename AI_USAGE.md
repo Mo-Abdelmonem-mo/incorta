@@ -298,6 +298,29 @@ This project is built with heavy AI assistance, directed and reviewed by Mohamed
   installation: Security Guidance, Frontend Design, and Context7 (not signed in); the security
   reviews, the `ui-ux-pro-max` skill and the packages' own installed sources were used instead.
 
+## Batch C+ (final closure, security, live validation)
+
+- Claude Code planned the batch, integrated the work below, diagnosed the live startup wait,
+  drove the live runs and made the commits. An advisor model reviewed the plan and the result.
+- **Specialist subagents, each with its own files, none committing**, worked on the preview
+  guard, the sign-in limit, the per-account limit, the acceptance tests, the browser tests, the
+  benchmarks, the sandbox server image, the skill's provenance, the clean-clone and rotation
+  rehearsals, and the QA services.
+- **What testing against the real thing found that reading had not:** the 17 s Claude Code lost
+  in every live turn (invisible to the scripted suites, because it asks only at Anthropic's own
+  address); OpenCode's input tokens counted twice; a title request nobody accounted for.
+- **Where the AI was wrong and was corrected:** it first told the owner that the model name
+  `gpt-5.6` would fail, from a 404 of the model list; OpenAI's documentation says it is an alias
+  that works. Token totals first written into the live report from memory were replaced by the
+  record's. A live prompt contradicted its own follow-up question. A browser test looked for the
+  wrong ARIA role; a backend test and the accessibility check each had a race that showed only
+  now and then; a benchmark assumed the agent would wait for a plain `sleep`. A test
+  double was kinder than the real agent and so hid that an answered question was shown as
+  unanswered; it was found by looking at a screenshot.
+- **Tools run:** Gitleaks on every commit, Grype on the changed images. Skills used:
+  `superpowers:verification-before-completion`, `claude-api` (model prices and tiers). Not run:
+  any dynamic scanner, and Security QA.
+
 ## Where the human decided
 
 Scope and priorities, the security rules, the Git identity, spending approval, and acceptance of

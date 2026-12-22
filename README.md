@@ -3,14 +3,13 @@
 A chat workspace that runs real coding agents (Claude Code, OpenCode, Codex) inside isolated
 [OpenSandbox](https://github.com/alibaba/OpenSandbox) containers through the AI SDK harness.
 
-> **Status: the workspace and its control center work end to end against a scripted provider.**
-> Chats, streaming turns with reasoning and tool calls, stop, refresh recovery, agent questions,
-> the file tree, the live preview, attachments, package installs and the admin screens run in
-> the browser against the real API, real sandboxes and the real agent CLIs. On 21 December 2026 the
-> same flows were also run once with a **live Anthropic model**, with Claude Code and with
-> OpenCode (13 turns, results in [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md)). OpenAI
-> has not been run live, so Codex and every OpenAI path are proven with the scripted provider
-> only. The automated suites use a scripted local stand-in.
+> **Status: the workspace and its control center work end to end.** Chats, streaming turns with
+> reasoning and tool calls, stop, refresh recovery, agent questions, the file tree, the live
+> preview with hot reload, attachments, package installs and the admin screens run in the browser
+> against the real API, real sandboxes and the real agent CLIs. The automated suites use a
+> scripted local stand-in for the model provider. The same flows were also run with live models:
+> Claude Code and OpenCode on Anthropic, OpenCode and Codex on OpenAI. Not every flow was run
+> with every pair; see [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md).
 > [CURRENT_STATE.md](CURRENT_STATE.md) lists exactly what is proven and what is not.
 
 ![The workspace: chats, a turn with reasoning and tool calls, and the live preview](docs/screenshots/02-turn-with-tools-and-preview.png)
@@ -42,7 +41,8 @@ spending limit in `.env` (next section); without them the app runs and says what
 
 The first run builds the sandbox image and pulls the runtime images: the builds took about five
 and a half minutes here from nothing, plus the downloads.
-Later runs reuse them.
+Later runs reuse them: from a fresh clone with the images cached, `pnpm install` took 11 s and
+`pnpm dev` had a healthy API after 49 s.
 
 | Command | What it does |
 |---|---|
@@ -115,7 +115,7 @@ its deadline, an emergency stop and an API restart each withdraw the credential 
 sandbox's broker, but the key itself stays valid until the provider revokes it.
 
 An administrator can lower these limits in the control center but never raise them above what
-`.env` says.
+`.env` says, and can give each account a spending limit of its own inside them (Users).
 
 Hosting it somewhere other than this machine (not done, not tested; the runbook, with its
 list of gaps, is [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)): set `WEB_ORIGIN` to the HTTPS origin
@@ -140,7 +140,7 @@ here, a regular user in the workspace. Create the first administrator on the hos
 | Model Routing | For the two operations that make a model request (a chat turn, a playground turn): on or off, allowed agents and providers, the pair a new chat starts with, an ordered fallback chain, effort, largest answer, the agent's own repeats, longest turn, a budget and an instructions version. Model availability with its circuit breaker, and a dry run that shows what a turn would run on |
 | Skills | Import a `SKILL.md` with supporting text files as a new version, put a version in use (which is also the rollback), enable or disable, choose compatible agents and the rules that give the skill to a turn, edit the keyword categories, and try the rules on a sample message |
 | Playground | Try an agent, model and prompt version, and compare runs by outcome, time, tokens and cost |
-| Users | Create regular users (the server makes the password and shows it once), see each account's status, creation date, last sign-in, sessions, chats, turns and charge, disable or enable it, reset its password, sign it out everywhere. Administrator accounts are shown and cannot be changed here |
+| Users | Create regular users (the server makes the password and shows it once), see each account's status, creation date, last sign-in, sessions, chats, turns and charge, set what it may spend, disable or enable it, reset its password, sign it out everywhere. Administrator accounts are shown and cannot be changed here |
 | Limits & Security | Spending and execution limits, pause, emergency stop, and the audit log |
 
 ![Control center overview: budgets, the three money figures and tokens](docs/screenshots/13-admin-overview.png)
@@ -184,7 +184,8 @@ The user can change a chat's agent and model between turns, in the composer; not
 runs. Under each answer: the agent and model that answered, why if it was not the chosen one,
 and the skills provisioned and seen in use.
 
-Verified with the scripted provider only: no live provider request was made for this.
+Verified with the scripted provider. Live: effort with both providers, a change of
+agent on Anthropic, and a fallback from Anthropic to OpenAI taken before anything was sent.
 
 ### Skills
 
@@ -216,7 +217,8 @@ import. Version 2 is stored but **not in use**: putting a package with scripts a
 unconfirmed licence in use is the owner's decision, made under Skills in the control center. The copy was taken from a local installation that carries no
 licence file, version or origin; its publisher's repository
 ([nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill))
-states MIT, which was not verified against this copy. It is not copied into this repository.
+publishes the same 45 files in the npm package `ui-ux-pro-max-cli` 2.15.0, whose licence file says
+MIT while its README says CC-BY-NC-4.0. It is not copied into this repository.
 
 ## Architecture
 
@@ -277,31 +279,32 @@ Must-haves from the brief:
 | Area | Requirement | State |
 |---|---|---|
 | Chats | Sidebar: create, open, rename, delete | Done; browser-tested |
-| Chats | Stored in PostgreSQL; nothing lost on reload or restart | Done; tested (reload in the browser, restart at the API) |
-| Chats | Pick agent and model per chat | Done (Claude Code; OpenCode with Anthropic or OpenAI models; Codex with OpenAI models), and changeable between turns; Claude Code and OpenCode browser-tested, Codex tested at the API on real sandboxes |
+| Chats | Stored in PostgreSQL; nothing lost on reload or restart | Done; tested (reload in the browser, restart of the API and of the PostgreSQL container) |
+| Chats | Pick agent and model per chat | Done (Claude Code; OpenCode with Anthropic or OpenAI models; Codex with OpenAI models), and changeable between turns; all three browser-tested |
 | Agent turns | Stream text, reasoning and tool calls with AI Elements | Done; browser-tested with the real Claude Code CLI and a scripted model |
 | Agent turns | Stop ends the turn cleanly and keeps the partial answer | Done; browser-tested |
 | Agent turns | A refresh mid-answer resumes the stream through Redis | Done; browser-tested, no repeated text |
-| Agent turns | An agent question is shown and answering continues the turn | Done; browser-tested, including across a refresh |
+| Agent turns | An agent question is shown and answering continues the turn | Done; browser-tested, including across a refresh. Claude Code and OpenCode; the pinned Codex adapter has no question tool |
 | Sandboxes | One OpenSandbox sandbox per chat implementing the harness sandbox interface | Done; tested |
 | Sandboxes | Follow-ups continue the same agent session | Done; tested, including across an API restart |
-| Sandboxes | Sandbox status visible (starting, ready, error) | Done; "starting" and "ready" browser-tested on a real sandbox, "error" with a stubbed status response |
+| Sandboxes | Sandbox status visible (starting, ready, error) | Done; starting, ready, stopped with files saved, and lost browser-tested on real sandboxes |
 | Workspace | File tree with a read-only viewer | Done; browser-tested |
-| Workspace | Live preview of the dev server | Done, through the authenticated preview gateway; browser-tested |
-| Workspace | Attach an image or file to a message | Done; browser-tested with a text file and an image. A picture is also sent to the model as an image, by all three agents (seen in the request at the scripted provider; no real model has been shown one) |
+| Workspace | Live preview of the dev server | Done, through the authenticated preview gateway; browser-tested, and hot reload seen live |
+| Workspace | Attach an image or file to a message | Done; browser-tested with a text file and an image. A picture is also sent to the model as an image, by all three agents; seen live with Claude Code and with OpenCode on OpenAI |
 
-Not yet shown with a live model: everything above ran with the scripted provider.
+"Browser-tested" means with the scripted provider; what was also seen with a live model is in
+[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md), row by row.
 
 Stretch goals:
 
 | Stretch goal | State |
 |---|---|
-| Fast first reply (first token under 2 s, sandbox ready under 1 s) | Sandbox ready: met with the warm pool (0.08 s when one is waiting; 6 s when the pool is empty or off). First token: not shown to be met. With a scripted provider the product's own share of a Claude Code first turn fell from 16.2 s to 1.0 s (OpenCode: 3.4 s); with a live model, before these changes, first output took 19 to 36 s on a first turn and 3.5 to 5.7 s later, and that was not measured again |
-| Keys never enter the sandbox | Done with synthetic keys over HTTP and HTTPS, including the real agent CLIs over HTTPS; not yet with a real key |
+| Fast first reply (first token under 2 s, sandbox ready under 1 s) | Sandbox ready: **met** with the warm pool (0.07 to 0.10 s in 9 of 10 live turns; 6.6 s when no pooled sandbox is waiting). First token: **not met** on a first turn with a live model (best: Codex, 2.1 s); met on follow-ups with Codex (1.0 s) and OpenCode (1.8 s). See "Numbers" |
+| Keys never enter the sandbox | Done: shown with synthetic keys over HTTP and HTTPS, with the real agent CLIs; live turns used the same path |
 | Idle stop and seamless resume | Done for files and conversation: an idle sandbox (15 minutes by default) is saved to object storage, verified and stopped, and the next message restores the files into a new sandbox. The agent's own session is not saved; the new one is given the conversation as text |
 | Tokens and cost | Done. Under each answer: input and output tokens and an estimated cost; a total per chat above the composer; cache tokens and cost per chat, per model and per day in the control center. Prices were checked against the public price pages on 21 Dec 2026, not against a bill |
 | "Worked for 1m 12s" | Done, worded "Active 1m 12s"; waiting for the user is not counted |
-| More agents and models | Three agents, four models, two providers; Codex and OpenAI with a scripted provider only |
+| More agents and models | Three agents, four models, two providers. All three agents and both providers were run live; Claude Sonnet 5.5 was not |
 | Ops view | Done: running turns with stop, emergency stop, usage, audit, sandbox inventory with snapshot, stop and delete, provider and model health, trend charts |
 | Cloud-ready document | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): a runbook for one private server, never executed, with its gaps listed |
 
@@ -309,7 +312,7 @@ Hand-in:
 
 | Item | Where |
 |---|---|
-| Setup under 10 minutes, one command | "Run it" above. Measured parts are in CURRENT_STATE.md; a whole first run on a second machine was not timed |
+| Setup under 10 minutes, one command | "Run it" above. 49 s from a fresh clone with cached images; a whole first run on a second machine was not timed |
 | Architecture sketch | "Architecture" above |
 | Trade-offs, what was cut, another week | [DECISIONS.md](DECISIONS.md) |
 | Numbers and method | [CURRENT_STATE.md](CURRENT_STATE.md), "Measurements" |
@@ -317,15 +320,30 @@ Hand-in:
 | Requirement by requirement, with the test that shows each | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) |
 | Five-minute video | Not recorded yet |
 
-Numbers (this machine, **live Anthropic model**, Claude Haiku 5.5, 13 turns on 21 Dec 2026, API
-clock from the start of the turn): a new sandbox is ready in 5.9 to 8.5 s and an existing one
-in under 0.1 s; first output arrives 19 to 36 s into a chat's first turn and 3.5 to 5.7 s
-(median 4.6 s) into later turns; a turn cost USD 0.001 to 0.012, USD 0.005 on average,
-estimated from the tokens the agent reported and the public price table. That estimate is not
-a bill: the provider's own figure is not available from this application.
+Numbers, this machine. **Live** (Anthropic, Claude Haiku 5.5, 13 turns on 22 Dec 2026, from the
+start of the turn, with the warm pool): sandbox ready in 0.07 to 0.10 s, once 1.99 s; first
+output with OpenCode after 6.0 to 6.8 s in a new session and 1.8 s in a follow-up; with Claude
+Code after **20.2 to 35.5 s in every turn**. About 17 s of that was Claude Code repeating a
+startup request the egress sidecar refused. The sidecar now answers it: from the start of Claude
+Code to its model request, 18 to 21 s became 1.0 s (measured with a synthetic key; **no live
+Claude Code turn has been timed since**). The 13 turns cost at most USD 0.060, estimated from the
+tokens the agents reported and the public price table. Anthropic's console shows USD 0.02 for all 26 turns of this day and the one
+before.
 
-Since then (Milestone 06) the product's own share of a turn was cut, measured with `pnpm bench`
-against a **scripted provider** that answers at once, so these are not model timings: with a
-pooled sandbox waiting, a sandbox is ready in 0.08 s and the first text of a chat's first turn
-arrives after 1.0 s with Claude Code (16.2 s before) and 3.4 s with OpenCode (16.4 s); later
-turns after 0.5 s and 0.3 s (1.3 s and 1.0 s). The live figures above were not repeated.
+**Live, OpenAI** (GPT-5.4 mini, same day, pooled sandbox, while tests ran on the same machine):
+first output with Codex after 2.1 to 3.6 s on a first turn and 1.0 to 1.1 s on a follow-up, with
+OpenCode after 4.8 to 5.0 s on a first turn. One Codex turn with GPT-5.6 Sol took 2.4 s. The 13
+turns cost about USD 0.13 by estimate, and OpenAI's console shows USD 0.13.
+
+**Scripted** (`pnpm bench`, 5 runs, median; the provider answers at once, so this is the
+product's own share of a turn, not a model's speed):
+
+| | Claude Code | OpenCode | Codex |
+|---|---|---|---|
+| First text, first turn, pooled sandbox | 1.3 s | 3.7 s | 0.9 s |
+| First text, first turn, sandbox created | 7.6 s | 10.3 s | 6.9 s |
+| First text, later turn | 0.6 s | 0.3 s | 0.3 s |
+
+Changing agent inside a chat, pooled: 2.7 to 5.5 s to first text. Idle stop with its verified
+copy: 1.7 s. First text after a restore: 1.2 s. Method and the rest: CURRENT_STATE.md,
+"Measurements".

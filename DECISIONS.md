@@ -14,8 +14,8 @@ code), the preview it serves, skill files, saved workspaces, and the browser.
    adapter really has; a setting an adapter lacks is refused, never dropped.
 2. **Keys never enter the sandbox.** It holds a placeholder; the sidecar adds the key only on
    `POST` to one path of one fixed host, only while a turn works, and delivers nothing else to
-   that host: a request the key was not put into is dropped, so a sandbox cannot talk to the
-   provider under a key of its own. Egress is default-deny. Limit: code in a sandbox can spend
+   that host. Claude Code's two startup questions get an empty 404 from the sidecar itself:
+   dropped, they cost 17 s a turn. Egress is default-deny. Limit: code in a sandbox can spend
    the key at a bounded rate during a turn.
 3. **Provider keys are stored encrypted, or come from the environment.** AES-256-GCM under a
    master key kept on the host, not in the database. A stored key wins; one that cannot be
@@ -46,9 +46,8 @@ code), the preview it serves, skill files, saved workspaces, and the browser.
    re-checks the capability, its session, the account and chat ownership; the sandbox never
    sees the app's cookie. The frame keeps its own origin, as hot reload needs; that is safe
    only because the preview domain is another site than the app, which start-up enforces. A
-   sandbox's command port demands a per-sandbox token the workload does not hold. Limit: the
-   pinned runtime still publishes the preview port on loopback, where a local process can
-   reach it past the gateway.
+   sandbox's published ports demand secrets the workload does not hold: a token for commands,
+   a signed challenge for the preview, which only the gateway can answer.
 8. **Skills are versioned bundles an administrator approves; rules pick them, not a model.**
    Up to 64 text files and 4 MiB, so a full package with data and scripts fits. Scripts run
    only in the sandbox, with its Python 3.13, its network policy and no credential. A turn
@@ -56,20 +55,22 @@ code), the preview it serves, skill files, saved workspaces, and the browser.
 9. **One turn lifecycle, owned by the server.** A turn outlives the browser; events go to a
    bounded Redis stream; PostgreSQL is the record. Cost: one API process.
 10. **The spending limit is bookkeeping, not a cap.** A fixed amount is reserved before each
-    attempt; the application stops *starting* turns at its limit. Only the provider caps charges.
+    attempt; the application stops *starting* turns at a provider's limit or at the one an
+    administrator set for the account. Only the provider caps charges.
 11. **Fail closed on doubt.** One admission lock; an unreadable limit blocks turns; an emergency
     stop works even if it cannot be saved; an administrator can only tighten the host's bounds;
     one account cannot hold every running-turn place, and chats, uploads and streams are capped.
 12. **Everyone signs in; nobody registers.** Administrators are made on the host only. The
-    control center shows records and actions, never message content or chat titles.
+    control center shows records and actions, never message content or chat titles. A browser
+    that signed in before keeps its own attempt limit, so strangers cannot lock its owner out of it.
 13. **Plain SQL migrations, exact dependency versions, images pinned by digest.**
 
 **Not built.** More than one API process; self-service accounts; Google and OpenRouter (the
 provider list is a typed table, nothing pretends to support them); moving an agent's native
 session; a hosted deployment (the runbook in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) is unexecuted).
 
-**With another week.** The preview port unreachable from the host except through the gateway;
-running turns in Redis so the API can scale out; real sandboxes in CI; a live OpenAI run.
+**With another week.** Something narrower than the Docker socket for the sandbox server;
+running turns in Redis so the API can scale out; real sandboxes in CI; a native Linux run.
 
-**Platform.** Verified only on Docker Desktop for Windows, with scripted providers; the live
-run so far is Claude Code on Anthropic.
+**Platform.** Verified only on Docker Desktop for Windows. Automated tests use scripted
+providers; the live runs are listed in [docs/LIVE_VALIDATION.md](docs/LIVE_VALIDATION.md).
