@@ -101,8 +101,9 @@ describe('resources with a scripted provider', () => {
           );
         }
         // Last: the scripted provider answers every later message of a chat that once carried this marker as it answers the marker.
-        results[`${agent.name}: sandbox and sidecar, while the agent runs a shell command (sleep)`] = perContainer(
-          await during(user, id, sandboxId, `Do this. ${run('sleep 30')}`, '"type":"tool-input-available"'),
+        // Not a plain `sleep`: the turn was over before the readings were, as if the agent had not waited for it.
+        results[`${agent.name}: sandbox and sidecar, while the agent runs a shell command (waiting)`] = perContainer(
+          await during(user, id, sandboxId, `Do this. ${run('timeout 30 tail -f /dev/null')}`, '"type":"tool-input-available"'),
         );
         results[`${agent.name}: sandbox by its own account, after these turns`] = await cgroup(id);
         await user.request('DELETE', `/chats/${id}`);
