@@ -24,6 +24,8 @@ export const AGENTS = [
   { name: 'OpenCode', agentId: 'opencode', modelId: 'claude-sonnet-5-5' },
   { name: 'Codex', agentId: 'codex', modelId: 'gpt-5.4-mini' },
 ] as const;
+/** The agents to time one by one: all of them, or those named in `BENCH_AGENTS` (ids, separated by commas). */
+export const MEASURED = AGENTS.filter(({ agentId }) => (process.env['BENCH_AGENTS'] ?? agentId).split(',').includes(agentId));
 export type Agent = { name: string; agentId: string; modelId: string };
 
 /** One call to a sandbox, to the pool or to object storage, on this process's monotonic clock. */

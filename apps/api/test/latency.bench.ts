@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { AGENTS, benchApplication, containersOf, dockerStats, POOL_SIZE, report, type Sample, SAMPLES, summarize, writeRecord } from './support/bench.js';
+import { AGENTS, benchApplication, containersOf, dockerStats, MEASURED, POOL_SIZE, report, type Sample, SAMPLES, summarize, writeRecord } from './support/bench.js';
 import { ScriptedProvider } from './support/scripted-provider.js';
 
 /**
@@ -34,7 +34,7 @@ describe('latency with a scripted provider', () => {
   it('without the pool: a new sandbox for every first turn', async () => {
     await bench.start(0);
     try {
-      for (const agent of AGENTS) {
+      for (const agent of MEASURED) {
         const first: Sample[] = [];
         const later: Sample[] = [];
         for (let index = 0; index < SAMPLES; index += 1) {
@@ -64,7 +64,7 @@ describe('latency with a scripted provider', () => {
       await new Promise((resolve) => setTimeout(resolve, 10_000));
       results['pool: idle cost per container'] = await dockerStats((await bench.waiting()).flatMap(containersOf));
 
-      for (const agent of AGENTS) {
+      for (const agent of MEASURED) {
         const first: Sample[] = [];
         const refill: number[] = [];
         for (let index = 0; index < SAMPLES; index += 1) {

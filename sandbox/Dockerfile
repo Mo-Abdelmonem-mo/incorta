@@ -42,4 +42,13 @@ RUN sh ./prepare.sh \
  && .harness-bootstrap/opencode/node_modules/.bin/opencode --version \
  && .harness-bootstrap/codex/node_modules/.bin/codex --version
 
+# OpenCode reads its model catalogue from a file with only the providers offered here, instead of
+# working through all it was built with (see the script). It is also told not to fetch a newer one:
+# a sandbox may not reach that address, so the attempt could only fail.
+COPY --chown=node:node opencode-models.mjs ./
+RUN node ./opencode-models.mjs .harness-bootstrap/opencode/node_modules/opencode-ai/bin/opencode.exe "$HOME/.ai-sdk-harness/opencode-models.json" \
+ && rm ./opencode-models.mjs
+ENV OPENCODE_MODELS_PATH=/home/node/.ai-sdk-harness/opencode-models.json \
+    OPENCODE_DISABLE_MODELS_FETCH=1
+
 WORKDIR /workspace
