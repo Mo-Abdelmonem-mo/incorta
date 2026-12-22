@@ -10,13 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [before, after, after-again, after-quiet]
+        n: [before, before-again]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - if: matrix.n == 'before'
+      - if: startsWith(matrix.n, 'before')
         run: git show fd18d41:docker-guard/guard.mjs > docker-guard/guard.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -46,9 +46,11 @@ jobs:
           nohup python3 -c 'import socket,time
           held=[]
           for p in range(40005,41000,33):
-              s=socket.socket(); s.bind(("127.0.0.1",p)); s.listen(); held.append(s)
+              s=socket.socket()
+              try: s.bind(("127.0.0.1",p)); s.listen(); held.append(s)
+              except OSError: pass
           time.sleep(3000)' >/dev/null 2>&1 &
-          sleep 1; ss -ltn | grep -c '127.0.0.1:40[0-9][0-9][0-9]'
+          sleep 3; ss -ltn | grep -c '127.0.0.1:40[0-9][0-9][0-9]'
       - run: pnpm --filter @incorta/api test:integration command-output preview-hmr sandbox-access sandbox-contract sandbox-isolation workspace.integration package-mirror
       - if: always()
         run: |
