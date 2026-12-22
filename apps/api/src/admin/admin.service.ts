@@ -124,7 +124,7 @@ const TOTALS = `count(*)::int as turns,
   coalesce(sum(cache_write_tokens), 0)::float8 as "cacheWriteTokens",
   coalesce(sum(usage_cost_microusd), 0)::float8 as "usageCostMicroUsd",
   coalesce(sum(reported_cost_microusd), 0)::float8 as "reportedCostMicroUsd",
-  coalesce(sum(coalesce(charged_microusd, reserved_microusd)), 0)::float8 as "chargedMicroUsd"`;
+  coalesce(sum(coalesce(charged_microusd, reserved_microusd) + abandoned_microusd), 0)::float8 as "chargedMicroUsd"`;
 
 const percentile = (fraction: number, expression: string, filter = 'true'): string =>
   `(percentile_cont(${fraction}) within group (order by ${expression}) filter (where ${filter}))::float8`;
@@ -231,13 +231,13 @@ export class AdminService {
       this.database.query<Overview['byDay'][number]>(
         `select to_char(date_trunc('day', started_at), 'YYYY-MM-DD') as day, count(*)::int as turns,
                 coalesce(sum(usage_cost_microusd), 0)::float8 as "usageCostMicroUsd",
-                coalesce(sum(coalesce(charged_microusd, reserved_microusd)), 0)::float8 as "chargedMicroUsd"
+                coalesce(sum(coalesce(charged_microusd, reserved_microusd) + abandoned_microusd), 0)::float8 as "chargedMicroUsd"
          from turns where ${WITHIN} group by 1 order by 1`,
         [days],
       ),
       // All time, exactly as the limit itself is checked when a turn starts.
       this.database.query<{ providerId: ProviderId; charged: number }>(
-        `select provider_id as "providerId", sum(coalesce(charged_microusd, reserved_microusd))::float8 as charged
+        `select provider_id as "providerId", sum(coalesce(charged_microusd, reserved_microusd) + abandoned_microusd)::float8 as charged
          from turns group by provider_id`,
       ),
       this.turnRecords(`turns.status in ('running', 'awaiting_answer')`, 100),

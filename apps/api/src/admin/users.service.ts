@@ -153,6 +153,8 @@ export class UsersService {
     const account = await this.regularUser(userId);
     const revoked = await this.database.transaction(async (client) => {
       const removed = await client.query('delete from auth_sessions where user_id = $1', [userId]);
+      // A revoked account's browsers are no longer known either: the next sign-in counts as a new one.
+      await client.query('delete from sign_in_devices where user_id = $1', [userId]);
       return removed.rowCount ?? 0;
     });
     // After the sessions are gone, so nothing new can start in between.
