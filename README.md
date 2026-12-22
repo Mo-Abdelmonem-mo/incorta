@@ -43,9 +43,14 @@ OPENAI_SPEND_LIMIT_USD=0
 TURN_RESERVATION_USD=0.5      # held against the limit by each turn; 0.1 allows more turns
 ```
 
-Use a dedicated key with a **blocking** spending limit at the provider: at Anthropic a separate workspace
-with a monthly spend limit, at OpenAI a separate project whose budget has "Enforce a hard limit" switched on.
-Switch automatic top-up off. Alerts stop nothing, and both providers document that enforcement is delayed. The
+Use a dedicated key with a **blocking** spending limit at the provider, and switch automatic top-up off:
+
+- **Anthropic:** a separate workspace with a monthly spend limit. Requests are refused once it is reached.
+- **OpenAI:** a hard limit on the key itself (edit the key, "Monthly spend limit", "Set hard limit"), or on a separate
+  project with "Enforce a hard limit" switched on. A spend alert only sends a notice; requests go on
+  ([OpenAI's description](https://developers.openai.com/api/docs/guides/spend-limits)).
+
+Enforcement can lag. OpenAI documents that recorded spending can pass a hard limit slightly; leave a margin at both. The
 application's own limit is accounting: it stops new turns from starting, and does not cap what a provider
 charges. A key can also be
 stored, encrypted, in the control center (Providers & API Keys) without a restart; it then takes
@@ -92,8 +97,8 @@ it.
 
 **Assignment coverage.** All 13 must-haves work, agent questions with all three agents. Stretch goals done: keys
 outside the sandbox, idle stop and resume, tokens and cost, active time, more agents and models, operations
-view. Partly done: fast first reply (not in every case) and the cloud-ready document (tried on one Linux server,
-not on AWS or GCP).
+view, and the [cloud-ready document](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling) (a design for AWS and GCP that has not
+been run on either). Partly done: fast first reply, which meets its targets in some cases only.
 
 Every pair in this table has completed a turn with its real provider. Each requirement of the assignment,
 with its evidence and gaps, is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
@@ -227,5 +232,5 @@ Security findings that remain open, with the image scan results, are in
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Each requirement, its evidence and its status |
 | [docs/VALIDATION.md](docs/VALIDATION.md) | Test results, live-provider validation, measurements |
 | [docs/SECURITY.md](docs/SECURITY.md) | Trust boundaries, controls, findings, open risks |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Runbook for one private Linux server, with its blockers |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Runbook for one private Linux server, with its blockers; AWS, GCP and scaling |
 | [AI_USAGE.md](AI_USAGE.md) | How AI tools were used |

@@ -260,8 +260,8 @@ Each sidecar adds about 82 MiB. A waiting sandbox uses about 6 MiB, plus its sid
 
 ## Not verified
 
-- **With a real provider:** an outage and the fallback after it; whether a provider's own spending limit really
-  blocks.
+- **With a real provider:** an outage and the fallback after it; how a turn ends when the provider's own spending
+  limit refuses it.
 - **Billing:** no invoice was seen; only usage totals were compared.
 - **Platforms:** macOS and a Linux desktop. On a Linux server, only the few turns of the
   [private demonstration](DEPLOYMENT.md).

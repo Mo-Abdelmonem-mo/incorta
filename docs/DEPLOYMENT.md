@@ -7,7 +7,8 @@ real sandbox server. [Section 12](#12-open-points) lists what is still open.
 
 **The demonstration** runs on one Linux server that also serves other things, in an account with a Docker of its own
 (rootless), behind the server's web server and a second password. That is less than the dedicated machine that
-[section 2](#2-prerequisites) asks for: the kernel is shared, and the operator chose it for a demonstration only. Checked
+[section 2](#2-prerequisites) asks for: the kernel is shared, and the operator chose it for a demonstration only. It runs the
+application code of commit `1d254e7`; later commits change documents only. Checked
 there by hand, on public HTTPS with publicly issued certificates and real providers:
 
 - Claude Code built a page with an imported skill, which the turn's record names as used; preview and files were shown.
@@ -238,8 +239,9 @@ whose root each visitor's device must trust:
 - `.env` holds them all: `chmod 600`, and keep it out of images, repositories and chat.
 - Leave `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` empty and enter provider keys in the control center.
   They are stored encrypted (AES-256-GCM) under `CREDENTIAL_MASTER_KEY`, which is never in the database.
-- **The only hard spending cap is at the provider.** Create each key in a dedicated workspace or project
-  with a blocking limit. The application's limits (`ANTHROPIC_SPEND_LIMIT_USD`, `OPENAI_SPEND_LIMIT_USD`,
+- **The only hard spending cap is at the provider.** Give each key a blocking limit: at Anthropic a dedicated workspace
+  with a spend limit, at OpenAI a hard limit on the key or its project. Alerts block nothing, and enforcement can lag;
+  the steps are in the [README](../README.md#add-a-provider-key). The application's limits (`ANTHROPIC_SPEND_LIMIT_USD`, `OPENAI_SPEND_LIMIT_USD`,
   per account in the control center) stop new turns from its own accounting; their default of `0`
   allows none.
 
