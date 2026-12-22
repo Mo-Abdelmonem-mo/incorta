@@ -1,0 +1,28 @@
+# Used instead of the root .dockerignore for deploy/Dockerfile. Nothing is sent to the
+# builder except what is named here.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!deploy/Caddyfile
+!apps/api/package.json
+!apps/api/tsconfig.json
+!apps/api/tsconfig.build.json
+!apps/api/src
+!apps/api/migrations
+!apps/api/scripts
+!apps/web/package.json
+!apps/web/tsconfig.json
+!apps/web/index.html
+!apps/web/vite.config.ts
+!apps/web/public
+!apps/web/src
+**/*.test.ts
+**/*.test.tsx
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/node_modules
+**/dist

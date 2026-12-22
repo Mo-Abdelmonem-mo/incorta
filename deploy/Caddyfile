@@ -1,0 +1,87 @@
+# The only public entrance. Values come from the environment (deploy/compose.yml):
+#   APP_HOST             the application, e.g. app.example.org
+#   PREVIEW_BASE_DOMAIN  previews, e.g. preview-example.net: ANOTHER registrable domain. The API
+#                        refuses to start when it shares its last two labels with APP_HOST.
+#   APP_TLS              an e-mail address: certificate from Let's Encrypt; or `internal`; or
+#                        two file names under /certs
+#   PREVIEW_TLS          `/certs/<chain>.pem /certs/<key>.pem`, a wildcard certificate. The stock
+#                        Caddy image has no DNS module, so it cannot obtain one by itself.
+#                        `internal` (Caddy's own authority) is for a rehearsal only.
+# Never use on-demand certificates for previews: every certificate is published in public logs,
+# and the host name of a preview is the credential that opens it.
+{
+	admin off
+	persist_config off
+	skip_install_trust
+	# High ports, so that no capability is needed. The host publishes them as 80 and 443.
+	http_port 8080
+	https_port 8443
+	servers {
+		protocols h1 h2
+	}
+	# An error record would otherwise name the host, which for a preview is its credential.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+}
+
+{$APP_HOST} {
+	tls {$APP_TLS}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		-X-Powered-By
+	}
+
+	# The API sets its own security headers. Answers are passed on as they arrive: turns stream.
+	handle /api/* {
+		request_body {
+			max_size 10MB
+		}
+		reverse_proxy 127.0.0.1:3001 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; frame-src https://*.{$PREVIEW_BASE_DOMAIN}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+			X-Frame-Options DENY
+			X-Content-Type-Options nosniff
+			Referrer-Policy no-referrer
+			Permissions-Policy "camera=(), microphone=(), geolocation=()"
+			Cross-Origin-Opener-Policy same-origin
+		}
+		# File names under /assets carry a hash of their content. A missing one is a 404.
+		handle /assets/* {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		# Every other path is a page of the app.
+		handle {
+			header Cache-Control no-cache
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+# Pages an agent wrote. The gateway in the API decides who may see one, by the host name, and
+# sets who may frame it: no framing or content header is added here. WebSocket passes through.
+*.{$PREVIEW_BASE_DOMAIN} {
+	tls {$PREVIEW_TLS}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:3002 {
+		flush_interval -1
+	}
+}

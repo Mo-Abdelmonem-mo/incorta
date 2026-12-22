@@ -1,0 +1,137 @@
+# Production overlay for one private Linux server. Always used together with the root file,
+# from the repository root:
+#   docker compose --env-file .env -f docker-compose.yml -f deploy/compose.yml up -d --wait
+# Not run on a real Linux server yet: docs/DEPLOYMENT.md says what was checked and what was not.
+#
+# The API listens on, and looks for its database, Redis, object store and sandbox server at,
+# 127.0.0.1 (fixed in its code). So these services share ONE network namespace, owned by `net`:
+# they reach each other over its loopback, and the only ports the server publishes for them are
+# 80 and 443. The server itself and the containers on this project's network (the package mirror)
+# can still open connections to them at `net`'s bridge address; passwords and keys stand in between.
+#
+# If `net` alone is ever restarted, the others lose the network although they still look healthy:
+# run `up -d --wait --force-recreate`. After a reboot run `up -d --wait` (docs/DEPLOYMENT.md).
+name: incorta-prod
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-in-net: &in-net
+  <<: *service
+  network_mode: "service:net"
+  ports: !reset []
+
+services:
+  net:
+    <<: *service
+    image: ${WEB_IMAGE:-incorta-web:candidate}
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 16
+    ports:
+      - "80:8080"
+      - "443:8443"
+    # How the sandbox server reaches the ports of the sandboxes it creates.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  proxy:
+    <<: *in-net
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      target: web
+    image: ${WEB_IMAGE:-incorta-web:candidate}
+    environment:
+      APP_HOST: ${APP_HOST:?The application host name}
+      PREVIEW_BASE_DOMAIN: ${PREVIEW_BASE_DOMAIN:?A registrable domain that is not the application's}
+      APP_TLS: ${APP_TLS:?An e-mail address for the certificate authority}
+      PREVIEW_TLS: ${PREVIEW_TLS:?Certificate and key files under /certs}
+    volumes:
+      # The wildcard certificate and its key, readable by user 10001. Nothing else belongs there.
+      - ${TLS_CERT_DIR:?Directory with the preview certificate}:/certs:ro
+      - caddy-data:/data
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    healthcheck:
+      # Any answer will do: the plain HTTP listener redirects to HTTPS.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8443"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  api:
+    <<: *in-net
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      target: api
+    image: ${API_IMAGE:-incorta-api:candidate}
+    # The settings of .env.example. The lines under `environment` win over the file.
+    env_file: ["${API_ENV_FILE:-.env}"]
+    environment:
+      WEB_ORIGIN: https://${APP_HOST:?The application host name}
+      # Exactly one proxy is in front.
+      TRUSTED_PROXY_HOPS: "1"
+      API_PORT: "3001"
+      PREVIEW_GATEWAY_PORT: "3002"
+      POSTGRES_PORT: "5432"
+      REDIS_PORT: "6379"
+      OBJECT_STORE_PORT: "9000"
+      OPENSANDBOX_PORT: "8090"
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 256
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # Unhealthy also when PostgreSQL, Redis or the sandbox server is down.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  postgres:
+    <<: *in-net
+
+  redis:
+    <<: *in-net
+    # The password is read from standard input, so that it is not in the process list.
+    command:
+      - sh
+      - -c
+      - |
+        exec docker-entrypoint.sh redis-server - --save "" --appendonly no <<END
+        requirepass $$REDIS_PASSWORD
+        END
+
+  objectstore:
+    <<: *in-net
+
+  opensandbox:
+    <<: *in-net
+    extra_hosts: !reset []
+
+  # Sandboxes must reach the mirror, so it keeps a network of its own and the port the root file
+  # publishes: on the same private address as the sandboxes (docker0 on Linux), never a public one.
+  registry:
+    <<: *service
+
+volumes:
+  caddy-data:

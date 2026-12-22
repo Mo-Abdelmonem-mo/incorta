@@ -2,11 +2,22 @@
 
 ## 1. Status and scope
 
-This runbook has not been executed. Linux is unverified: the project has only been run on Windows 11 with Docker Desktop.
+**Verdict: NO-GO.** Nothing is deployed. Section 14 lists each gate and what is missing.
 
-- Every command below either is a script of this repository (checked against `package.json` and `apps/api/package.json`) or is marked **example, untested**. Treat each untested example as a draft to check on a throwaway machine first.
+The packaging in `deploy/` was built and run on 22 December 2026 on the development machine (Windows 11, Docker Desktop), as a separate Compose project with synthetic secrets, and removed again. It has not been run on a real Linux server. The development form of the stack was tried on an `ubuntu-24.04` runner, which is where blocker (c) comes from.
+
+| Checked locally | Not checked |
+|---|---|
+| Both images build; they run as non-root users; no `.env`, private folder, key file or source map of this project in any layer | Everything on Linux: Docker's own firewall rules, `docker0`, file ownership, a reboot |
+| The Compose files resolve; a missing required value stops them; only the proxy's two ports and the package mirror's private one are published | The real sandbox server, sandboxes, turns and previews behind this packaging: a stand-in answered its health check |
+| HTTPS with Caddy's own test authority, the redirect from HTTP, security headers, `Secure` cookies, sign-in, `/api/health` (`200`, and `503` with a dependency down) | A certificate from a public authority, public DNS, any request from the internet |
+| Events arrived one by one and a WebSocket was carried under a preview name, with a stand-in behind the proxy | A real turn's stream and a real preview through the proxy, and the preview frame under the page's policy |
+| The administrator's screens in Chromium under a hosted name and the Content-Security-Policy. Each page load reports one blocked `eval` from the main script; the screens worked regardless | A conversation with code blocks, attachments or a preview under that policy |
+| `deploy/backup.sh` and `deploy/restore.sh`: into a throwaway database, and in place, with a row and an object compared | The scripts on Linux, a restore on a second machine, a large database |
+
+- Commands marked **example, untested** are drafts to check on a throwaway machine first.
 - "Private deployment" means: one server, reachable by the owner and a few named reviewers, every page behind the application's sign-in, no registration, and ideally a source-address restriction in front. It is not a public service and was not designed, load-tested or security-scanned as one.
-- The repository has no deployment tooling: no image or service unit for the API, no production web server. The API runs on the host with Node and the web app is a folder of static files; only the infrastructure runs in Compose. Section 13 lists what is missing.
+- Everything runs in Compose: `docker-compose.yml` (the same file as in development) with `deploy/compose.yml` on top. The API's code only listens on and connects to `127.0.0.1`, so the API, the proxy, PostgreSQL, Redis, the object store and the sandbox server share one network namespace, held by a small container named `net`. The server publishes ports 80 and 443 for it and nothing else; the databases have no published port. They are not cut off, though: the server itself and the package mirror's container can open connections to them at that container's bridge address (seen locally from a container on the same network), and so can whoever breaks into one of these containers. Their passwords and keys are what stands in between. A separate network for the mirror, the one service here that sandboxes talk to, is open work.
 - Nothing here accepts a risk on the owner's behalf. Items marked **owner decision** need an explicit answer before step 7.
 
 ## 2. Release blockers (close, or accept explicitly, before any hosted deployment)
@@ -14,13 +25,13 @@ This runbook has not been executed. Linux is unverified: the project has only be
 | # | Blocker | What closes it |
 |---|---|---|
 | a | **Development credentials were exposed to development tooling.** The PostgreSQL, Redis, object store and package mirror secrets, the OpenSandbox API key, the credential master key, the administrator's password and the provider test key on the development machine were readable by the tools used during the project (CURRENT_STATE.md, risk 17). | Generate every value on the server (section 6). Never copy `.env`, a database dump or a volume from the development machine. Revoke the provider test key at the provider. |
-| b | **Sandbox ports are published on the Docker host, and the sandbox server holds the Docker socket.** The pinned OpenSandbox 1.3.1 Docker runtime publishes each sandbox's command service (execd, container port 44772), its preview port (8080) and the egress sidecar's port (18080; see gap 2) on host ports in the range 40000–40999 (`docker-compose.yml`). Both that matter ask who is calling: execd wants the sandbox's access token, and a guard in the sidecar joins a connection to the preview port only for a caller that signs its challenge with the sandbox's preview key, which only the API can derive. The server container mounts `/var/run/docker.sock`, which is root on the host. | Publish on a loopback or private address only (`OPENSANDBOX_PUBLISH_HOST`), default-deny inbound firewall, a `DOCKER-USER` rule (Docker's own iptables rules bypass ufw), and an outside port scan (section 5). **This is a mitigation on a single-tenant host, not isolation**: any process on the server can still open connections to those ports, though it gets no page and no command service without the keys. The server's container has no capabilities, no privilege gain, 1 GB and 512 processes, which does not limit what the Docker socket allows: whoever controls that container controls the host. Owner decision whether that is acceptable. |
-| c | **Linux has never run this stack.** On native Linux the README asks for `OPENSANDBOX_ENDPOINT_HOST` and `OPENSANDBOX_PUBLISH_HOST` to be the `docker0` gateway address (usually `172.17.0.1`), not `127.0.0.1`; the package mirror is bound to `127.0.0.1` in Compose with no setting to change it, so sandboxes probably cannot install packages (risk 8). | A rehearsal on a disposable Linux VM. Which publish address works, and whether other containers can reach it, is unknown until then. |
-| d | **No security scan has been run** against the application, and the image scans list unresolved matches: 5 Critical in the egress sidecar, which handles the provider key (CURRENT_STATE.md, "Security findings and their disposition"). | Owner decision: keep the pinned sidecar, or adopt the Debian 13 candidate (`pnpm egress:build:trixie`, then `OPENSANDBOX_EGRESS_IMAGE=incorta-egress:trixie`), which has never carried a real provider request. |
+| b | **Sandbox ports are published on the Docker host, and the sandbox server holds the Docker socket.** The pinned OpenSandbox 1.3.1 Docker runtime publishes each sandbox's command service (execd, container port 44772), its preview port (8080) and the egress sidecar's port (18080; see gap 2) on host ports in the range 40000–40999 (`docker-compose.yml`). Both that matter ask who is calling: execd wants the sandbox's access token, and a guard in the sidecar joins a connection to the preview port only for a caller that signs its challenge with the sandbox's preview key, which only the API can derive. The server container mounts `/var/run/docker.sock`, which is root on the host. | Publish on the `docker0` address only (`OPENSANDBOX_PUBLISH_HOST`, blocker c), default-deny inbound firewall, a `DOCKER-USER` rule (Docker's own iptables rules bypass ufw), and an outside port scan (section 5). **This is a mitigation on a single-tenant host, not isolation**: any process on the server can still open connections to those ports, though it gets no page and no command service without the keys. The server's container has no capabilities, no privilege gain, 1 GB and 512 processes, which does not limit what the Docker socket allows: whoever controls that container controls the host. Owner decision whether that is acceptable. |
+| c | **On Linux, sandbox ports and the mirror must be published on the `docker0` address.** With `127.0.0.1`, no sandbox starts on native Docker (seen on an `ubuntu-24.04` runner): the sandbox server is a container, reaches sandbox ports through the host's gateway address, and nothing listens there. The package mirror has the same problem. `pnpm setup:env` detects a native Linux host and writes the `docker0` address (usually `172.17.0.1`) for both. Never use `0.0.0.0` or a public address. | A rehearsal of this packaging on a disposable Linux VM. |
+| d | **No security scan has been run** against the application, and the image scans list unresolved matches: 5 Critical in the egress sidecar, which handles the provider key (CURRENT_STATE.md, "Security findings and their disposition"). | Owner decision: keep the pinned sidecar, or adopt the Debian 13 candidate (`pnpm egress:build:trixie`, then `OPENSANDBOX_EGRESS_IMAGE=incorta-egress:trixie`), which has never carried a real provider request. Build the sidecar from the released commit (`pnpm egress:build`), never reuse an older image: OpenSandbox lets a sandbox reach the machine's DNS server on every port, and only the current `egress/incorta_ports.py` also closes ports 80 and 443 of it. |
 | e | **Code in a sandbox can spend the provider key during a turn** (risk 1), usage is self-reported (risk 5), and the application's limits are bookkeeping. | A blocking limit at the provider on a dedicated workspace or project (section 6). Owner decision on the amount. |
-| f | **OpenAI, and the agent that runs only on it, have never run against the real service**; one Anthropic run was made. | Owner decision: enable only what was run live, or approve a live check. |
-| g | **Preview through a real proxy is untested**: the frame has no same-origin rights, a real dev server's hot reload went through the gateway on the development machine only, and access ends up to about 3 s after sign-out, not at once (Batch B findings 2 and 3). | Smoke tests in section 12; owner decision on same-origin rights. |
-| h | **Object store image** is `cgr.dev/chainguard/minio:latest` pinned by digest, with no version tag to read; MinIO is AGPLv3 (finding 5). **UI UX Pro Max licence** is not established from the stored copy (finding 7); its npm package names two (MIT in the licence file, CC-BY-NC-4.0 in the README); version 2 with scripts is stored and not in use. | Owner decisions. Do not import development data, so the skill is absent unless imported again. |
+| f | **Live use of the providers is limited to what docs/LIVE_VALIDATION.md records**: OpenAI through OpenCode and Codex, and Anthropic through Claude Code, on 21 and 22 December 2026, on the development machine. No paid request was made through this packaging. | Owner decision: enable only what was run live, and approve one paid turn after deployment (section 12). |
+| g | **A real preview through the production proxy is untested** (only a stand-in page was): the frame has no same-origin rights, a real dev server's hot reload went through the gateway on the development machine only, and access ends up to about 3 s after sign-out, not at once (Batch B findings 2 and 3). | Smoke tests in section 12; owner decision on same-origin rights. |
+| h | **Object store image** is `cgr.dev/chainguard/minio:latest` pinned by digest, with no version tag to read; MinIO is AGPLv3 (finding 5). The licence question about the UI UX Pro Max skill is resolved: version 3, from an upstream commit whose licence statements are all MIT, is in use; version 2 is stored and not in use. | Owner decisions. Do not import development data, so the skill is absent unless imported again. |
 | i | **Other open risks in CURRENT_STATE.md not repeated here**: the stored credential's self-expiry and its limits (2), partial or masked echoes of a key are not blanked (3), one agent's own retries cannot be switched off (4), install scripts of npm packages run in the sandbox (7), emergency-stop accounting (12), retention of removed attachments and playground sandboxes (13), the sidecar's packages pinned to a date (14), image-layer scanner matches classified by location (15), warm-pool leftovers (18), two shortened upstream waits (19). | Owner decision on each; none is closed by this runbook. |
 | j | **One API process only**; rate limits and the list of running turns are in its memory and start again on restart (risk 10). The skill import route buffers up to 8 MiB before the sign-in is checked (finding 6). | Run exactly one API process. Owner decision on the rest. |
 
@@ -29,11 +40,11 @@ This runbook has not been executed. Linux is unverified: the project has only be
 - **A dedicated VM used for nothing else.** Blocker (b) makes every other workload and every other shell user on the machine part of the trust boundary. x86-64: the Debian 13 sidecar candidate has hashes for x86-64 only, and nothing was tried on arm64.
 - **Docker Engine with the Compose v2 plugin.** No Docker version is pinned in the repository; CI uses whatever `ubuntu-24.04` runners carry, and only for PostgreSQL and Redis.
 - **Node.js 24** (`.nvmrc` says `24`; `engines.node` is `>=24 <25`) and **pnpm 10.34.10** (`packageManager`).
-- **git**, and a reverse proxy able to obtain a wildcard certificate (section 4).
+- **git**. The reverse proxy (Caddy, pinned by digest) is part of `deploy/`. Node.js and pnpm are needed on the server only for `pnpm setup:env` and for building the sandbox image; the application itself runs from its images.
 - **Sizing: not measured on Linux.** What the repository does state:
   - each sandbox is limited to 1 CPU and 2 GiB of memory (`apps/api/src/config/app-config.ts`, fixed in code) and 512 processes (`pids_limit` in `docker-compose.yml`);
   - an idle warm sandbox measured about 73 MB with its sidecar on the development machine; `WARM_SANDBOXES=2` keeps two per provider that has a key (CURRENT_STATE.md, Milestone 06);
-  - the object store and the package mirror are capped at 512 MB each; PostgreSQL, Redis and the sandbox server have no limit set;
+  - memory limits of the containers: API 1.5 GB; PostgreSQL and the sandbox server 1 GB each; Redis, the object store and the package mirror 512 MB each; proxy 256 MB. Each also has a process limit;
   - the sandbox image is 2.19 GB; a workspace snapshot is at most `WORKSPACE_SNAPSHOT_MAX_MB` (256) and two versions are kept per chat;
   - a chat's sandbox lives until it has been idle for `IDLE_SANDBOX_SECONDS` (900), so live sandboxes can outnumber `MAX_ACTIVE_TURNS`. No setting caps the number of live sandboxes.
   - A starting point derived from those numbers, not from a measurement: memory for (expected live sandboxes x 2 GiB) plus about 2 GiB for everything else, and 40 GB of disk.
@@ -45,57 +56,43 @@ This runbook has not been executed. Linux is unverified: the project has only be
 - `app.example.org`: the application. One A/AAAA record.
 - `preview-example.net`: previews only. A wildcard record `*.preview-example.net` to the same server. It must **not** be a subdomain of the application's domain or share its registrable domain: a preview is a page an agent wrote, and on the same site it could set cookies for the application and would not be treated as cross-site. The API refuses to start when the two share their last two labels (`previewDomainProblem` in `apps/api/src/preview/preview-host.ts`). Each preview is served at `https://<40 hex characters>.preview-example.net/`.
 
-**Certificates.** One for `app.example.org`, and a wildcard for `*.preview-example.net`, which needs the DNS-01 challenge and therefore an API token of the DNS provider on the server. That token is a secret of its own (section 6).
+**Certificates.** One for `app.example.org`, which Caddy obtains by itself, and a wildcard for `*.preview-example.net`, which needs the DNS-01 challenge. The pinned Caddy image has no DNS module, so the wildcard is obtained with a separate ACME client and an API token of the DNS provider, and handed over as files. After each renewal restart the proxy container. The token is a secret of its own (section 6) and never enters a container of this project. Do not use one certificate per preview: certificates are published in public logs, and a preview's host name is the credential that opens it.
 
 **Settings that carry the public origins** (all read by `app-config.ts`):
 
 | Setting | Value | Effect |
 |---|---|---|
-| `WEB_ORIGIN` | `https://app.example.org` (lower case, no trailing slash, HTTPS only) | The only origin the API accepts; the session cookie becomes `Secure`; preview addresses are issued as `https://…` without a port, so the proxy must serve them on 443. Not in `.env.example`: add the line by hand. |
+| `WEB_ORIGIN` | set by `deploy/compose.yml` to `https://<APP_HOST>` | The only origin the API accepts; the session cookie becomes `Secure`; preview addresses are issued as `https://…` without a port, so the proxy must serve them on 443. |
 | `PREVIEW_BASE_DOMAIN` | `preview-example.net` | Host names the gateway answers for |
-| `PREVIEW_GATEWAY_PORT` | `3002` | The gateway's loopback port, the proxy's upstream |
-| `TRUSTED_PROXY_HOPS` | `1` | The proxy's `X-Forwarded-For` entry is believed for sign-in limits. A larger number lets clients forge addresses |
+| `APP_HOST` | `app.example.org` | The proxy's name for the application. Add this line and the next three to `.env` by hand |
+| `APP_TLS` | an e-mail address | Caddy obtains the certificate for `APP_HOST` from a public authority, which needs ports 80 and 443 reachable |
+| `PREVIEW_TLS` | `/certs/<chain>.pem /certs/<key>.pem` | The wildcard certificate for previews |
+| `TLS_CERT_DIR` | a directory on the server that holds only those two files | Mounted read-only at `/certs`; the files must be readable by user id 10001 |
+| `TRUSTED_PROXY_HOPS` | set by `deploy/compose.yml` to `1` | The proxy's `X-Forwarded-For` entry is believed for sign-in limits. A larger number lets clients forge addresses |
 | `PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX` | leave `false` | Only for two names under a suffix such as `co.uk` |
 
-**Reverse proxy.** It terminates TLS for both names, serves the built web app, forwards `/api` to the API and everything under the preview domain to the gateway. It must pass the `Host` header through unchanged (the gateway reads the capability from it) and forward WebSocket upgrades. The API (`127.0.0.1:3001`) and the gateway (`127.0.0.1:3002`) listen on loopback only, fixed in code; PostgreSQL, Redis, the object store, the mirror and the sandbox server are published on `127.0.0.1` by `docker-compose.yml`. Nothing but the proxy listens on a public address.
-
-Caddy configuration, **example, untested** (wildcard certificates need a Caddy build with the DNS provider's module; `<dns-module>` and the token variable are placeholders):
-
-```
-app.example.org {
-    handle /api/* {
-        reverse_proxy 127.0.0.1:3001 {
-            flush_interval -1
-        }
-    }
-    handle {
-        root * /srv/incorta/apps/web/dist
-        try_files {path} /index.html
-        file_server
-    }
-}
-
-*.preview-example.net {
-    tls {
-        dns <dns-module> {env.DNS_API_TOKEN}
-    }
-    reverse_proxy 127.0.0.1:3002
-}
-```
-
-`flush_interval -1` is there because turn streams are long-lived responses; whether it is needed was not tried. Caddy keeps `Host` and forwards upgrades by default; another proxy needs both configured. The gateway strips forwarding headers, cookies and authorization before a request reaches a sandbox.
+**Reverse proxy.** `deploy/Caddyfile`. It terminates TLS for both names, serves the built web app with its security headers, forwards `/api` to the API without buffering, and everything under the preview domain to the gateway with the `Host` header unchanged. It adds no content or framing header to previews: the gateway decides who may frame them. It writes no access log, and its error records leave the request out, because the host name of a preview must not be stored. The gateway strips forwarding headers, cookies and authorization before a request reaches a sandbox.
 
 ## 5. Firewall
 
 1. Provider firewall (security group) and host firewall both: default deny inbound; allow 443, allow 80 for the redirect and certificate renewal, allow 22 from the owner's address only.
-2. Docker publishes ports with its own iptables rules, ahead of ufw's. A port published on `0.0.0.0` is open whatever ufw says. Filter in the `DOCKER-USER` chain, which Docker leaves alone. **Example, untested** (`eth0` is the public interface; rules must be made persistent with the distribution's tool):
+2. Docker publishes ports with its own iptables rules, ahead of ufw's. A port published on `0.0.0.0` is open whatever ufw says. Filter in the `DOCKER-USER` chain, which Docker leaves alone. The proxy's own ports pass through this chain too, so they are let through by the port the visitor asked for. **Example, untested** (`eth0` is the public interface; rules must be made persistent with the distribution's tool, and repeated with `ip6tables` if the server has a public IPv6 address):
 
 ```bash
 iptables -I DOCKER-USER -i eth0 -j DROP
-iptables -I DOCKER-USER -i eth0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+iptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 80 -j RETURN
+iptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 443 -j RETURN
+iptables -I DOCKER-USER -i eth0 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 ```
 
-3. Check what is published before trusting any rule (**example, untested**); every line must show `127.0.0.1` or the private address chosen in blocker (c), never `0.0.0.0` or `::`:
+   Containers must reach the `docker0` address, and only containers: this project's network (`INCORTA_SUBNET`) the sandbox ports, and sandboxes on `docker0` the mirror. With a default-deny host firewall that takes two rules, **example, untested**:
+
+```bash
+ufw allow proto tcp from 10.88.42.0/24 to 172.17.0.1 port 40000:40999
+ufw allow in on docker0 proto tcp to 172.17.0.1 port 4873
+```
+
+3. Check what is published before trusting any rule (**example, untested**); only the `net` container may show `0.0.0.0` or `::`, on ports 80 and 443; every other line must show the `docker0` address of blocker (c) or no published port:
 
 ```bash
 docker ps --format '{{.Names}}\t{{.Ports}}'
@@ -120,21 +117,39 @@ Expected: 80 and 443 open, 22 open only from the allowed address, everything els
 
 ## 7. First start
 
-All from the repository root on the server, as an unprivileged account in the `docker` group (which is root-equivalent; another reason for a dedicated VM).
+All from the repository root on the server, as an unprivileged account in the `docker` group (which is root-equivalent; another reason for a dedicated VM). `dc` below, and in sections 9 to 11 wherever they say `docker compose`, stands for both files together:
 
-1. Clone and pin (**standard git, untested here**). The repository has no tags: use a full commit SHA the owner has checked, and confirm that it contains `apps/api/scripts/rekey-credentials.ts` (section 10 depends on it).
+```bash
+dc() { docker compose --env-file .env -f docker-compose.yml -f deploy/compose.yml "$@"; }
+```
+
+Do not run `pnpm infra:up`, `pnpm dev` or a plain `docker compose up` on the server: they start the development form of the stack. Only step 5 was run locally, with a stand-in for the sandbox server.
+
+1. Clone and pin (**untested here**): a full commit SHA the owner has checked.
    ```bash
    git clone <repository URL> /srv/incorta && cd /srv/incorta && git checkout <full SHA>
    ```
-2. `pnpm install --frozen-lockfile` (as CI does). Do not use a production-only install: the host scripts run through `tsx`, a development dependency.
-3. `pnpm setup:env`, then `chmod 600 .env`, then edit `.env`: add `WEB_ORIGIN`, set `PREVIEW_BASE_DOMAIN`, `TRUSTED_PROXY_HOPS=1`, the two OpenSandbox host settings chosen in blocker (c), and the limits of section 8.
-4. `pnpm infra:up`. It runs `setup:env` again (keeps values), builds the sandbox image (`pnpm sandbox:build`) and the egress image (`pnpm egress:build`), builds the mirror image and starts PostgreSQL, Redis, the mirror, the object store and the sandbox server with `docker compose up -d --wait`. The image builds took about five and a half minutes on the development machine.
-5. Run section 5, step 3, now, before anything else is started.
-6. `pnpm build`. This compiles the API to `apps/api/dist` and the web app to `apps/web/dist` (static files).
-7. Start the API: `pnpm --filter @incorta/api start` (`node dist/main.js`). **Migrations have no command of their own**: the API applies every pending file of `apps/api/migrations` when it starts, under an advisory lock, each in its own transaction. `pnpm admin:create` and `credentials:rekey` do the same. The repository has no service unit; keeping the process running across reboots (systemd or similar) is for the owner to add and is untested.
-8. Create the first administrator, in an interactive terminal (the password is typed at a hidden prompt, twice, at least 12 characters; it refuses piped input): `pnpm admin:create <admin e-mail>`.
-9. Health, on the server: `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/api/health` (standard curl) answers `200` with `{"status":"ok","checks":{"postgres":"up","redis":"up","opensandbox":"up"}}`, and `503` with `"degraded"` when one is down. It does not check the object store or the mirror.
-10. Start the proxy. **The web app in production is a gap**: the repository documents only the Vite development server (`pnpm dev`), which must not be exposed. The production form is the static output in `apps/web/dist`, served by the proxy with `/api` forwarded on the same origin (the app calls `/api/...` relatively), as in the Caddy example. That arrangement has not been run.
+2. `pnpm install --frozen-lockfile`, then `pnpm setup:env` and `chmod 600 .env`.
+3. Edit `.env`: the settings of section 4 (`.env.example` has a `localhost` value for `PREVIEW_BASE_DOMAIN`, so a forgotten one is not reported) and the limits of section 8. Check that `OPENSANDBOX_ENDPOINT_HOST` and `OPENSANDBOX_PUBLISH_HOST` hold the `docker0` address and that `PACKAGE_REGISTRY_URL` names the same address. The other port settings in `.env` do not apply to the API here.
+4. `pnpm sandbox:build` and `pnpm egress:build`.
+5. `dc build`, then `dc up -d --wait`. This starts everything, the API included. **Migrations have no command of their own**: the API applies every pending file of `apps/api/migrations` when it starts, under an advisory lock, each in its own transaction.
+6. Section 5, step 3, now.
+7. Create the first administrator, in an interactive terminal (the password is typed at a hidden prompt, twice, at least 12 characters): `dc exec api node scripts/create-admin.ts <admin e-mail>`. Locally the script was run in the image up to its refusal of piped input; typing a password into it there was not tried.
+8. Health: `dc ps` must show `api` as healthy. Its check asks `/api/health`, which covers PostgreSQL, Redis and the sandbox server, and not the object store or the mirror.
+9. **After a reboot** run `dc up -d --wait`: a container cannot start before `net` runs, and whether Docker starts them in that order was not tested. A systemd unit, **example, untested**:
+   ```ini
+   [Unit]
+   Requires=docker.service
+   After=docker.service network-online.target
+   [Service]
+   Type=oneshot
+   RemainAfterExit=yes
+   WorkingDirectory=/srv/incorta
+   ExecStart=/usr/bin/docker compose --env-file .env -f docker-compose.yml -f deploy/compose.yml up -d --wait
+   [Install]
+   WantedBy=multi-user.target
+   ```
+10. **If `net` alone is restarted**, the other containers lose the network but still look healthy, and `dc up -d --wait` reports success while the site is down. `dc up -d --wait --force-recreate` repairs it. Both were seen locally. When Compose itself replaces `net`, it recreates the others too.
 
 ## 8. Resource limits
 
@@ -158,21 +173,27 @@ All from the repository root on the server, as an unprivileged account in the `d
 
 **What to back up**
 
-1. **PostgreSQL**: users and password hashes, chats, messages, turns, attachments, the audit log, settings, skills, snapshot records and the encrypted provider credentials. **Example, untested** (`-T` because output is redirected; inside the container the local socket needs no password in the official image):
+1. **PostgreSQL and the object store together**: users and password hashes, chats, messages, attachments, the audit log, settings, skills, the encrypted provider credentials, and the saved workspaces of stopped chats.
    ```bash
-   docker compose exec -T postgres pg_dump -U incorta -Fc incorta > incorta-$(date +%F).dump
+   bash deploy/backup.sh incorta-prod /srv/backups
    ```
-2. **`CREDENTIAL_MASTER_KEY`**, separately and offline (a password manager or paper, not next to the dumps). The stored provider credentials in a dump are useless without it, which is the point: a dump and the key in one place are the provider keys.
-3. **The object store bucket** `incorta-workspaces` (`OBJECT_STORE_BUCKET`), which holds the workspace snapshots of stopped chats, in the volume `incorta_objectstore-data`. Copy it with any S3 client against `http://127.0.0.1:59000` (access key `incorta`, secret `OBJECT_STORE_SECRET_KEY`), or archive the volume while the object store container is stopped. No command for this exists in the repository. Take it together with the database dump, with turns paused (Limits & Security), because `workspace_snapshots` rows name objects by key and hash.
-4. **`.env`** itself, encrypted, apart from the dumps.
+   It stops the API and the object store for the time it takes, because database rows name objects by key and hash, and starts them again also when it fails. Running turns end: pause them first (Limits & Security). It writes a directory with `database.dump`, `objects.tar` and `SHA256SUMS`, meant to be readable by its owner only, and uses no password.
+2. **`CREDENTIAL_MASTER_KEY`**, separately and offline (a password manager or paper). It is deliberately not in the backup and the script says so. The stored provider credentials in a dump are useless without it: a dump and the key in one place are the provider keys. If the key is lost, those credentials cannot be recovered.
+3. **`.env`** itself, encrypted, apart from the dumps.
+
+The backup is not encrypted. Encrypt it before it leaves the server.
 
 **What is not backed up**: running sandboxes and any workspace not yet saved (a chat's files exist only in its sandbox until the idle stop or an administrator's snapshot); Redis, which runs without persistence and without a volume (turn event streams and circuit-breaker state are lost on its restart, by design); the sandbox server's own state volume; the in-memory rate limits.
 
-**Restore drill** (do it once on a second throwaway VM before relying on a backup; all untested):
+**Drill, on the same server.** `bash deploy/restore.sh incorta-prod <backup directory> restore_drill` checks the checksums and loads the dump into a new database of that name; nothing in use is touched. Drop it afterwards: `dc exec postgres dropdb -U incorta restore_drill`.
 
-1. Sections 3 to 7 up to step 6, but put the backed-up `CREDENTIAL_MASTER_KEY` into `.env` before the first start.
-2. With the API stopped, restore the dump into the empty database (`pg_restore --clean --if-exists -U incorta -d incorta`, piped into `docker compose exec -T postgres`), and copy the bucket back.
-3. Start the API; sign in with an existing account; the Providers screen must show each stored key with its fingerprint and no "undecryptable" problem. Restoring a stopped chat's files happens only when its next message is sent, which is a paid step: do it with the owner's approval, and check the Files pane afterwards.
+**Real restore.** `dc stop api`, then `bash deploy/restore.sh incorta-prod <backup directory> incorta`. It refuses while the API runs. The dump is loaded completely before anything changes; the current database is then renamed to `incorta_before_<time>`, not deleted, and the objects are written over those in the volume. Start the API with `dc up -d --wait`.
+
+**Restore on a second machine** (do it once before relying on a backup; untested):
+
+1. Section 7 up to step 5, but put the backed-up `CREDENTIAL_MASTER_KEY` into `.env` before the first start.
+2. The real restore above.
+3. Sign in with an existing account; the Providers screen must show each stored key with its fingerprint and no "undecryptable" problem. Restoring a stopped chat's files happens only when its next message is sent, which is a paid step: do it with the owner's approval, and check the Files pane afterwards.
 4. Record how long it took and what failed.
 
 **Retention**: owner decision. A reasonable default for a review period: daily dumps kept 14 days, encrypted, off the server; delete all of them when the deployment is taken down, since they hold users' conversations.
@@ -180,6 +201,8 @@ All from the repository root on the server, as an unprivileged account in the `d
 **One database per bucket, and restore both together.** About a minute after it starts, and then hourly, the API deletes objects in the bucket that are older than an hour and that its database has no row for. A second database pointed at the same bucket, or a database restored from an older dump while the bucket is newer, would therefore lose the snapshots the other one knows. Restore the dump and the bucket copy from the same moment, and give a test or staging database its own `OBJECT_STORE_BUCKET`.
 
 ## 10. Secret rotation
+
+In the packaged form, `docker compose` below means `dc` (section 7), "start the API" means `dc up -d --wait` (the API's container must be recreated to see a new value; `docker start` keeps the old one), and step 3 of (a) is `dc run --rm api node scripts/rekey-credentials.ts` with both keys in `.env`. That form was not rehearsed.
 
 Before any rotation: pause turns (Limits & Security, or the emergency stop), take the dump of section 9, and never run `docker compose down -v` or `docker volume rm`: both delete data. To make a new value without it appearing on screen, set the line in `.env` to `NAME=GENERATE_ME` and run `pnpm setup:env`; only that value is replaced.
 
@@ -222,7 +245,7 @@ If the master key is lost, the stored provider credentials are unrecoverable by 
 
 The mirror's `PACKAGE_REGISTRY_SECRET` rotates the same way with `docker compose up -d --wait registry`; sandboxes created before it lose package access until replaced.
 
-**(f) Ending sessions.** No downtime. One account: Users screen, "sign out everywhere" (also stops that account's running turns). An administrator: `pnpm admin:create <admin e-mail>` sets a new password and ends that account's sessions. Everyone at once (**example, untested**): press the emergency stop first, because deleting rows does not stop running turns, then
+**(f) Ending sessions.** No downtime. One account: Users screen, "sign out everywhere" (also stops that account's running turns). An administrator: `dc exec api node scripts/create-admin.ts <admin e-mail>` sets a new password and ends that account's sessions. Everyone at once (**example, untested**): press the emergency stop first, because deleting rows does not stop running turns, then
 
 ```bash
 docker compose exec postgres psql -U incorta -d incorta -c 'delete from auth_sessions; delete from sign_in_devices'
@@ -242,10 +265,10 @@ On the development machine the steps are (a) to (e) above in that order, with `p
 
 1. Pause turns; take the dump and bucket copy of section 9; note the running SHA (`git rev-parse HEAD`).
 2. Keep the current images under a name of their own, because a build overwrites `incorta-sandbox:local` and `incorta-egress:local` (**example, untested**): `docker tag incorta-sandbox:local incorta-sandbox:<old SHA>`, and the same for `incorta-egress` and `incorta-registry`.
-3. Stop the API. `git fetch` and `git checkout <new full SHA>`; `pnpm install --frozen-lockfile`; `docker compose build registry` (**example, untested**: `infra:up` rebuilds the sandbox and egress images but Compose does not rebuild a mirror image that already exists); `pnpm infra:up`; `pnpm build`; compare `.env.example` with `.env` for new settings; start the API. Migrations run at that start.
+3. Keep the old application images too: `docker tag incorta-api:candidate incorta-api:<old SHA>`, and the same for `incorta-web`. Then `git fetch` and `git checkout <new full SHA>`; `pnpm install --frozen-lockfile`; compare `.env.example` with `.env` for new settings; `pnpm sandbox:build`, `pnpm egress:build`, `dc build`, `dc up -d --wait`. Migrations run when the API starts.
 4. Section 12.
 
-**Migrations are forward-only** (`apps/api/src/database/database.ts`): there are no down scripts. Rollback is therefore: stop the API; check out the old SHA, install, build; if `schema_migrations` gained a row during the update, restore the pre-update dump (everything written since is lost); point `SANDBOX_IMAGE` and `OPENSANDBOX_EGRESS_IMAGE` in `.env` at the tags kept in step 2, or rebuild with `pnpm infra:up`; start the API. If no migration ran, the dump is not needed.
+**Migrations are forward-only** (`apps/api/src/database/database.ts`): there are no down scripts. Rollback is therefore: stop the API; check out the old SHA and set `API_IMAGE` and `WEB_IMAGE` in `.env` to the tags kept in step 3; if `schema_migrations` gained a row during the update, restore the pre-update dump (everything written since is lost); point `SANDBOX_IMAGE` and `OPENSANDBOX_EGRESS_IMAGE` in `.env` at the tags kept in step 2, or rebuild with `pnpm sandbox:build` and `pnpm egress:build`; start the API. If no migration ran, the dump is not needed.
 
 ## 12. Smoke tests after a deployment
 
@@ -255,6 +278,7 @@ On the development machine the steps are (a) to (e) above in that order, with `p
 | 2 | `curl -s -o /dev/null -w '%{http_code}' https://app.example.org/api/chats` without a cookie | `401` |
 | 3 | Sign in as the administrator in a browser | Lands in `/admin`; the session cookie is `Secure`, `HttpOnly`, `SameSite=Strict`, path `/api` |
 | 4 | Plain HTTP on port 80 | Redirect to HTTPS only |
+| 4a | Sign in wrongly from two different networks and compare the sign-in limits | Each network has its own limit. If all visitors share one, Docker is hiding their addresses (it did on Docker Desktop, and may for IPv6 on Linux: then publish no AAAA record) |
 | 5 | Open a chat's preview pane and inspect the frame's address | `https://<40 hex>.preview-example.net/`, not the application's domain and never a port in 40000–40999 |
 | 6 | `curl -s -o /dev/null -w '%{http_code}' https://0000000000000000000000000000000000000000.preview-example.net/` (a capability nobody was issued) | `404` |
 | 7 | Copy a live preview address into a private window of another browser | The page is served. The gateway checks no cookie: the 160-bit name is the credential, for as long as the owner's session and the capability last. Expected behaviour, and a reason never to paste a preview address anywhere (gap 14) |
@@ -272,17 +296,37 @@ On the development machine the steps are (a) to (e) above in that order, with `p
 
 What this runbook could not ground in the repository or could not verify:
 
-1. **Nothing was run on Linux.** Which value of `OPENSANDBOX_PUBLISH_HOST` / `OPENSANDBOX_ENDPOINT_HOST` works there (the README says the `docker0` gateway, the compose default is `127.0.0.1`), and whether a private publish address is reachable from other containers, is unknown.
+1. **This packaging was not run on Linux.** That sandbox ports must be on the `docker0` address there is known (blocker c); that the API, the sandbox server and the sandboxes all work with it in this packaging is not.
 2. **Host publication of port 18080** is stated in the deployment brief; in the repository 18080 appears only as the egress sidecar's control port inside the sandbox's network namespace (integration tests). Confirm with `docker ps` on the server.
-3. **The package mirror's bind address** is fixed to `127.0.0.1` in `docker-compose.yml`; there is no setting to move it to the address Linux sandboxes would need.
-4. **No production packaging**: no Dockerfile, service unit or process supervisor for the API; no production web server; `apps/web/dist` behind a proxy has never been served. The Caddy file, the firewall rules, `pg_dump`/`pg_restore`, the session deletion and every `docker tag` line are untested examples.
-5. **`WEB_ORIGIN` is not in `.env.example`**, and there is no setting for a public preview port: with HTTPS the gateway always issues addresses on 443.
+3. **The package mirror** is published on the same `docker0` address. Whether sandboxes reach it there through a host firewall is untested.
+4. **Hosts and listening addresses are fixed in the API's code** (`127.0.0.1` for both listeners, PostgreSQL, Redis, the object store and the sandbox server). The shared network namespace works around it. Settings for these addresses would allow ordinary, separate networks.
+5. **`WEB_ORIGIN` is not in `.env.example`** (`deploy/compose.yml` sets it), and there is no setting for a public preview port: with HTTPS the gateway always issues addresses on 443.
 6. **No setting for sandbox CPU, memory, process or lifetime limits**, and none that caps the number of live sandboxes. Sizing is an estimate.
-7. **No migration command and no down migrations.** No backup, restore or object-store copy command exists in the repository.
+7. **No migration command and no down migrations.** Backups need a short stop of the API; nothing schedules, encrypts or expires them.
 8. **The object store's access key is fixed** (`incorta`); the rotation in section 10 was rehearsed on a throwaway stack only, without live sandboxes.
-9. **Sign-in under attack**: an owner is locked out for up to 15 minutes only on a browser the account was never used on, while ten or more addresses attack it. Each known browser has its own strict limit. There is no administrator action that clears a sign-in limit.
+9. **Sign-in under attack**: an owner is locked out for up to 15 minutes only on a browser the account was never used on, while ten or more addresses attack it. Each known browser has its own strict limit. An administrator can end a lockout by resetting the password in the control center, or on the server with `dc exec api node scripts/create-admin.ts <e-mail>` for an administrator's own account.
 10. **No scripted provider on a deployed server.** The no-cost checks are a refused turn, the free connection test and the routing dry run; a full turn cannot be shown without a paid request.
 11. **No application-level address restriction**: "private" rests on the sign-in, the absence of registration and whatever source restriction the owner adds at the firewall or proxy.
-12. **Health does not cover the object store or the mirror**, and nothing here monitors, alerts or rotates logs. Docker and OS patching, and SSH hardening, are outside this document.
+12. **Health does not cover the object store or the mirror**, and nothing here monitors or alerts. The logs of this project's containers are capped at 5 files of 10 MB each; those of the sandboxes follow the Docker daemon's own setting. Docker and OS patching, and SSH hardening, are outside this document.
 13. **A provider key in a sandbox's reach over a real proxy and real TLS on Linux** has not been observed; the HTTPS credential tests ran on the development machine with a stand-in provider.
 14. **A preview address is a bearer credential**: the gateway ties it to the owner's session, account and chat on the server, but does not ask the browser for a cookie, so anyone given a live address sees the preview until sign-out or expiry.
+
+## 14. Go / no-go
+
+Every line must be closed, or accepted by the owner in writing, before anything is deployed.
+
+| Gate | State | What closes it |
+|---|---|---|
+| The web app runs under a hosted name | **Closed** | It used to move itself to `localhost`. Fixed in `apps/web/src/lib/app-host.ts`; the rebuilt image was opened in Chromium under another name and stayed there |
+| Server access and address | **Open, owner** | DNS shows the application's name already pointing at an address. Nobody has confirmed that it is the intended server, and the server was never contacted. The owner confirms the address, the access and that nothing else runs there |
+| Separate preview domain | **Open, owner** | A second registrable domain with a wildcard record and certificate. A name under the application's own domain does not count: the API refuses to start with it (checked with the packaged image) |
+| Rehearsal on Linux | **Open, blocks** | This runbook on a disposable VM: sandbox ports and mirror reachable from containers and from nowhere else, a turn, a preview, a reboot |
+| Sandbox server holds the Docker socket | **Open, owner** | Whoever controls that container controls the server. Accept it on a dedicated VM, or do not deploy |
+| Isolation of sandboxes | **Open, owner** | The realistic boundary is a VM used for nothing else, because sandboxes share its kernel. gVisor is not an option with this version: OpenSandbox 1.3.1 refuses a network policy together with it, since gVisor lacks the packet-filter rules the sidecar needs. It names Kata instead, which needs hardware virtualization on the server and was not tested here |
+| Image findings | **Open, owner** | The sandbox server's image, rebuilt from `server/Dockerfile`, went from 19 Critical and 168 High scanner matches to 3 and 78. `incorta-api`: 2 Critical, 60 High, all in the Debian base and none in a package of the application. `incorta-web`: 1 Critical (zlib), 41 High, almost all with a fix published but not yet in the official Caddy image; it faces the internet, so take the newest digest before a release. These two were scanned with a scanner database of 21 December 2026. Decide on what remains in all images (CURRENT_STATE.md) |
+| Infrastructure credentials | **Open** | Those of the development machine were not rotated. The server must generate its own (section 6) and never receive a copy; revoke the provider test key |
+| Backups | **Partly closed** | Scripts exercised locally. Open: a restore on a second machine, a schedule, encryption, a place off the server, and where the master key is kept |
+| Provider spending | **Open, owner** | A hard limit at the provider (blocker e). Both application limits stay at `0` until then |
+| Images match the release | **Open** | The local candidate images were built from a working tree that was still changing. Build all of them again from the released commit, the sidecar included (blocker d) |
+
+**Current verdict: NO-GO.**
