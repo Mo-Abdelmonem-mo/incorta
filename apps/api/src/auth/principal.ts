@@ -18,7 +18,17 @@ export interface Principal {
   userId: string;
   role: 'user' | 'admin';
   email: string;
+  /** Present while the account's password is one an administrator handed out: see `PrincipalGuard`. */
+  mustChangePassword?: true;
 }
+
+/** The identity of an account as it is stored. */
+const principalOf = (account: { id: string; role: Principal['role']; email: string; mustChangePassword: boolean }): Principal => ({
+  userId: account.id,
+  role: account.role,
+  email: account.email,
+  ...(account.mustChangePassword ? { mustChangePassword: true } : {}),
+});
 
 export const SESSION_COOKIE = 'incorta_session';
 /** How long a session lasts. There is no renewal: after this the browser signs in again. */
@@ -133,12 +143,21 @@ export class Sessions {
 
   /**
    * Checks an e-mail address and password. Takes as long for an unknown address as for a wrong
-   * password, and says nothing about which it was. Every attempt is recorded.
+   * password, and says nothing about which it was. Every attempt is recorded; what was typed as
+   * the address only when it names an account, because it can be a password in the wrong field.
    */
   async signIn(email: string, password: string): Promise<IssuedSession | undefined> {
     const address = email.trim().toLowerCase();
-    const { rows } = await this.database.query<{ id: string; role: Principal['role']; passwordHash: string; disabled: boolean }>(
-      'select id, role, password_hash as "passwordHash", disabled_at is not null as disabled from users where email = $1',
+    const { rows } = await this.database.query<{
+      id: string;
+      role: Principal['role'];
+      email: string;
+      passwordHash: string;
+      disabled: boolean;
+      mustChangePassword: boolean;
+    }>(
+      `select id, role, email, password_hash as "passwordHash", disabled_at is not null as disabled,
+              password_change_required as "mustChangePassword" from users where email = $1`,
       [address],
     );
     const [account] = rows;
@@ -149,13 +168,14 @@ export class Sessions {
     const session =
       account === undefined || !matches || account.disabled
         ? undefined
-        : await this.issue({ userId: account.id, role: account.role, email: address }, account.passwordHash, SESSION_HOURS * 60 * 60);
+        : await this.issue(principalOf(account), account.passwordHash, SESSION_HOURS * 60 * 60);
     if (account === undefined || session === undefined) {
       await recordAudit(this.database, {
         actorId: null,
         action: 'sign_in_failed',
-        target: address.slice(0, 200),
-        ...(account?.disabled === true && matches ? { detail: { reason: 'account_disabled' } } : {}),
+        ...(account === undefined
+          ? { detail: { reason: 'unknown_address' } }
+          : { target: account.email, ...(account.disabled && matches ? { detail: { reason: 'account_disabled' } } : {}) }),
       });
       return undefined;
     }
@@ -267,7 +287,8 @@ export class Sessions {
     await this.database.transaction(async (client) => {
       const saved = await client.query<{ id: string }>(
         `insert into users (role, email, password_hash) values ('admin', $1, $2)
-         on conflict (email) do update set password_hash = excluded.password_hash, role = 'admin', disabled_at = null
+         on conflict (email) do update
+           set password_hash = excluded.password_hash, role = 'admin', disabled_at = null, password_change_required = false
          returning id`,
         [address, passwordHash],
       );
@@ -297,7 +318,11 @@ export class Sessions {
     const token = readCookie(request, SESSION_COOKIE) ?? '';
     const changed = await this.database.transaction(async (client) => {
       // Only in place of the password that was checked: an administrator may have set another meanwhile.
-      const saved = await client.query('update users set password_hash = $2 where id = $1 and password_hash = $3', [principal.userId, passwordHash, stored]);
+      const saved = await client.query('update users set password_hash = $2, password_change_required = false where id = $1 and password_hash = $3', [
+        principal.userId,
+        passwordHash,
+        stored,
+      ]);
       if (saved.rowCount !== 1) return false;
       await client.query('delete from auth_sessions where user_id = $1 and token_hash <> $2', [principal.userId, hashToken(token)]);
       await recordAudit(client, { actorId: principal.userId, action: 'password_changed', detail: { signInCountCleared: true } });
@@ -312,37 +337,61 @@ export class Sessions {
     if (token === undefined || token === '') return undefined;
     // The one place a session becomes an identity. An account without an e-mail address (from
     // before sign-in was required) and a disabled account have none, whatever cookie is sent.
-    const { rows } = await this.database.query<{ id: string; role: Principal['role']; email: string }>(
-      `select users.id, users.role, users.email from auth_sessions
+    const { rows } = await this.database.query<Parameters<typeof principalOf>[0]>(
+      `select users.id, users.role, users.email, users.password_change_required as "mustChangePassword" from auth_sessions
        join users on users.id = auth_sessions.user_id
        where auth_sessions.token_hash = $1 and auth_sessions.expires_at > now()
          and users.email is not null and users.disabled_at is null`,
       [hashToken(token)],
     );
     const [row] = rows;
-    return row === undefined ? undefined : { userId: row.id, role: row.role, email: row.email };
+    return row === undefined ? undefined : principalOf(row);
   }
 }
 
 /**
- * Requires a signed-in, enabled account on every route it guards.
+ * Requires a signed-in, enabled account, and nothing more: for the one route with which an
+ * account replaces a password it was handed. Every other route takes `PrincipalGuard`.
  *
  * The cookie is SameSite=Strict; as second checks, a state-changing request must not come from
  * another origin and must not be something an HTML form can send: see `requireOwnRequest`.
  */
 @Injectable()
-export class PrincipalGuard implements CanActivate {
+export class SignedInGuard implements CanActivate {
   constructor(
     @Inject(Sessions) private readonly sessions: Sessions,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    await this.identify(context);
+    return true;
+  }
+
+  protected async identify(context: ExecutionContext): Promise<Principal> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     requireOwnRequest(request, this.config);
     const principal = await this.sessions.resolve(request);
     if (principal === undefined) throw new ApiError(401, 'not_signed_in', 'A session is required.');
     request.principal = principal;
+    return principal;
+  }
+}
+
+/**
+ * Requires a signed-in, enabled account whose password is its owner's own. An administrator
+ * knows the password they hand out, so until it is replaced the account can be used for nothing.
+ *
+ * This is the only place that says so. It holds for streams and uploads, which pass here first,
+ * and for previews: an address for one is given out by a route behind this guard and ends with
+ * the session it was given to, and handing out a password ends every session of the account.
+ */
+@Injectable()
+export class PrincipalGuard extends SignedInGuard {
+  override async canActivate(context: ExecutionContext): Promise<boolean> {
+    if ((await this.identify(context)).mustChangePassword === true) {
+      throw new ApiError(403, 'password_change_required', 'Choose a password of your own first: an administrator knows the one you were given.');
+    }
     return true;
   }
 }

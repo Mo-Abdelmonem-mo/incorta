@@ -142,6 +142,17 @@ export async function startApi(
   };
 }
 
+/**
+ * Every route the running application answers, read from the server itself, so that a route added
+ * later is covered by a test that goes through them all. `value` gives what stands in for each parameter.
+ */
+export function routesOf(api: TestApi, value: (parameter: string) => string): Array<{ method: string; path: string }> {
+  const server = api.app.getHttpAdapter().getInstance() as { router: { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> } };
+  return server.router.stack.flatMap(({ route }) =>
+    route === undefined ? [] : Object.keys(route.methods).map((method) => ({ method: method.toUpperCase(), path: route.path.replace(/^\/api/, '').replace(/:(\w+)/g, (_, name: string) => value(name)) })),
+  );
+}
+
 /** A browser stand-in: keeps the session cookie and speaks JSON. */
 export class TestUser {
   private cookie = '';
@@ -174,7 +185,13 @@ export class TestUser {
     return user;
   }
 
-  /** Signs in to an account that has a password. Returns undefined when the sign-in is refused. */
+  /**
+   * Signs in to an account that has a password. Returns undefined when the sign-in is refused.
+   *
+   * A password an administrator handed out must be replaced before anything else is possible. That
+   * is taken as done here, straight in the test database, so that a test about something else can
+   * use the password it was given. The rule itself has its own tests, which do not sign in this way.
+   */
   static async signInAs(baseUrl: string, email: string, password: string): Promise<TestUser | undefined> {
     const user = new TestUser(baseUrl);
     const response = await fetch(`${baseUrl}/api/session/sign-in`, {
@@ -184,6 +201,16 @@ export class TestUser {
     });
     if (!response.ok) return undefined;
     user.cookie = (response.headers.getSetCookie()[0] ?? '').split(';')[0] ?? '';
+    const { userId, mustChangePassword } = (await response.json()) as { userId: string; mustChangePassword?: true };
+    if (mustChangePassword === true) {
+      const client = new pg.Client({ connectionString: testConfig().databaseUrl });
+      await client.connect();
+      try {
+        await client.query('update users set password_change_required = false where id = $1', [userId]);
+      } finally {
+        await client.end();
+      }
+    }
     return user;
   }
 

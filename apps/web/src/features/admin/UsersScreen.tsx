@@ -54,14 +54,14 @@ const ACTIONS: Readonly<Record<Action['kind'], { title: (email: string) => strin
   },
   reset: {
     title: (email) => `Reset the password of ${email}?`,
-    text: 'A new password is made and shown to you once. The old one stops working and the account is signed out everywhere.',
+    text: 'A new password is made and shown to you once, and its owner must replace it when they sign in. The old one stops working, the account is signed out everywhere and a turn it is running is stopped.',
     confirm: 'Reset password',
     busy: 'Resetting...',
     destructive: true,
   },
   revoke: {
     title: (email) => `Sign ${email} out everywhere?`,
-    text: 'Every browser signed in to the account must sign in again. The password stays the same, and a turn that is already running finishes.',
+    text: 'Every browser signed in to the account must sign in again. The password stays the same, and a turn that is already running is stopped.',
     confirm: 'Sign out everywhere',
     busy: 'Signing out...',
     destructive: false,
@@ -182,8 +182,8 @@ function IssuedPassword({ issued, onDismiss }: { issued: Issued; onDismiss: () =
         {issued.reason === 'created' ? `Account created for ${issued.email}` : `New password for ${issued.email}`}
       </h2>
       <p className="mt-0.5 max-w-3xl text-muted-foreground text-sm">
-        This password is shown once and is not stored in a readable form. Give it to its owner through a channel you trust; they can replace
-        it from the account menu in the workspace.
+        This password is shown once and is not stored in a readable form. Give it to its owner through a channel you trust; they must
+        replace it when they sign in, before they can do anything else.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <code className="min-w-0 break-all rounded-lg border bg-background px-3 py-2 font-mono text-foreground text-sm" data-slot="issued-password">

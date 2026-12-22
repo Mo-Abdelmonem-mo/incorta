@@ -32,6 +32,8 @@ export interface Principal {
   userId: string;
   role: 'user' | 'admin';
   email: string;
+  /** Present while the account must replace a password an administrator handed out. The API refuses everything else until then. */
+  mustChangePassword?: true;
 }
 
 const sessionListeners = new Set<() => void>();

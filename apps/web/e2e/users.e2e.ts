@@ -3,6 +3,7 @@ import {
   ADMIN_EMAIL,
   composer,
   conversation,
+  expectFitsNarrowScreen,
   expectNoAccessibilityViolations,
   fillSignIn,
   newAdminContext,
@@ -21,6 +22,14 @@ import {
 test.describe.configure({ mode: 'serial' });
 
 const signInHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Sign in' });
+const choosePasswordHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Choose your password' });
+/** Fills the page that a handed-out password leads to, and submits it. */
+async function replaceIssuedPassword(page: Page, issued: string, chosen: string): Promise<void> {
+  await page.getByLabel('Password you were given').fill(issued);
+  await page.getByLabel('New password', { exact: true }).fill(chosen);
+  await page.getByLabel('Repeat the new password').fill(chosen);
+  await page.getByRole('button', { name: 'Change password' }).click();
+}
 const issuedPassword = async (page: Page): Promise<string> => (await page.locator('[data-slot=issued-password]').innerText()).trim();
 /** Chooses an action from the row's menu and confirms the dialog that explains what it does. */
 async function act(admin: Page, email: string, item: string, confirm: string): Promise<void> {
@@ -73,17 +82,28 @@ test('an administrator creates a user, who signs in, changes the password, and i
     // The user signs in at the front door and lands in the workspace, without the control center.
     await user.goto('/');
     await fillSignIn(user, email, firstPassword);
+    // An administrator knows that password, so nothing opens before it is replaced: not by a reload either.
+    await expect(choosePasswordHeading(user)).toBeVisible();
+    await user.reload();
+    await expect(choosePasswordHeading(user)).toBeVisible();
+    await expect(composer(user)).toHaveCount(0);
+    expect((await user.request.get('/api/chats')).status()).toBe(403);
+    await expectFitsNarrowScreen(user);
+    await replaceIssuedPassword(user, firstPassword, firstPassword);
+    await expect(user.getByRole('alert')).toHaveText('The new password must differ from the current one.');
+    const own = 'the first password nora chose';
+    await replaceIssuedPassword(user, firstPassword, own);
     await expect(composer(user)).toBeVisible();
     await expect(user.getByRole('link', { name: 'Control Center' })).toHaveCount(0);
     await expectNoAccessibilityViolations(user);
 
-    // They replace the password they were handed. Mistakes are named; the dialog works from the keyboard.
+    // They can change it again at any time. Mistakes are named; the dialog works from the keyboard.
     const chosen = 'a password nora chose herself';
     await user.getByRole('button', { name: `Account: ${email}` }).click();
     await user.getByRole('menuitem', { name: 'Change password' }).click();
     const dialog = user.getByRole('dialog', { name: 'Change password' });
     await expect(dialog.getByLabel('Current password')).toBeFocused();
-    await dialog.getByLabel('Current password').fill(firstPassword);
+    await dialog.getByLabel('Current password').fill(own);
     await dialog.getByLabel('New password', { exact: true }).fill('short');
     await dialog.getByLabel('Repeat the new password').fill('short');
     await dialog.getByRole('button', { name: 'Change password' }).click();
@@ -134,6 +154,8 @@ test('an administrator creates a user, who signs in, changes the password, and i
     await fillSignIn(user, email, chosen);
     await expect(user.getByRole('alert')).toHaveText('The e-mail address or password is not right.');
     await fillSignIn(user, email, resetPassword);
+    const last = 'the password nora chose after the reset';
+    await replaceIssuedPassword(user, resetPassword, last);
     await expect(composer(user)).toBeVisible();
 
     // Signing out from the account menu ends it.
@@ -148,7 +170,7 @@ test('an administrator creates a user, who signs in, changes the password, and i
     for (const action of ['user_created', 'user_sessions_revoked', 'user_disabled', 'user_enabled', 'user_password_reset', 'password_changed']) {
       await expect(audit.getByRole('row', { name: new RegExp(action) }).first()).toBeVisible();
     }
-    for (const secret of [firstPassword, chosen, resetPassword]) await expect(audit).not.toContainText(secret);
+    for (const secret of [firstPassword, own, chosen, resetPassword, last]) await expect(audit).not.toContainText(secret);
   } finally {
     await userContext.close();
   }

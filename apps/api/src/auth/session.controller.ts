@@ -13,10 +13,10 @@ import {
   type IssuedDevice,
   type IssuedSession,
   type Principal,
-  PrincipalGuard,
   requireOwnRequest,
   SESSION_COOKIE,
   Sessions,
+  SignedInGuard,
 } from './principal.js';
 
 const signInSchema = z.object({ email: z.string().min(3).max(200), password: z.string().min(1).max(1000) });
@@ -142,11 +142,12 @@ export class SessionController implements OnModuleInit {
   /**
    * Changes the caller's own password. Their other sessions end; this one continues. Every
    * browser the account was known on is forgotten; this one, which just gave the right
-   * password, is made known again.
+   * password, is made known again. The one thing, besides signing out, that an account can do
+   * with a password it was handed; the same password again would leave it known to others.
    */
   @Put('password')
   @HttpCode(204)
-  @UseGuards(PrincipalGuard)
+  @UseGuards(SignedInGuard)
   async changePassword(
     @Req() request: Request,
     @CurrentPrincipal() principal: Principal,
@@ -154,6 +155,9 @@ export class SessionController implements OnModuleInit {
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
     const { currentPassword, newPassword } = parseInput(passwordSchema, body);
+    if (currentPassword.normalize('NFKC') === newPassword.normalize('NFKC')) {
+      throw new ApiError(422, 'password_unchanged', 'The new password must differ from the current one.');
+    }
     this.limiter.take(`password:${principal.userId}`, this.config.rateLimits.signInsPerQuarterHour, QUARTER_HOUR);
     if (!(await this.sessions.changePassword(request, principal, currentPassword, newPassword))) {
       throw new ApiError(403, 'password_not_right', 'The current password is not right.');

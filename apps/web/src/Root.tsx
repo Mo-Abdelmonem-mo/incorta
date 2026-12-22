@@ -5,6 +5,7 @@ import { ErrorState } from '@/components/state-views';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AdminApp } from '@/features/admin/AdminApp';
+import { ChoosePasswordPage } from '@/features/auth/ChoosePasswordPage';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { adminPath, chatPath, navigateTo, useRoute } from '@/lib/router';
 import { useResource } from '@/lib/use-resource';
@@ -67,6 +68,17 @@ export function Root() {
     return <ErrorState className="bg-background" message={describeError(session.error)} onRetry={session.reload} title="The app could not start" />;
   }
   if (principal === null) return <LoginPage notice={notice} onSignedIn={signedIn} />;
+  if (principal.mustChangePassword === true) {
+    return (
+      <ChoosePasswordPage
+        onChanged={() => {
+          signedIn({ userId: principal.userId, role: principal.role, email: principal.email });
+        }}
+        onSignedOut={signedOut}
+        principal={principal}
+      />
+    );
+  }
   return (
     <TooltipProvider>
       {route.kind === 'admin' && principal.role === 'admin' ? (

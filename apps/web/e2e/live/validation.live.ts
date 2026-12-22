@@ -6,7 +6,7 @@ import type { CatalogView, ChatUsage, ChatUsagePage, LimitsView, Overview, Provi
 import type { ProvidersView } from '../../src/api/providers';
 import type { OpenChat, TurnUsage, WorkspaceFile } from '../../src/api/types';
 import { formatDuration, formatUsd } from '../../src/lib/format';
-import { ADMIN_EMAIL, ADMIN_PASSWORD, ASK, BUILD, composer, conversation, deleteAllChats, DOWN, openAdminScreen, REPLY, sidebarChats, SLOW, usageLine } from '../support';
+import { ADMIN_EMAIL, ADMIN_PASSWORD, ASK, BUILD, composer, conversation, deleteAllChats, DOWN, openAdminScreen, REPLY, sidebarChats, signInWithIssuedPassword, SLOW, usageLine } from '../support';
 import { clean, describeFailure, evidenceShot, type Figures, NO_FIGURES, openRecord, parseUsageLine, type ScenarioResult, type Status, type TurnEvidence } from './evidence';
 import {
   CLAUDE_CODE_HAIKU,
@@ -1576,7 +1576,7 @@ test('walks through the workspace and the control center, and records what each 
 
   /**
    * Signs the page in as a regular user made for this run. The administrator creates the
-   * account, as for any user; the password is used once here and is not recorded.
+   * account, as for any user; the password is used once here, replaced, and not recorded.
    */
   const becomeUser = async (target: Page): Promise<void> => {
     const email = `validation-${crypto.randomUUID().slice(0, 8)}@example.test`;
@@ -1585,7 +1585,7 @@ test('walks through the workspace and the control center, and records what each 
     const { id, password } = (await created.json()) as { id: string; password: string };
     // An account cannot be deleted, so it is left without a way in.
     undo.push({ what: 'an account made for this run (validation-...@example.test) may be left enabled (Users)', scope: 'run', put: () => change(adminPage(), 'put', `/api/admin/users/${id}/status`, { enabled: false }) });
-    expect((await target.request.post('/api/session/sign-in', { data: { email, password } })).status(), 'the user signs in').toBe(200);
+    await signInWithIssuedPassword(target, email, password);
   };
 
   /** What only the dry run does to the test server before it looks at it: nothing here is ever done to the operator's application. */

@@ -92,7 +92,10 @@ export class UsersService {
     };
   }
 
-  /** Creates a regular user. The password is made here and returned once; it is never stored or logged. */
+  /**
+   * Creates a regular user. The password is made here and returned once; it is never stored or
+   * logged. Its owner must replace it at the first sign-in, as after a reset.
+   */
   async create(actor: Principal, email: string): Promise<{ id: string; email: string; password: string }> {
     const address = email.trim().toLowerCase();
     const password = newPassword();
@@ -100,7 +103,7 @@ export class UsersService {
     try {
       return await this.database.transaction(async (client) => {
         const saved = await client.query<{ id: string }>(
-          `insert into users (role, email, password_hash) values ('user', $1, $2) returning id`,
+          `insert into users (role, email, password_hash, password_change_required) values ('user', $1, $2, true) returning id`,
           [address, passwordHash],
         );
         const id = saved.rows[0]?.id;
@@ -136,7 +139,7 @@ export class UsersService {
     const password = newPassword();
     const passwordHash = await hashPassword(password);
     await this.database.transaction(async (client) => {
-      await client.query('update users set password_hash = $2 where id = $1', [userId, passwordHash]);
+      await client.query('update users set password_hash = $2, password_change_required = true where id = $1', [userId, passwordHash]);
       await client.query('delete from auth_sessions where user_id = $1', [userId]);
       await recordAudit(client, { actorId: actor.userId, action: 'user_password_reset', target: account.email, detail: { signInCountCleared: true } });
     });

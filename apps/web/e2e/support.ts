@@ -89,7 +89,7 @@ export async function deleteAllChats(page: Page): Promise<void> {
 /**
  * Gives the page's browser a session as a regular user made for this test, the way a person
  * gets one: the administrator creates the account, and the user signs in with the password
- * that was shown once. Done through the API, so a test starts in the workspace; the sign-in
+ * that was shown once and replaces it, which the API demands before anything else. Done through the API, so a test starts in the workspace; the sign-in
  * page itself has its own tests.
  */
 export async function signInAsNewUser(page: Page): Promise<{ email: string; password: string }> {
@@ -98,9 +98,16 @@ export async function signInAsNewUser(page: Page): Promise<{ email: string; pass
   expect(asAdmin.status()).toBe(200);
   const created = await page.request.post('/api/admin/users', { data: { email } });
   expect(created.status()).toBe(201);
-  const { password } = (await created.json()) as { password: string };
-  expect((await page.request.post('/api/session/sign-in', { data: { email, password } })).status()).toBe(200);
-  return { email, password };
+  const issued = ((await created.json()) as { password: string }).password;
+  return { email, password: await signInWithIssuedPassword(page, email, issued) };
+}
+
+/** Signs in with a password an administrator handed out and replaces it, through the API. Returns the new one. */
+export async function signInWithIssuedPassword(page: Page, email: string, issued: string): Promise<string> {
+  expect((await page.request.post('/api/session/sign-in', { data: { email, password: issued } })).status()).toBe(200);
+  const password = `canary-${crypto.randomUUID()}`;
+  expect((await page.request.put('/api/session/password', { data: { currentPassword: issued, newPassword: password } })).status()).toBe(204);
+  return password;
 }
 
 /** Fills the sign-in page, which must be showing, and submits it. */
