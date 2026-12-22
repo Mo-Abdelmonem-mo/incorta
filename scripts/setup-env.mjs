@@ -12,7 +12,7 @@ const envPath = fileURLToPath(new URL('.env', root));
 const PLACEHOLDER = 'GENERATE_ME';
 const DETECT = 'DETECT_ME';
 // Any small image that is already pinned for the stack and has `getent`.
-const PROBE_IMAGE = 'postgres:18.1-alpine@sha256:aa6eb304ddb6dd26df23d05db4e5cb05af8951cda3e0dc57731b771e0ef4ab29';
+const PROBE_IMAGE = 'postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5';
 
 /** The IPv4 address containers on the default bridge use to reach this host. Empty when Docker cannot tell. */
 function hostAddressSeenFromContainers() {
