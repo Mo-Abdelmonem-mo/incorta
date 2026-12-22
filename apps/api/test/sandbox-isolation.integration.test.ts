@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PREVIEW_PORT } from '../src/sandbox/opensandbox.service.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
@@ -106,9 +107,11 @@ describe('sandbox isolation', () => {
     // Control: a container without an egress policy reaches the OpenSandbox API, PostgreSQL, Redis and the object store.
     const hostIp = await runUnrestricted("getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}'");
     expect(hostIp).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
-    // Not on native Linux: there a port published on loopback is out of reach of every container.
+    // Not on native Linux: there a port published on loopback is out of reach of every container. In an account with a
+    // Docker of its own (rootless) that account's containers do reach it.
+    const rootless = execFileSync('docker', ['info', '--format', '{{.SecurityOptions}}'], { encoding: 'utf8' }).includes('name=rootless');
     const control = (await runUnrestricted(tcpProbeCommand(hostIp, HOST_SERVICE_PORTS))).split('\n').map((line) => line.split(' ').slice(0, 2).join(' '));
-    expect(control).toEqual(HOST_SERVICE_PORTS.map((port) => `${port} ${process.platform === 'linux' ? 'CLOSED' : 'OPEN'}`));
+    expect(control).toEqual(HOST_SERVICE_PORTS.map((port) => `${port} ${process.platform === 'linux' && !rootless ? 'CLOSED' : 'OPEN'}`));
 
     // The same address and ports from inside a sandbox, by IP so that DNS blocking plays no part.
     const fromSandbox = (await sh(first, tcpProbeCommand(hostIp, HOST_SERVICE_PORTS))).split('\n');

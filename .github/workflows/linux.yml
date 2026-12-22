@@ -7,6 +7,10 @@ jobs:
   sandboxes:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,4 +39,7 @@ jobs:
       - run: pnpm infra:up
       - run: pnpm --filter @incorta/api test:integration command-output preview-hmr sandbox-access sandbox-contract sandbox-isolation workspace.integration package-mirror
       - if: failure()
-        run: docker compose ps && docker compose logs --tail 60 opensandbox registry docker-guard
+        run: |
+          docker compose logs --no-log-prefix docker-guard | tail -30
+          docker compose logs --no-log-prefix opensandbox | grep -vE "duration=|uvicorn.access" | cut -c1-900 | tail -80
+          journalctl --user -u docker --no-pager | grep -E "level=error|already in use|bind" | grep -v "restoring thread" | cut -c1-600 | tail -20
