@@ -326,9 +326,11 @@ describe('Docker guard: what reaches Docker', () => {
   });
 
   it('pulls only an image pinned by digest', async () => {
-    expect((await call('POST', `/v1.52/images/create?fromImage=vendor/execd:1&tag=${DIGEST}`)).status).toBe(200);
+    // As the server's client library asks: it leaves the tag out of the name when there is a digest.
+    expect((await call('POST', `/v1.52/images/create?tag=${encodeURIComponent(DIGEST)}&fromImage=vendor%2Fexecd&platform=linux%2Famd64`)).status).toBe(200);
     expect(acted()).toHaveLength(1);
-    for (const query of ['fromImage=egress&tag=local', 'fromImage=alpine&tag=latest', 'fromSrc=http://x/y.tar', `fromImage=vendor/other&tag=${DIGEST}`]) {
+    expect(acted()[0]).toContain(`fromImage=vendor%2Fexecd&tag=${encodeURIComponent(DIGEST)}`);
+    for (const query of ['fromImage=egress&tag=local', 'fromImage=alpine&tag=latest', 'fromSrc=http://x/y.tar', `fromImage=vendor/other&tag=${DIGEST}`, `fromImage=vendor/execd&tag=sha256:${'0'.repeat(64)}`, 'fromImage=vendor/execd&tag=1', 'fromImage=vendor/execd']) {
       expect((await call('POST', `/v1.52/images/create?${query}`)).status, query).toBe(403);
     }
     expect(acted()).toHaveLength(1);

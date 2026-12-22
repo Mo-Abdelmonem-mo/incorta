@@ -286,11 +286,14 @@ export function createDockerGuard({ dockerSocket, log = () => undefined, ...opti
     if (call === 'POST /images/create') {
       // Only an image pinned by digest can be fetched. The images built here exist or are an error:
       // their names belong to nobody on the public registry.
-      const wanted = `${query.get('fromImage') ?? ''}${/^sha256:/.test(query.get('tag') ?? '') ? '@' : ':'}${query.get('tag') ?? ''}`;
-      const image = everyImage.find((known) => known.includes('@sha256:') && (known === wanted || known === query.get('fromImage')));
+      // Client libraries leave the tag out of the name when there is a digest, so it is not compared.
+      const image = everyImage.find((known) => {
+        const [name, digest] = known.split('@');
+        return digest !== undefined && query.get('tag') === digest && query.get('fromImage') === name.replace(/:[^:/]+$/, '');
+      });
       if (image === undefined) refuse('the image may not be pulled');
       await requireNoBody(req);
-      return relay(res, docker('POST', `${version}${path}`, { query: { fromImage: image } }));
+      return relay(res, docker('POST', `${version}${path}`, { query: { fromImage: query.get('fromImage'), tag: query.get('tag') } }));
     }
 
     const image = /^\/images\/(.+)\/json$/.exec(path);
