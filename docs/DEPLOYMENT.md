@@ -1,15 +1,29 @@
 # Deployment runbook: one private Linux server
 
-**Status: not deployed; the current verdict is no-go.** The production packaging in `deploy/` was built and exercised locally with
-Docker Desktop, synthetic secrets and a stand-in for the sandbox server. A
-[rehearsal](../deploy/test/rehearsal.sh) then ran it whole on a throwaway Ubuntu 24.04 machine, with the real sandbox
-server. It has not been run on a server. [Section 12](#12-open-blockers) lists what must be closed first.
+**Status: one private demonstration has run since 22 December 2026; it is not ready for more than that.** The production
+packaging in `deploy/` was built and exercised locally with Docker Desktop, synthetic secrets and a stand-in for the
+sandbox server. A [rehearsal](../deploy/test/rehearsal.sh) then ran it whole on a throwaway Ubuntu 24.04 machine, with the
+real sandbox server. [Section 12](#12-open-points) lists what is still open.
+
+**The demonstration** runs on one Linux server that also serves other things, in an account with a Docker of its own
+(rootless), behind the server's web server and a second password. That is less than the dedicated machine that
+[section 2](#2-prerequisites) asks for: the kernel is shared, and the operator chose it for a demonstration only. Checked
+there by hand, on public HTTPS with publicly issued certificates and real providers:
+
+- Claude Code built a page with an imported skill, which the turn's record names as used; preview and files were shown.
+- A follow-up changed the page, and its answer was there after the page was loaded again. Codex then worked on the same files.
+- The unused sandbox was saved and stopped; the next message brought the files back.
+- Two updates in place, each after a backup, kept the accounts, keys and limits.
+- No provider key was readable in the settings, database, logs, web files or sandboxes, and no port of the
+  application was open to the outside; everything passes through the web server.
+
+Not checked there: load, a reboot, and restoring one of its backups.
 
 The target is a **private demonstration** on one server, for the operator and a few named reviewers: every
-page behind sign-in, no registration, and only chosen addresses, a VPN or an SSH tunnel can connect at all.
+page behind sign-in, no registration, and only chosen addresses, a VPN, an SSH tunnel or a second password let anyone in.
 It is not designed or load-tested as a public service.
 
-| Checked | Not checked |
+| Checked before it | Not checked before it |
 |---|---|
 | Both images build and run as non-root users; no `.env`, private key or project source map in any layer | A reboot, and Docker's firewall rules seen from another machine |
 | The Compose files resolve, and a missing required value stops them; the only public ports are the proxy's two | A turn behind this packaging |
@@ -407,13 +421,13 @@ dc up -d --wait --no-build
 Undo changes made to `.env` for the upgrade as well. Migrations only go forward: if the upgrade ran one, restore the
 backup before the last command (section 8), which loses everything written since.
 
-## 12. Open blockers
+## 12. Open points
 
-Close each one, or accept it explicitly, before a deployment.
+Close each one, or accept it explicitly, before a deployment for more than a demonstration.
 
-| Blocker | What closes it |
+| Open | What closes it |
 |---|---|
-| **The Linux rehearsal is not complete** | `deploy/test/rehearsal.sh` passed on a throwaway machine. Still open on a disposable VM: a turn, a preview, a scan from outside, a reboot |
+| **The Linux rehearsal is not complete** | `deploy/test/rehearsal.sh` passed on a throwaway machine. A turn and a preview were then checked on the server of the demonstration. Still open: a reboot |
 | **Server, access and preview domain** | A confirmed dedicated VM, the list of addresses or another way in, and both names with their certificates |
 | **The server's Docker access** | The sandbox server reaches Docker only through `docker-guard`. Control of it is still control of every sandbox, and the guard holds the socket ([risk 1](SECURITY.md#open-risks)). Accept that on a dedicated VM, or do not deploy |
 | **Sandbox ports are published on the host** (40000-40999) | The `docker0` address, the firewall and the outside scan. The command and preview ports also demand a per-sandbox secret. This is mitigation on a single-tenant host, not isolation |

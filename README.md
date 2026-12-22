@@ -92,7 +92,8 @@ it.
 
 **Assignment coverage.** All 13 must-haves work, agent questions with all three agents. Stretch goals done: keys
 outside the sandbox, idle stop and resume, tokens and cost, active time, more agents and models, operations
-view. Partly done: fast first reply (not in every case) and the cloud-ready document (not tried on a server).
+view. Partly done: fast first reply (not in every case) and the cloud-ready document (tried on one Linux server,
+not on AWS or GCP).
 
 Every pair in this table has completed a turn with its real provider. Each requirement of the assignment,
 with its evidence and gaps, is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
@@ -212,7 +213,8 @@ all figures: [docs/VALIDATION.md](docs/VALIDATION.md#performance).
 - There is no self-service registration or password reset, e-mail, single sign-on or second factor.
 - Tested in Chromium on Windows with Docker Desktop and on a native Linux runner. macOS, Firefox and
   Safari were not tested; Safari does not resolve the local preview addresses.
-- Nothing has been deployed, and the running application has had no dynamic security scan.
+- One private demonstration runs on a Linux server, on public HTTPS behind a second password. It was tried with a few turns
+  only, never under load ([what was checked](docs/DEPLOYMENT.md)). The running application has had no dynamic security scan.
 
 Security findings that remain open, with the image scan results, are in
 [docs/SECURITY.md](docs/SECURITY.md#open-risks).

@@ -50,8 +50,8 @@ skill files, saved workspaces and the browser.
     security updates arrive only when a pin is moved.
 
 **Cut.** More than one API process; self-service accounts; providers beyond Anthropic and OpenAI;
-starting an agent before the first message; an executed deployment (the
-[runbook](docs/DEPLOYMENT.md) was rehearsed on a throwaway machine only).
+starting an agent before the first message; a deployment for more than a
+[private demonstration](docs/DEPLOYMENT.md) on one server.
 
 **With another week.** The sandbox server on a machine of its own; running turns and rate limits in Redis, so
-that the API can scale out; real sandboxes in CI on every push; a dynamic security scan; a deployment.
+that the API can scale out; real sandboxes in CI on every push; a dynamic security scan.

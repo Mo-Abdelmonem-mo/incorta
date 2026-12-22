@@ -16,15 +16,15 @@ Scripted provider. Windows 11 with Docker Desktop, unless stated otherwise.
 |---|---|---|
 | Lint, type checks, builds | `pnpm lint`, `pnpm typecheck`, `pnpm build` | Clean |
 | Web unit | `pnpm test` | 209 passed |
-| API unit | `pnpm test` | 410 passed, 1 skipped: this Windows host may not create a symbolic link |
+| API unit | `pnpm test` | 413 passed, on Linux in CI. On this Windows host one is skipped: it may not create a symbolic link |
 | Backend: API, PostgreSQL, Redis, scripted agent | `pnpm test:backend` | 246 passed |
 | Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 186 passed. Three of them first failed on an answer that the restored agent session had changed; the expectation was corrected and their two files passed again |
 | Credential injection over HTTPS | `pnpm test:tls` | 13 passed |
-| Browser: Chromium, with accessibility checks | `pnpm test:browser` | 34 passed |
+| Browser: Chromium, with accessibility checks | `pnpm test:browser` | 34 passed. Three tests written afterwards passed on their own here, and with the others on Linux |
 | Preview attack over HTTPS, one domain, Chromium | `pnpm test:https` | 3 passed |
 | Deployed proxy: password, cookies, streaming, WebSockets | `pnpm test:proxy` | 5 passed |
 | Dependency audit | `pnpm audit` | No known vulnerabilities |
-| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 185 passed, 1 skipped: the skill package is not in this repository; TLS 13 passed; proxy 5 passed; deployment rehearsal passed, with the server's Docker and rootless; browser 34 passed |
+| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 185 passed, 1 skipped: the skill package is not in this repository; TLS 13 passed; proxy 5 passed; deployment rehearsal passed, with the server's Docker and rootless; browser 37 passed ([run](https://github.com/Mo-Abdelmonem-mo/incorta/actions/runs/51142052193)) |
 
 The backend, integration and TLS tests are in [apps/api/test](../apps/api/test), the browser tests in
 [apps/web/e2e](../apps/web/e2e).
@@ -263,12 +263,13 @@ Each sidecar adds about 82 MiB. A waiting sandbox uses about 6 MiB, plus its sid
 - **With a real provider:** an outage and the fallback after it; whether a provider's own spending limit really
   blocks.
 - **Billing:** no invoice was seen; only usage totals were compared.
-- **Platforms:** macOS, and a Linux desktop or server other than the GitHub runner.
+- **Platforms:** macOS and a Linux desktop. On a Linux server, only the few turns of the
+  [private demonstration](DEPLOYMENT.md).
 - **Browsers:** Firefox, Safari, a screen reader, 200 % zoom. The suites use only Playwright's Chromium.
 - **Scale:** more than one API process, a workspace near the 256 MB limit, any load beyond a few turns at
   once.
 - **A restore without a waiting sandbox** was not timed; it adds the creation of a sandbox.
-- **Security:** no dynamic scan of the running application. No deployment.
+- **Security:** no dynamic scan of the running application.
 - **Skill scripts:** the test that runs the imported package's own script is skipped where that package is
   not present, CI included.
 - **`pnpm admin:create`** typed by a person at a terminal.

@@ -70,7 +70,7 @@ Where each requirement of the assignment is implemented, the strongest evidence,
 | S5 | "Worked for 1m 12s" active time | `api/turns/turns.service.ts`, `web/lib/format.ts` | `acceptance-active-time.integration.test.ts` "records a measured wait as waiting, leaves it out of the active time, and does not run the deadline during it" | [Core][core], [Full][full] | Shown as "Worked for 1m 12s", "Stopped after ..." or "Failed after ...". Waiting for the user is not counted, and is named in the breakdown | Met |
 | S6 | More agents and models | `api/agents/catalog.ts` | `agent-turn.integration.test.ts` "runs a turn end to end with only its own provider credential" (OpenCode); `codex.integration.test.ts` "runs a turn end to end, with the credential added outside the sandbox, and continues the session on a follow-up" | As M3 | As M3 | Met |
 | S7 | Operations view | `api/admin/`, `web/features/admin/OverviewScreen.tsx` | `admin.backend.test.ts` "reports usage, the three money figures and latency without any message content"; `acceptance-admin-sandbox.integration.test.ts` "stops a sandbox: saved first, checked, then both containers removed, and the owner continues with the files" | [Core][core], [Full][full]: model off and on, emergency stop | Running turns and rate limits are in one API process's memory | Met |
-| S8 | Cloud-ready document | [DEPLOYMENT.md](DEPLOYMENT.md), `deploy/` | [rehearsal.sh](../deploy/test/rehearsal.sh) on a throwaway Linux machine; secret rotation tried on a local stack only | None | **Nothing was deployed.** The runbook covers one Linux VM and lists open blockers. Its notes on AWS, GCP and more than one API process are a design, not a tested setup | Partly met |
+| S8 | Cloud-ready document | [DEPLOYMENT.md](DEPLOYMENT.md), `deploy/` | [rehearsal.sh](../deploy/test/rehearsal.sh) on a throwaway Linux machine; secret rotation tried on a local stack only | A private demonstration on one Linux server: turns, preview, restore after an idle stop ([what was checked](DEPLOYMENT.md)) | The runbook covers one Linux server and lists what is still open. Its notes on AWS, GCP and more than one API process are a design, not a tested setup | Partly met |
 
 ## 3. Hand-in
 
@@ -132,9 +132,9 @@ Versions are those pinned in the manifests; no test asserts one.
 ## Not shown
 
 - **Live:** a provider refusal or outage, with the retries, fallback and breaker that follow; answer size and profiles.
-- **Platforms:** macOS, a person's own Linux machine or a Linux server (Linux was a hosted runner), any browser but Chromium, a screen reader.
+- **Platforms:** macOS, a person's own Linux machine, any browser but Chromium, a screen reader. The suites ran on Windows and on a hosted Linux runner; the Linux server of the demonstration had a few turns by hand.
 - **Targets:** first token under 2 s on a first turn with OpenCode, or without a waiting sandbox.
-- **Operations:** a deployment, a machine restart, a dynamic security scan of the running application.
+- **Operations:** a deployment under load, a machine restart, a dynamic security scan of the running application.
 - **Billing:** cost per turn against an invoice.
 - **Skipped test:** one symbolic-link case of the skill reader, on Windows only.
 - **Sample size:** most live cells rest on one or two runs.
