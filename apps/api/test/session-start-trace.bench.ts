@@ -1,104 +1,81 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
-import type { OpenSandboxService } from '../src/sandbox/opensandbox.service.js';
-import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
-import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf } from './support/backend.js';
-import { NO_POOL, sandboxes } from './support/sandbox.js';
-import { REPLY, ScriptedProvider, STAND_INS } from './support/scripted-provider.js';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { AGENTS, benchApplication, POOL_SIZE, type Sample, writeRecord } from './support/bench.js';
+import { ScriptedProvider } from './support/scripted-provider.js';
 
 /**
- * What the harness asks of the sandbox while it starts an agent, call by call, with times.
- * It answers one question: where do the seconds between "sandbox ready" and "first output" go?
- * Scripted provider; nothing here is a measurement of a model.
+ * What the harness asks of the sandbox while it starts an agent, call by call, with times, and
+ * when the agent's requests reach the model provider. It answers one question: where do the
+ * seconds between "sandbox ready" and "first output" go, and how much of them comes before the
+ * model is asked anything? Scripted provider; nothing here is a measurement of a model.
+ *
+ * One run of each, so these are a picture of the order of things and not a distribution: the
+ * figures to quote are the medians of `latency.bench.ts`.
  */
-const TRACED = [
-  'readTextFile', 'readBinaryFile', 'writeFile', 'writeTextFile', 'writeBinaryFile', 'stat', 'listDirectory',
-  'run', 'spawn', 'getPortEndpoint', 'addRequestTransformations', 'revokeCredentials',
-] as const;
-
-interface Call {
+interface Line {
   atMs: number;
-  tookMs: number;
-  call: string;
-  detail: string;
+  tookMs?: number;
+  what: string;
+}
+
+/** A session token or a hash in a command line says nothing here and does not belong in a record. */
+const shown = (text: string): string => text.replace(/[A-Za-z0-9+/_=-]{24,}/g, '<...>');
+
+/** Everything known about one turn on one clock: milliseconds after its request was sent. */
+function timeline(sample: Sample): Line[] {
+  return [
+    ...sample.calls.map((call) => ({ atMs: Math.round(call.startMs), tookMs: Math.round(call.tookMs), what: `${call.call} ${shown(call.detail)}`.trim() })),
+    ...(sample.providerRequests ?? []).map(({ atMs, path, model, messages, maxTokens, tools }) => ({
+      atMs,
+      what: `PROVIDER received ${path}: model ${model ?? '-'}, ${messages} message(s), ${tools} tool(s), at most ${maxTokens ?? '-'} tokens out`,
+    })),
+    // The server counts from the start of the turn's work, which is when the response headers are sent, give or take a few milliseconds.
+    ...Object.entries(sample.phases).map(([phase, atMs]) => ({ atMs: sample.headersMs + atMs, what: `MARK ${phase}` })),
+    { atMs: sample.firstTextMs, what: 'FIRST TEXT reaches the client' },
+    { atMs: sample.totalMs, what: 'END of the response' },
+  ].sort((a, b) => a.atMs - b.atMs);
 }
 
 describe('what starting an agent costs, call by call', () => {
-  const config = testConfig({ ANTHROPIC_API_KEY: `canary-trace-${crypto.randomUUID()}` });
   const provider = new ScriptedProvider();
-  let api: TestApi;
-  let calls: Call[] = [];
-  let origin = 0;
-
-  const traced = (session: OpenSandboxSession): OpenSandboxSession => {
-    const target = session as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-    for (const name of TRACED) {
-      const original = target[name];
-      if (original === undefined) continue;
-      target[name] = async (...args: unknown[]) => {
-        const began = performance.now();
-        const first = (args[0] ?? {}) as { command?: string; path?: string; port?: number };
-        const detail = String(first.command ?? first.path ?? first.port ?? '').replace(/\s+/g, ' ').slice(0, 110);
-        try {
-          return await original(...args);
-        } finally {
-          calls.push({ atMs: Math.round(began - origin), tookMs: Math.round(performance.now() - began), call: name, detail });
-        }
-      };
-    }
-    return session;
-  };
-  const tracing = {
-    create: async (...args: Parameters<OpenSandboxService['create']>) => {
-      const began = performance.now();
-      const session = await sandboxes.create(...args);
-      calls.push({ atMs: Math.round(began - origin), tookMs: Math.round(performance.now() - began), call: 'SANDBOX create', detail: '' });
-      return traced(session);
-    },
-    resume: async (...args: Parameters<OpenSandboxService['resume']>) => {
-      const began = performance.now();
-      const session = await sandboxes.resume(...args);
-      calls.push({ atMs: Math.round(began - origin), tookMs: Math.round(performance.now() - began), call: 'SANDBOX resume', detail: '' });
-      return traced(session);
-    },
-    attach: (id: string) => sandboxes.attach(id),
-    destroy: (id: string) => sandboxes.destroy(id),
-    inspect: (id: string) => sandboxes.inspect(id),
-  } as unknown as OpenSandboxService;
+  const results: Record<string, unknown> = {};
+  const bench = benchApplication(provider);
 
   beforeAll(async () => {
     await provider.start();
-    await resetTestData(config);
-    api = await startApi(config, new HarnessAgentRunner(tracing, config, STAND_INS, NO_POOL));
+  });
+
+  afterEach(() => {
+    writeRecord(results);
   });
 
   afterAll(async () => {
-    await api.close();
     await provider.stop();
   });
 
   it.each([
-    ['Claude Code', 'claude-code'],
-    ['OpenCode', 'opencode'],
-  ])('%s', async (name, agentId) => {
-    const user = await TestUser.signIn(api.url);
-    const { id } = await user.createChat(agentId, 'claude-sonnet-5-5');
+    ['sandbox created during the turn', 0],
+    ['sandbox from the pool', POOL_SIZE],
+  ] as const)('first and second turn of each agent, %s', async (how, pool) => {
+    await bench.start(pool);
     try {
-      for (const label of ['first turn', 'second turn']) {
-        calls = [];
-        origin = performance.now();
-        const before = provider.requests.length;
-        expect(textOf(await readStream(await user.send(id, 'Say hello.')))).toBe(REPLY);
-        const total = Math.round(performance.now() - origin);
-        const lines = calls
-          .sort((a, b) => a.atMs - b.atMs)
-          .map((call) => `${String(call.atMs).padStart(6)} ms  +${String(call.tookMs).padStart(5)} ms  ${call.call.padEnd(26)} ${call.detail}`);
-        console.log(
-          `\n${name}, ${label}: ${total} ms in all, ${provider.requests.length - before} request(s) to the scripted provider\n${lines.join('\n')}`,
-        );
+      for (const agent of AGENTS) {
+        if (pool > 0) await bench.filled();
+        const { user, id } = await bench.newChat(agent);
+        for (const label of ['first turn', 'second turn']) {
+          const sample = await bench.turn(user, id);
+          if (label === 'first turn') expect(sample).toMatchObject({ created: true, pooled: pool > 0 });
+          const lines = timeline(sample);
+          results[`call by call (one run): ${agent.name}, ${label}, ${how}`] = lines;
+          console.log(
+            `\n${agent.name}, ${label}, ${how}: first text after ${sample.firstTextMs} ms\n${lines
+              .map((line) => `${String(line.atMs).padStart(6)} ms  ${line.tookMs === undefined ? '         ' : `+${String(line.tookMs).padStart(5)} ms`}  ${line.what}`)
+              .join('\n')}`,
+          );
+        }
+        await user.request('DELETE', `/chats/${id}`);
       }
     } finally {
-      await user.request('DELETE', `/chats/${id}`);
+      await bench.stop();
     }
   });
 });
