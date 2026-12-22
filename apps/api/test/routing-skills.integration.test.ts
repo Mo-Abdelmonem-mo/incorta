@@ -170,6 +170,23 @@ describe('skills, effort and fallback through the harness, with a scripted provi
       expect(await inSandbox(opencode, skillFile('/home/node/.agents', 'SKILL.md'))).toBe('MISSING');
       await admin.json('PUT', `/admin/skills/${SKILL}`, { enabled: false });
     });
+
+    it('is written where Codex looks for skills, offered to its model, and removed when it is switched off', async () => {
+      await admin.json('PUT', `/admin/skills/${SKILL}`, { agents: ['codex'], enabled: true });
+      const codex = await createChat('codex', 'gpt-5.4-mini');
+      const { text, turn, bodies } = await run(codex, 'Say hello.');
+      expect(text).toBe(REPLY);
+      expect(turn.runtime).toMatchObject({ skills: [{ name: SKILL, version: 1, contentHash: hash1 }], skillsOutcome: 'provisioned' });
+      expect(await inSandbox(codex, skillFile('/home/node/.agents', 'SKILL.md'))).toContain(V1_MARKER);
+      expect(await inSandbox(codex, skillFile('/home/node/.agents', 'reference/grid.md'))).toBe(GRID.trim());
+      // The agent lists the skill to its model by name and description; the model decides whether to read it.
+      expect(JSON.stringify(bodies.at(-1))).toContain('How this team lays out a page.');
+
+      await admin.json('PUT', `/admin/skills/${SKILL}`, { enabled: false });
+      const without = await run(codex, 'And again.');
+      expect(without.turn.runtime).toMatchObject({ skills: [], skillsOutcome: 'none' });
+      expect(await inSandbox(codex, skillFile('/home/node/.agents', 'SKILL.md'))).toBe('MISSING');
+    });
   });
 
   describe('effort and the answer limit', () => {
