@@ -119,7 +119,6 @@ if $rootless; then
   step "What keeps the two projects apart"
   apart=true
   denied() { if "${@:2}" >/dev/null 2>&1; then echo "FAIL  $1"; apart=false; else echo "ok    not possible: $1"; fi; }
-  id; grep Cap /proc/self/status; ls -ld /home /home/other; sudo ls -ln /home/other/secret.txt; getfacl -p /home/other 2>&1 | head; sudo getfacl -p /home/other/secret.txt 2>&1 | head
   denied "this account uses the other project's Docker" env DOCKER_HOST="unix://$other" docker ps
   denied "this account reads the other project's files" cat /home/other/secret.txt
   # The most a container of this account can be given: every right, and the server's whole file system.
@@ -127,7 +126,7 @@ if $rootless; then
   most 'test -d /server/home/other' && echo "ok    the check looks at the right place"
   denied "a container with every right reads the other project's files" most 'cat /server/home/other/secret.txt'
   denied "a container with every right lists the other project's volumes" most 'ls /server/home/other/.local/share/docker/volumes'
-  socket_answers() { docker run --rm --privileged -v /:/server --user 0 --entrypoint curl incorta-sandbox:local -s -m 5 --unix-socket "/server$1" http://docker/_ping; }
+  socket_answers() { docker run --rm --privileged -v /:/server --user 0 --entrypoint node incorta-sandbox:local -e 'require("http").get({ socketPath: process.argv[1], path: "/_ping" }, (r) => r.pipe(process.stdout)).on("error", (e) => { console.error(e.code); process.exit(1); })' "/server$1"; }
   expect "a container with every right opens this account's own Docker socket" "$(socket_answers "${DOCKER_HOST#unix://}")" OK
   denied "a container with every right opens the other project's Docker socket" socket_answers "$other"
   denied "a container with every right reads the server's passwords" most 'cat /server/etc/shadow'

@@ -37,8 +37,9 @@ own_docker() {
 }
 
 step "The account of another project"
-# GitHub's machine gives every account the directories of one.
+# GitHub's machine gives every account the directories of one, and one account rights to every home directory.
 sudo sed -i '/^XDG_/d' /etc/environment
+if command -v setfacl >/dev/null; then sudo setfacl -b -k /home; fi
 sudo useradd -m -s /bin/bash other
 own_docker other
 sudo -u other sh -c 'umask 077; echo secret-of-the-other-project > ~/secret.txt'
