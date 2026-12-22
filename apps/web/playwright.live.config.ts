@@ -24,7 +24,8 @@ const API_PORT = '3901';
  *
  * Live: nothing is started here. It drives the owner's running `pnpm dev` at localhost:5173,
  * which calls the real providers with the keys and limits in the owner's `.env`. Needs
- * LIVE_ADMIN_EMAIL and LIVE_ADMIN_PASSWORD. Nothing is recorded that could hold a cookie or
+ * LIVE_ADMIN_EMAIL, LIVE_ADMIN_PASSWORD, LIVE_PROVIDERS, LIVE_MAX_USD_ANTHROPIC and
+ * LIVE_MAX_USD_OPENAI (e2e/live/plan.ts). Nothing is recorded that could hold a cookie or
  * a typed password: no trace, no video, no failure screenshots.
  */
 export default defineConfig({
@@ -54,7 +55,12 @@ export default defineConfig({
           {
             command: 'pnpm --filter @incorta/api browser-test-server',
             url: `http://127.0.0.1:${API_PORT}/api/health`,
-            env: { BROWSER_TEST_API_PORT: API_PORT, BROWSER_TEST_WEB_PORT: WEB_PORT },
+            env: {
+              BROWSER_TEST_API_PORT: API_PORT,
+              BROWSER_TEST_WEB_PORT: WEB_PORT,
+              // What the stand-in lists as "the models this key can see": the catalog's, and one it does not have.
+              BROWSER_TEST_MODEL_IDS: 'claude-sonnet-5-5,claude-haiku-5-5,gpt-5.6,gpt-5.4-mini,scripted-only-model',
+            },
             reuseExistingServer: false,
             timeout: 120_000,
           },
