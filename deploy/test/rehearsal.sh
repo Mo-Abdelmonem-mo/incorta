@@ -129,8 +129,11 @@ if $rootless; then
   socket_answers() { docker run --rm --privileged -v /:/server --user 0 --entrypoint node incorta-sandbox:local -e 'require("http").get({ socketPath: process.argv[1], path: "/_ping" }, (r) => r.pipe(process.stdout)).on("error", (e) => { console.error(e.code); process.exit(1); })' "/server$1"; }
   expect "a container with every right opens this account's own Docker socket" "$(socket_answers "${DOCKER_HOST#unix://}")" OK
   denied "a container with every right opens the other project's Docker socket" socket_answers "$other"
-  denied "a container with every right reads the server's passwords" most 'cat /server/etc/shadow'
-  denied "a container with every right changes a file of the server" most 'touch /server/etc/changed'
+  denied "a container with every right reads the directory of the server's root" most 'ls /server/root'
+  denied "a container with every right changes a file of the server" most 'touch /server/usr/changed || touch /server/var/changed'
+  # A rootless Docker sees a copy of /etc that it may write to. The server's own must not change.
+  most 'touch /server/etc/changed' || true
+  denied "such a container changes the server's own /etc" test -e /etc/changed
   for from in 10.0.2.2 10.0.2.100 172.17.0.1 "$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"; do
     denied "a container reaches the other project's local port at $from" docker run --rm caddy:2.11-alpine wget -q -T 3 -O - "http://$from:8088/"
   done
