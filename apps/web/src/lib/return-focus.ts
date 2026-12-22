@@ -22,10 +22,19 @@ export function useOpener(open = false): HTMLElement | null {
   return seen.opener;
 }
 
-/** For the content's `onCloseAutoFocus`. Does nothing when the opener has left the page. */
+/**
+ * For the content's `onCloseAutoFocus`. Does nothing when the opener has left the page. By then the
+ * dialog is gone, so a focus on anything but the page itself was put there on purpose: on the result
+ * of what the dialog confirmed, for one. It stays.
+ */
 export function useReturnFocus(): (event: Event) => void {
   const opener = useContext(OpenerContext);
   return (event) => {
+    const focused = document.activeElement;
+    if (focused !== null && focused !== document.body && !(event.target instanceof Node && event.target.contains(focused))) {
+      event.preventDefault();
+      return;
+    }
     if (opener?.isConnected !== true) return;
     event.preventDefault();
     opener.focus();
