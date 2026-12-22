@@ -69,9 +69,15 @@ jobs:
           docker compose ps && docker compose logs --tail 60 opensandbox registry
 
   # The production set-up of docs/DEPLOYMENT.md, behind another web server and beside another project.
+  # Once with the server's own Docker, once in an account that has a Docker of its own (rootless).
   deployment:
+    name: deployment${{ matrix.rootless && ' (rootless)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        rootless: [false, true]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,4 +88,6 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - if: matrix.rootless
+        run: DISPOSABLE_MACHINE=yes ACCOUNT_CPU=300% bash deploy/test/rootless-machine.sh
       - run: DISPOSABLE_MACHINE=yes bash deploy/test/rehearsal.sh

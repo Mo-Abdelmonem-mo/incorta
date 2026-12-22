@@ -24,7 +24,7 @@ Scripted provider. Windows 11 with Docker Desktop, unless stated otherwise.
 | Preview attack over HTTPS, one domain, Chromium | `pnpm test:https` | 3 passed |
 | Deployed proxy: password, cookies, streaming, WebSockets | `pnpm test:proxy` | 5 passed |
 | Dependency audit | `pnpm audit` | No known vulnerabilities |
-| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 185 passed, 1 skipped: the skill package is not in this repository; TLS 13 passed; proxy 5 passed; deployment rehearsal passed; browser 34 passed |
+| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 185 passed, 1 skipped: the skill package is not in this repository; TLS 13 passed; proxy 5 passed; deployment rehearsal passed, with the server's Docker and rootless; browser 34 passed |
 
 The backend, integration and TLS tests are in [apps/api/test](../apps/api/test), the browser tests in
 [apps/web/e2e](../apps/web/e2e).

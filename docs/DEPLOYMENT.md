@@ -17,7 +17,8 @@ It is not designed or load-tested as a public service.
 | Events passed one by one and a WebSocket was carried under a preview name, with a stand-in behind the proxy | A real turn's stream and a real preview through the proxy; the preview frame under the page's policy |
 | The control center and the new-chat page in Chromium under a hosted name and the Content-Security-Policy. Each page load reports one blocked `eval`; the screens worked regardless | Code blocks and attachments under that policy |
 | Backup and restore: into a throwaway database, and in place, with a row and an object compared | A restore on a second machine, a large database |
-| The rehearsal on Linux, behind another web server: preflight, start, the password, creating the administrator, sign-in, a waiting sandbox made through `docker-guard`, no port on every address, backup, a restore into a second database, removal. A container of another project kept running throughout | The other web server itself, with its reload |
+| The rehearsal on Linux, behind another web server: preflight, start, the password, creating the administrator, sign-in, a waiting sandbox made through `docker-guard`, no port on every address, backup, a restore into a second database, removal. A container of another project kept running throughout | A reboot, the server's own load |
+| The same rehearsal in an account with a Docker of its own (rootless), behind a Caddy that serves another account's project: neither account sees the other's containers, files, Docker or local ports, even from a privileged container; the sandbox's memory limit holds in the kernel; the other project answered every request while the site was added and taken out; packet filter, forwarding and services as before | The same on a server that is in use |
 | `preflight.sh`, `firewall.sh` and `monitor.sh` in a Debian container: wrong settings are found, and a listed client reaches the published port while another does not. `firewall.sh` refuses beside other published containers | The same scripts beside a real Docker daemon and its own firewall rules |
 
 The development form of the same stack does run on native Linux: the
@@ -142,6 +143,19 @@ app.example.org {
   names. The password, streaming, WebSockets and planted cookies: `pnpm test:proxy`. Not checked on a server, nor with another web server than Caddy.
 - **Sharing the server is a risk of its own:** `docker-guard` holds the Docker socket, sandboxes share the kernel, and a
   sandbox server that is taken over can start code on Docker's default bridge, where other containers may listen.
+
+**In an account with a Docker of its own (rootless)** the application cannot reach the containers, files or Docker of
+the server's other accounts. That narrows the risk above to the shared kernel, and to processes of the account outside
+its containers, which can open the server's local ports like any account. `deploy/test/rootless-machine.sh` shows the set-up:
+
+- Docker's network through slirp4netns, **with its port driver** (`DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=slirp4netns`):
+  with the usual one, containers cannot reach the ports of the sandboxes. In `~/.config/docker/daemon.json`:
+  `{ "host-gateway-ips": ["10.0.2.100"] }`.
+- In `.env`: `DOCKER_SOCKET=/run/user/<id>/docker.sock`, `OPENSANDBOX_PUBLISH_HOST=127.0.0.1`,
+  `OPENSANDBOX_ENDPOINT_HOST=10.0.2.100`, `PACKAGE_REGISTRY_URL=http://10.0.2.100:4873`, `FRONT_PROXY=10.0.2.2/32`.
+- The key files belong to the first number of the account in `/etc/subuid` plus 10000, not to 10001.
+- Limits for everything the account runs belong in `user-<id>.slice`; the home directories of the other accounts must be
+  closed to it. Run `deploy/preflight.sh` as root with the account's `DOCKER_HOST`.
 
 **Without a domain** two forms pass the API's check. Neither has been run, and both use Caddy's own certificate authority,
 whose root each visitor's device must trust:
