@@ -1,0 +1,115 @@
+{
+ "date": "2026-12-22",
+ "what": "Codex asks the user a question through the question tool the application offers it. Real provider, sent by a script through the running API; option Green was answered each time a question arrived.",
+ "costs": "usd is an estimate from the reported tokens at list prices",
+ "turns": [
+  {
+   "prompt": "Before anything else, ask me one multiple-choice question, \"Which colour?\", with the options Blue and Green. After I answer, reply with only the colour I chose.",
+   "modelId": "gpt-5.6-sol",
+   "asked": true,
+   "input": {
+    "questions": [
+     {
+      "id": "colour",
+      "header": "Colour",
+      "options": [
+       {
+        "id": "blue",
+        "label": "Blue"
+       },
+       {
+        "id": "green",
+        "label": "Green"
+       }
+      ],
+      "question": "Which colour?",
+      "allowFreeForm": false,
+      "allowMultiple": false
+     }
+    ],
+    "allowPartialAnswers": false
+   },
+   "answer": "Green",
+   "status": "completed",
+   "errorCode": null,
+   "in": 9,
+   "out": 228,
+   "cacheRead": 19820,
+   "usd": 0.080152,
+   "firstOutputMs": 16480,
+   "sandboxReadyMs": 9679,
+   "waitingMs": 658
+  },
+  {
+   "prompt": "Before anything else, ask me one multiple-choice question, \"Which colour?\", with the options Blue and Green. After I answer, reply with only the colour I chose.",
+   "modelId": "gpt-5.4-mini",
+   "asked": false,
+   "input": null,
+   "answer": "Which colour?\n- Blue\n- Green",
+   "status": "completed",
+   "errorCode": null,
+   "in": 7658,
+   "out": 12,
+   "cacheRead": 0,
+   "usd": 0.005798,
+   "firstOutputMs": 17366,
+   "sandboxReadyMs": 9925,
+   "waitingMs": 0,
+   "note": "The model wrote the question into its answer instead of calling the tool, so nothing waited for a reply. While other tests ran and before the pool was filled."
+  },
+  {
+   "prompt": "Before anything else, use your askUserQuestions tool to ask me one multiple-choice question, \"Which colour?\", with the options Blue and Green. After I answer, reply with only the colour I chose.",
+   "modelId": "gpt-5.4-mini",
+   "asked": true,
+   "input": {
+    "questions": [
+     {
+      "id": "colour",
+      "header": "Colour",
+      "options": [
+       {
+        "id": "blue",
+        "label": "Blue",
+        "description": "Choose Blue."
+       },
+       {
+        "id": "green",
+        "label": "Green",
+        "description": "Choose Green."
+       }
+      ],
+      "question": "Which colour?"
+     }
+    ],
+    "allowPartialAnswers": false
+   },
+   "answer": "Green",
+   "status": "completed",
+   "errorCode": null,
+   "in": 7877,
+   "out": 76,
+   "cacheRead": 7552,
+   "usd": 0.006817,
+   "firstOutputMs": 3953,
+   "sandboxReadyMs": 160,
+   "waitingMs": 191
+  },
+  {
+   "prompt": "Before anything else, ask me one multiple-choice question, \"Which colour?\", with the options Blue and Green. After I answer, reply with only the colour I chose.",
+   "modelId": "gpt-5.4-mini",
+   "asked": false,
+   "input": null,
+   "answer": "Which colour?\n- Blue\n- Green",
+   "status": "completed",
+   "errorCode": null,
+   "in": 7692,
+   "out": 12,
+   "cacheRead": 0,
+   "usd": 0.005823,
+   "firstOutputMs": 3042,
+   "sandboxReadyMs": 250,
+   "waitingMs": 0,
+   "note": "With a trial system instruction to use the tool. It changed nothing and was not kept."
+  }
+ ]
+}

@@ -12,6 +12,7 @@ import {
   CLAUDE_CODE_HAIKU,
   CLAUDE_CODE_SONNET,
   CODEX_MINI,
+  CODEX_SOL,
   ENABLED,
   EXTRAS,
   limitProblems,
@@ -66,13 +67,11 @@ class Inconclusive extends Error {}
 /** The scenario was not attempted, for the reason given. */
 class NotRun extends Error {}
 class Skipped extends Error {}
-class Unsupported extends Error {}
 class DryNotApplicable extends Error {}
 class NotRunLive extends Error {}
 
 const STATUS_OF = (error: unknown): Status =>
   error instanceof Skipped ? 'SKIPPED'
-  : error instanceof Unsupported ? 'UNSUPPORTED'
   : error instanceof DryNotApplicable ? 'DRY-NOT-APPLICABLE'
   : error instanceof NotRunLive ? 'NOT RUN LIVE'
   : error instanceof NotRun ? 'NOT RUN'
@@ -656,10 +655,13 @@ test('walks through the workspace and the control center, and records what each 
     return m['colourNamed'] === true ? 'number and colour both named' : 'number named; the colour was not named as drawn';
   };
 
+  /** The name each agent knows its question tool by. */
+  const QUESTION_TOOLS: Readonly<Record<string, string>> = { 'claude-code': 'AskUserQuestion', opencode: 'question', codex: 'askUserQuestions' };
+
   /** The agent asks, the form is answered, the turn goes on. */
   const questionTurn = async (id: string, label: string, pair: Pair, m: Measurements): Promise<string> => {
     const prompt = LIVE
-      ? `Before anything else, use your ${pair.agentId === 'claude-code' ? 'AskUserQuestion' : 'question'} tool to ask me one multiple-choice question, "Which colour?", with the options Blue and Green. After I answer, reply with only the colour I chose.`
+      ? `Before anything else, use your ${QUESTION_TOOLS[pair.agentId] ?? 'question'} tool to ask me one multiple-choice question, "Which colour?", with the options Blue and Green. After I answer, reply with only the colour I chose.`
       : `${ASK} Pick a colour.`;
     const sent = await send(id, label, pair, prompt);
     const asked = await turnRecord(sent, (status) => status === 'awaiting_answer' || ENDED.has(status));
@@ -1119,20 +1121,18 @@ test('walks through the workspace and the control center, and records what each 
     },
     {
       id: 'question-codex',
-      name: 'Codex asks a question',
-      turns: plan(0, 0),
-      body: (m) => {
-        const codex = adapterMentions('harness-codex', 'askUserQuestions');
-        const others = ['harness-claude-code', 'harness-opencode'].map((adapter) => `${adapter} ${String(adapterMentions(adapter, 'askUserQuestions')?.count ?? '?')}`).join(', ');
-        m['evidence'] = codex === undefined ? 'the adapter could not be read' : `@ai-sdk/harness-codex ${codex.version}: ${codex.count} mentions of askUserQuestions in its code (${others})`;
-        if (codex === undefined) throw new NotRun('the pinned Codex adapter could not be read from apps/api/node_modules, so its capability is not known here');
-        if (codex.count === 0) {
-          throw new Unsupported(
-            `the pinned Codex adapter (@ai-sdk/harness-codex ${codex.version}) has no question tool: its code never mentions askUserQuestions, the tool the application answers (${others}). No turn was sent`,
-          );
-        }
-        throw new NotRun('the pinned Codex adapter now mentions the question tool; this scenario has not been written for it');
-      },
+      name: 'Codex asks a question; it is answered inline and the turn continues',
+      turns: plan(0, 1),
+      needs: ['openai'],
+      body: (m) => questionTurn('question-codex', 'codex-mini', CODEX_MINI, m),
+    },
+    {
+      id: 'question-codex-sol',
+      name: 'Codex asks a question with GPT-5.6 Sol, whose requests Codex builds differently',
+      extra: true,
+      turns: plan(0, 1),
+      needs: ['openai'],
+      body: (m) => questionTurn('question-codex-sol', 'codex-sol', CODEX_SOL, m),
     },
 
     {

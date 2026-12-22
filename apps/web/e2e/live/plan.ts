@@ -22,6 +22,8 @@ export const CLAUDE_CODE_HAIKU: Pair = { agent: 'Claude Code', model: 'Claude Ha
 export const OPENCODE_HAIKU: Pair = { agent: 'OpenCode', model: 'Claude Haiku 5.5', agentId: 'opencode', modelId: 'claude-haiku-5-5', provider: 'anthropic' };
 export const OPENCODE_MINI: Pair = { agent: 'OpenCode', model: 'GPT-5.4 mini', agentId: 'opencode', modelId: 'gpt-5.4-mini', provider: 'openai' };
 export const CODEX_MINI: Pair = { agent: 'Codex', model: 'GPT-5.4 mini', agentId: 'codex', modelId: 'gpt-5.4-mini', provider: 'openai' };
+/** Not the cheapest: only for what depends on this model. */
+export const CODEX_SOL: Pair = { agent: 'Codex', model: 'GPT-5.6 Sol', agentId: 'codex', modelId: 'gpt-5.6-sol', provider: 'openai' };
 /** Asked for and never run: the fallback scenarios switch these off, or script an outage for them, so that another pair answers. */
 export const CLAUDE_CODE_SONNET: Pair = { agent: 'Claude Code', model: 'Claude Sonnet 5.5', agentId: 'claude-code', modelId: 'claude-sonnet-5-5', provider: 'anthropic' };
 export const OPENCODE_GPT: Pair = { agent: 'OpenCode', model: 'GPT-5.6 Sol', agentId: 'opencode', modelId: 'gpt-5.6-sol', provider: 'openai' };
@@ -29,7 +31,7 @@ export const OPENCODE_GPT: Pair = { agent: 'OpenCode', model: 'GPT-5.6 Sol', age
 export const OPENCODE_SONNET: Pair = { agent: 'OpenCode', model: 'Claude Sonnet 5.5', agentId: 'opencode', modelId: 'claude-sonnet-5-5', provider: 'anthropic' };
 
 /** The pairs a turn of this file is sent to. */
-export const PAID_PAIRS: ReadonlyArray<Pair> = [CLAUDE_CODE_HAIKU, OPENCODE_HAIKU, OPENCODE_MINI, CODEX_MINI];
+export const PAID_PAIRS: ReadonlyArray<Pair> = [CLAUDE_CODE_HAIKU, OPENCODE_HAIKU, OPENCODE_MINI, CODEX_MINI, CODEX_SOL];
 
 const list = (name: string): string[] =>
   (process.env[name] ?? '').split(',').map((entry) => entry.trim()).filter((entry) => entry !== '');

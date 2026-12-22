@@ -8,12 +8,11 @@ import { MODE } from '../../playwright.live.config';
  *
  * FAIL is the application not doing what it should. FAIL-SOFT is a run that could not show it
  * either way because of how the model behaved (it did not ask, it sent no reasoning, it
- * finished too soon). SKIPPED: its provider was left out of the run. UNSUPPORTED: the pinned
- * adapter has no such capability, with the evidence in the note. DRY-NOT-APPLICABLE: a script
- * cannot do what the scenario judges. NOT RUN LIVE: it cannot be staged safely on a paid
+ * finished too soon). SKIPPED: its provider was left out of the run. DRY-NOT-APPLICABLE: a
+ * script cannot do what the scenario judges. NOT RUN LIVE: it cannot be staged safely on a paid
  * provider. BUDGET-STOP: the application had counted too much against the provider's ceiling.
  */
-export type Status = 'PASS' | 'FAIL' | 'FAIL-SOFT' | 'NOT RUN' | 'NOT RUN LIVE' | 'BLOCKED' | 'SKIPPED' | 'UNSUPPORTED' | 'DRY-NOT-APPLICABLE' | 'BUDGET-STOP';
+export type Status = 'PASS' | 'FAIL' | 'FAIL-SOFT' | 'NOT RUN' | 'NOT RUN LIVE' | 'BLOCKED' | 'SKIPPED' | 'DRY-NOT-APPLICABLE' | 'BUDGET-STOP';
 
 /** Sums over turns: counts, tokens, and the three money figures the application keeps apart. */
 export interface Figures {
