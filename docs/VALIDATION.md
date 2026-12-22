@@ -265,7 +265,8 @@ Each sidecar adds about 82 MiB. A waiting sandbox uses about 6 MiB, plus its sid
 - **Billing:** no invoice was seen; only usage totals were compared.
 - **Platforms:** macOS and a Linux desktop. On a Linux server, only the few turns of the
   [private demonstration](DEPLOYMENT.md).
-- **Browsers:** Firefox, Safari, a screen reader, 200 % zoom. The suites use only Playwright's Chromium.
+- **Browsers:** Firefox, Safari, a screen reader, 200 % zoom. The suites use only Playwright's Chromium. Safari does
+  not resolve the local preview addresses.
 - **Scale:** more than one API process, a workspace near the 256 MB limit, any load beyond a few turns at
   once.
 - **A restore without a waiting sandbox** was not timed; it adds the creation of a sandbox.

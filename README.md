@@ -201,29 +201,24 @@ turn is **met only in part**: with Codex and with Claude Code on Sonnet 5.5, for
 OpenCode, not without a waiting sandbox, and not in most turns that begin with real work. Method, tokens and
 all figures: [docs/VALIDATION.md](docs/VALIDATION.md#performance).
 
-## Known limitations
+## Scope and operational considerations
 
-- **Control of the OpenSandbox server is control of every sandbox.** It reaches Docker only through a guard that
-  refuses everything a sandbox does not need, but the guard holds the socket. Host this only on a machine used for
-  nothing else.
-- **Code in a sandbox can spend the provider key during a turn**, at a bounded rate, without being able
-  to read it. Only a limit at the provider bounds the cost.
-- Costs are estimates from the tokens the agents report, not invoices.
-- One API process: rate limits and running turns are kept in its memory.
-- After an idle stop an agent continues its own session in the new sandbox. After a change of agent or model,
-  or when the saved session cannot be used, a new session receives the files and the conversation as text,
-  without the earlier tool history.
-- GPT-5.4 mini in Codex often writes a question as text instead of using the question tool.
-- OpenCode retries a failed model request up to five times
-  and offers no setting for it.
-- There is no self-service registration or password reset, e-mail, single sign-on or second factor.
-- Tested in Chromium on Windows with Docker Desktop and on a native Linux runner. macOS, Firefox and
-  Safari were not tested; Safari does not resolve the local preview addresses.
-- One private demonstration runs on a Linux server, on public HTTPS behind a second password. It was tried with a few turns
-  only, never under load ([what was checked](docs/DEPLOYMENT.md)). The running application has had no dynamic security scan.
+This is a technical assignment with one private demonstration on a Linux server, not a production service.
 
-Security findings that remain open, with the image scan results, are in
-[docs/SECURITY.md](docs/SECURITY.md#open-risks).
+- **Host isolation.** Whoever controls the OpenSandbox server controls every sandbox, and the guard in front of Docker
+  holds its socket. Run it only on a machine used for nothing else.
+- **Provider spending.** Code in a sandbox cannot read the provider key, but can spend it during a turn, at a bounded
+  rate. Costs shown are estimates; only a limit at the provider bounds the charge.
+- **Scale.** One API process holds the running turns and rate limits. The system was not tested under load.
+- **Continuity.** An agent resumes its own session after an idle stop. After a change of agent or model, or when that
+  session cannot be used, a new one gets the files and the conversation as text, without the earlier tool history.
+- **Tested platforms.** Chromium, on Windows with Docker Desktop and on Linux. Not macOS, Firefox or Safari.
+- **Security review.** Image scan matches remain open. The running application has had no dynamic scan, and there was no
+  independent audit.
+
+Details: [open risks and image scans](docs/SECURITY.md#open-risks),
+[what was not verified](docs/VALIDATION.md#not-verified), and
+[trade-offs and what was left out](DECISIONS.md).
 
 ## Documents
 

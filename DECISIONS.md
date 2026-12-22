@@ -33,7 +33,8 @@ What was chosen, why, and what it costs. Trust boundaries and open findings are 
 13. **Exact dependency versions, images pinned by digest.** Builds repeat. *Cost:* security updates arrive only
     when a pin is moved.
 
-**Cut.** More than one API process; self-service accounts; providers beyond Anthropic and OpenAI; starting an
+**Cut.** More than one API process; self-service accounts (registration, password reset, e-mail, single sign-on, a
+second factor); providers beyond Anthropic and OpenAI; starting an
 agent before the first message; a deployment for more than a [private demonstration](docs/DEPLOYMENT.md) on one
 server.
 
