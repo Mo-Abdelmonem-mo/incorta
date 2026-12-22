@@ -147,6 +147,13 @@ describe('agent turns through the harness, with a scripted provider', () => {
       const chunks = await readStream(stream);
       expect(chunks.at(-1)).toEqual({ type: 'finish' });
       expect(textOf(chunks)).toContain('Thanks, noted.');
+      // The answer is part of the conversation: once in the stream, and in the saved message.
+      const toolCallId = activeTurn?.pendingQuestion?.toolCallId;
+      expect(chunks.filter((chunk) => chunk.type === 'tool-output-available' && chunk.toolCallId === toolCallId)).toEqual([
+        { type: 'tool-output-available', toolCallId, output: answer },
+      ]);
+      const saved = (await user.json<OpenedChat>('GET', `/chats/${chatId}`)).messages.at(-1)?.parts;
+      expect(saved).toContainEqual(expect.objectContaining({ toolCallId, state: 'output-available', output: answer }));
     });
 
     it('copies an attached file into the workspace and tells the agent where it is', async () => {

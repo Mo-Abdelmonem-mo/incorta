@@ -124,6 +124,25 @@ export function isModelOutput(part: unknown): boolean {
   return produced || (typeof finishReason === 'string' && !['error', 'other', 'unknown'].includes(finishReason));
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/**
+ * The user's answer as the conversation keeps it. What was typed into a field the agent marked
+ * secret goes to the agent only: it is replaced here, so it reaches no event log and no database.
+ */
+export function answerForTheRecord(input: unknown, answer: unknown): unknown {
+  if (!isRecord(answer) || !isRecord(answer['answers'])) return answer;
+  const questions: unknown[] = isRecord(input) && Array.isArray(input['questions']) ? input['questions'] : [];
+  const secret = new Set(
+    questions.filter(isRecord).filter(({ allowFreeForm }) => isRecord(allowFreeForm) && allowFreeForm['secret'] === true).map(({ id }) => id),
+  );
+  const answers = Object.entries(answer['answers']).map(([id, given]): [string, unknown] => [
+    id,
+    secret.has(id) && isRecord(given) && given['freeform'] !== undefined ? { ...given, freeform: '(hidden)' } : given,
+  ]);
+  return { ...answer, answers: Object.fromEntries(answers) };
+}
+
 @Injectable()
 export class HarnessAgentRunner implements AgentRunner {
   constructor(
@@ -182,10 +201,11 @@ export class HarnessAgentRunner implements AgentRunner {
         // Taken after this turn's own files are in place, and before the agent is asked anything.
         if (request.verifyUnchanged) before = await workspaceFingerprint(sandbox);
         request.onPhase?.('prompt_ready');
+        const answered = new Set<string>();
         let result = await agent.stream({ session, prompt, abortSignal });
         request.onPhase?.('stream_open');
         for (;;) {
-          const question = await this.forward(result.stream, request, evidence);
+          const question = await this.forward(result.stream, request, evidence, answered);
           abortSignal.throwIfAborted();
           usage = addUsage(selection.agent.id, usage, await result.usage);
           // The turn-level metadata is only exposed through this accessor in the pinned SDK.
@@ -198,6 +218,9 @@ export class HarnessAgentRunner implements AgentRunner {
           // credential is taken away for the length of the wait.
           await sandbox.revokeCredentials();
           const answer = await request.askUser(question);
+          // The harness hands the answer to the agent and says nothing of it in its own stream.
+          answered.add(question.toolCallId);
+          await request.emit({ type: 'tool-output-available', toolCallId: question.toolCallId, output: answerForTheRecord(question.input, answer) });
           await sandbox.restoreCredentials();
           result = await agent.continueStream({
             session,
@@ -390,6 +413,7 @@ export class HarnessAgentRunner implements AgentRunner {
     stream: Parameters<typeof toUIMessageStream>[0]['stream'],
     request: AgentTurnRequest,
     evidence: { watched: boolean; modelOutput: boolean },
+    answered: ReadonlySet<string>,
   ): Promise<PendingQuestion | undefined> {
     const asked = new Map<string, unknown>();
     evidence.watched = true;
@@ -411,6 +435,8 @@ export class HarnessAgentRunner implements AgentRunner {
       }
       if (chunk.type === 'tool-output-available' || chunk.type === 'tool-output-error') {
         asked.delete(chunk.toolCallId);
+        // Already on record, in the user's own words.
+        if (answered.has(chunk.toolCallId)) continue;
       }
       // How a turn ended is the lifecycle's to say, in its own words: the adapter's error text is not passed on.
       if (chunk.type === 'error') continue;

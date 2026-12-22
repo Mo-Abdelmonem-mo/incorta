@@ -161,7 +161,11 @@ test('shows an agent question inline and continues with the answer', async ({ pa
   await question.getByRole('button', { name: 'Answer', exact: true }).click();
   await expect(conversation(page).getByText('Thanks, noted.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+  const answered = page.getByRole('region', { name: 'Agent question' });
+  await expect(answered).toContainText('You answered: Blue');
   await shot(page, '07-question-answered');
+  await page.reload();
+  await expect(answered).toContainText('You answered: Blue');
 });
 
 test('attaches a file to a message and finds it in the workspace', async ({ page }) => {

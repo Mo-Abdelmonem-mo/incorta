@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveSelection } from '../agents/catalog.js';
 import { AgentRunFailed, classifyAgentError } from './agent-runner.js';
-import { isModelOutput, withTranscript } from './harness-agent-runner.js';
+import { answerForTheRecord, isModelOutput, withTranscript } from './harness-agent-runner.js';
 import { Availability } from './availability.js';
 import { DEFAULT_ROUTING, fallbacksFor, pairsAllowed, type Route, routeAllows, routeProblem, routeSchema, unsupportedSetting } from './routing.js';
 
@@ -231,5 +231,21 @@ describe('the earlier conversation handed to a new session', () => {
     const first = name(withTranscript('a', 'b'));
     expect(first).toBeDefined();
     expect(name(withTranscript('a', 'b'))).not.toBe(first);
+  });
+});
+
+describe("the user's answer as the conversation keeps it", () => {
+  const input = { questions: [{ id: 'colour', question: 'Colour?' }, { id: 'token', question: 'Token?', allowFreeForm: { secret: true } }] };
+
+  it('keeps an ordinary answer, and hides what was typed into a secret field', () => {
+    const answer = { action: 'answered', answers: { colour: { optionIds: ['blue'], freeform: 'Navy' }, token: { optionIds: [], freeform: 'typed-in-secret' } } };
+    const kept = answerForTheRecord(input, answer);
+    expect(kept).toEqual({ action: 'answered', answers: { colour: { optionIds: ['blue'], freeform: 'Navy' }, token: { optionIds: [], freeform: '(hidden)' } } });
+    // The agent still gets the real one.
+    expect(answer.answers.token.freeform).toBe('typed-in-secret');
+  });
+
+  it('leaves a declined question as it is', () => {
+    expect(answerForTheRecord(input, { action: 'declined' })).toEqual({ action: 'declined' });
   });
 });
