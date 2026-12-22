@@ -36,6 +36,9 @@ export const ASK = 'SCRIPT-ASK';
 export const FAIL = 'SCRIPT-FAIL';
 /** Followed by `:<model id>`: that model answers with an outage, every time. */
 export const DOWN = 'SCRIPT-DOWN';
+/** The answer names the model the request asked for and the endpoint it arrived on: see `whoAnswered`. */
+export const WHO = 'SCRIPT-WHO';
+export const whoAnswered = (model: string, path: string): string => `Answered as ${model} on ${path}.`;
 /**
  * `run('<command>')` in a prompt makes the model ask the agent's shell tool to run that command,
  * once, and then say that it is done. The command travels as Base64 so that no quoting in the
@@ -57,28 +60,49 @@ export const BUILD_SERVER =
 export const BUILD_DONE = 'The page is being served on port 8080.';
 export const REPLY = 'Hello from the scripted provider.';
 
+/**
+ * Token counts a plain text answer reports, each as its provider counts it: Anthropic's input
+ * leaves cached tokens out, OpenAI's input includes the cached ones and has no cache writes.
+ */
+export interface ScriptedUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
 const sse = (events: ReadonlyArray<readonly [string, unknown]>): string[] =>
   events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
-function anthropicText(model: string, text: string): string[] {
+function anthropicText(model: string, text: string, usage?: ScriptedUsage): string[] {
   const words = text.split(/(?<= )/);
   return sse([
-    ['message_start', { type: 'message_start', message: { id: 'msg_scripted', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }],
+    ['message_start', { type: 'message_start', message: { id: 'msg_scripted', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: usage?.input ?? 12, output_tokens: 1, cache_read_input_tokens: usage?.cacheRead ?? 0, cache_creation_input_tokens: usage?.cacheWrite ?? 0 } } }],
     ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
     ...words.map((word) => ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: word } }] as const),
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 7 } }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: usage?.output ?? 7 } }],
     ['message_stop', { type: 'message_stop' }],
   ]);
 }
 
-function anthropicQuestion(model: string): string[] {
+/**
+ * The question tool a request offers: OpenCode's own (`question`) when that is the one on offer,
+ * Claude Code's otherwise, as before.
+ */
+const questionTool = (tools: unknown): 'AskUserQuestion' | 'question' => {
+  const offered = (Array.isArray(tools) ? tools : []).map((tool) => (tool as { name?: unknown } | null)?.name);
+  return !offered.includes('AskUserQuestion') && offered.includes('question') ? 'question' : 'AskUserQuestion';
+};
+
+function anthropicQuestion(model: string, tool: 'AskUserQuestion' | 'question' = 'AskUserQuestion'): string[] {
   const input = {
     questions: [
       {
         question: 'Which colour should the button be?',
         header: 'Colour',
-        multiSelect: false,
+        // The same question in each agent's own words: OpenCode calls the flag `multiple`.
+        ...(tool === 'question' ? { multiple: false } : { multiSelect: false }),
         options: [
           { label: 'Blue', description: 'The brand colour.' },
           { label: 'Green', description: 'A calmer option.' },
@@ -88,7 +112,7 @@ function anthropicQuestion(model: string): string[] {
   };
   return sse([
     ['message_start', { type: 'message_start', message: { id: 'msg_scripted_q', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 20, output_tokens: 1 } } }],
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_scripted_question', name: 'AskUserQuestion', input: {} } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_scripted_question', name: tool, input: {} } }],
     ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }],
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
     ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 30 } }],
@@ -152,7 +176,7 @@ function anthropicBuild(model: string, step: number): string[] {
   ]);
 }
 
-function openaiText(model: string, text: string): string[] {
+function openaiText(model: string, text: string, usage?: ScriptedUsage): string[] {
   const response = { id: 'resp_scripted', object: 'response', created_at: 1_797_000_000, model, status: 'in_progress', output: [] };
   const item = { id: 'msg_scripted', type: 'message', role: 'assistant', status: 'in_progress', content: [] };
   const part = { type: 'output_text', text, annotations: [] };
@@ -165,7 +189,7 @@ function openaiText(model: string, text: string): string[] {
     ['response.output_text.done', { type: 'response.output_text.done', sequence_number: 4, item_id: item.id, output_index: 0, content_index: 0, text }],
     ['response.content_part.done', { type: 'response.content_part.done', sequence_number: 5, item_id: item.id, output_index: 0, content_index: 0, part }],
     ['response.output_item.done', { type: 'response.output_item.done', sequence_number: 6, output_index: 0, item: done }],
-    ['response.completed', { type: 'response.completed', sequence_number: 7, response: { ...response, status: 'completed', output: [done], usage: { input_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens: 6, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 21 } } }],
+    ['response.completed', { type: 'response.completed', sequence_number: 7, response: { ...response, status: 'completed', output: [done], usage: { input_tokens: usage?.input ?? 15, input_tokens_details: { cached_tokens: usage?.cacheRead ?? 0 }, output_tokens: usage?.output ?? 6, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: (usage?.input ?? 15) + (usage?.output ?? 6) } } }],
   ]);
 }
 
@@ -251,6 +275,10 @@ export class ScriptedProvider {
   readonly rejecting = new Set<string>();
   /** The status an outage answers with. */
   downStatus = 503;
+  /** When set, what the plain text answer reports instead of its fixed token counts. */
+  usage: ScriptedUsage | undefined;
+  /** When set, `GET /v1/models` answers with these ids as a provider's list of models. Unset: `ok`, as for any other GET. */
+  modelIds: ReadonlyArray<string> | undefined;
   private server: Server | undefined;
 
   /** Listens on port 80, or on 443 with the given certificate: the same two ports the broker acts on. */
@@ -315,6 +343,11 @@ export class ScriptedProvider {
       return;
     }
 
+    if (this.modelIds !== undefined && request.method === 'GET' && path === '/v1/models') {
+      const listing = JSON.stringify({ data: this.modelIds.map((id) => ({ id })), has_more: false });
+      response.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(listing) }).end(listing);
+      return;
+    }
     if (request.method !== 'POST' || model === undefined) {
       response.writeHead(request.method === 'POST' ? 404 : 200).end('ok');
       return;
@@ -343,17 +376,26 @@ export class ScriptedProvider {
       if (running === 'done') await writeEvents(response, openai ? openaiText(model, RUN_DONE) : anthropicText(model, RUN_DONE), delayMs);
       else if (openai) await writeEvents(response, openaiToolCall(model, running.tool, running.input), delayMs);
       else {
+        // A session's second command needs an id of its own: Claude Code does not get past a tool call
+        // whose id it has already answered. The first keeps the plain id, as before.
+        const earlier = body.split('toolu_scripted_run').length - 1;
+        const nth = earlier === 0 ? '' : `_${String(earlier)}`;
         await writeEvents(response, sse([
-          ['message_start', { type: 'message_start', message: { id: 'msg_scripted_run', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }],
-          ...anthropicToolUse(0, 'toolu_scripted_run', running.tool, { ...running.input, description: 'Run the requested command' }),
+          ['message_start', { type: 'message_start', message: { id: `msg_scripted_run${nth}`, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }],
+          ...anthropicToolUse(0, `toolu_scripted_run${nth}`, running.tool, { ...running.input, description: 'Run the requested command' }),
           ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 7 } }],
           ['message_stop', { type: 'message_stop' }],
         ]), delayMs);
       }
       return;
     }
+    if (lastTurn.includes(WHO) && /\/(messages|responses)$/.test(path)) {
+      const text = whoAnswered(model, path);
+      await writeEvents(response, path.endsWith('/responses') ? openaiText(model, text) : anthropicText(model, text), delayMs);
+      return;
+    }
     if (path.endsWith('/responses')) {
-      await writeEvents(response, openaiText(model, REPLY), delayMs);
+      await writeEvents(response, openaiText(model, REPLY, this.usage), delayMs);
     } else if (path.endsWith('/messages')) {
       const build = buildStep(conversation, json.tools);
       if (build !== undefined) {
@@ -362,7 +404,7 @@ export class ScriptedProvider {
       }
       const text = lastTurn.includes('tool_result') ? 'Thanks, noted.' : lastTurn.includes(SLOW) ? `${REPLY} `.repeat(40) : REPLY;
       const asking = lastTurn.includes(ASK) && !lastTurn.includes('tool_result');
-      await writeEvents(response, asking ? anthropicQuestion(model) : anthropicText(model, text), delayMs);
+      await writeEvents(response, asking ? anthropicQuestion(model, questionTool(json.tools)) : anthropicText(model, text, this.usage), delayMs);
     } else {
       response.writeHead(404).end('{"error":{"message":"not scripted"}}');
     }

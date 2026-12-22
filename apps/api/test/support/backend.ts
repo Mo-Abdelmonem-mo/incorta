@@ -12,9 +12,14 @@ import { AGENT_RUNNER, type AgentRunner } from '../../src/turns/agent-runner.js'
 import { PROVIDER_DESTINATIONS, type ProviderDestinations } from '../../src/turns/provider-destination.js';
 import './env.js';
 
-/** Tests never touch the development database or its Redis keys. */
-const TEST_DATABASE = 'incorta_test';
-const TEST_REDIS_PREFIX = 'incorta-test:';
+/**
+ * Tests never touch the development database, its Redis keys or its saved workspaces. Runs with
+ * a different `TEST_SHARD` (a number) do not touch each other's either, so they can go side by side.
+ */
+const TEST_SHARD = /^[1-9]$/.exec(process.env['TEST_SHARD'] ?? '')?.[0];
+const TEST_DATABASE = TEST_SHARD === undefined ? 'incorta_test' : `incorta_test_${TEST_SHARD}`;
+const TEST_REDIS_PREFIX = TEST_SHARD === undefined ? 'incorta-test:' : `incorta-test-${TEST_SHARD}:`;
+const TEST_BUCKET = TEST_SHARD === undefined ? 'incorta-test' : `incorta-test-${TEST_SHARD}`;
 
 /** A synthetic credential: tests must be able to prove it never leaves the backend. The prefix marks it as one. */
 export const TEST_API_KEY = 'canary-backend-test-key-0123456789';
@@ -42,7 +47,7 @@ export function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}): AppConfi
     // Any free port: the development application may be holding the usual one.
     PREVIEW_GATEWAY_PORT: '0',
     // Saved workspaces of tests stay apart from the development application's.
-    OBJECT_STORE_BUCKET: 'incorta-test',
+    OBJECT_STORE_BUCKET: TEST_BUCKET,
     ...overrides,
   });
 }

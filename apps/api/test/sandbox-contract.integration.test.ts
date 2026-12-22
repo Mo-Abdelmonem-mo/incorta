@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PREVIEW_PORT } from '../src/sandbox/opensandbox.service.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
-import { sandboxes, sh } from './support/sandbox.js';
+import { previewText, sandboxes, sh } from './support/sandbox.js';
 
 describe('harness sandbox interface on a real OpenSandbox sandbox', () => {
   let session: OpenSandboxSession;
@@ -124,18 +124,15 @@ describe('harness sandbox interface on a real OpenSandbox sandbox', () => {
     });
     await server.stdout.getReader().read();
 
-    const endpoint = await session.getPortEndpoint({ port: PREVIEW_PORT });
-    const fetchPreview = async (url: string, headers?: Readonly<Record<string, string>>) =>
-      (await fetch(url, { headers: { ...headers } })).text();
-    expect(await fetchPreview(endpoint.url, endpoint.headers)).toBe(marker);
+    // Past the guard in front of the published port, as the preview gateway does it.
+    expect(await previewText(session.id)).toEqual({ status: 200, body: marker });
     await expect(session.getPortEndpoint({ port: 9999 })).rejects.toThrow(/not exposed/);
 
     // A second handle, as after an API restart: same sandbox, same files, server still running.
     const reattached = await sandboxes.resume(session.id, { allowedHosts: [] });
     expect(reattached.id).toBe(session.id);
     expect(await reattached.readTextFile({ path: 'site/index.html' })).toBe(marker);
-    const again = await reattached.getPortEndpoint({ port: PREVIEW_PORT });
-    expect(await fetchPreview(again.url, again.headers)).toBe(marker);
+    expect(await previewText(reattached.id)).toEqual({ status: 200, body: marker });
 
     // Stop keeps the sandbox identity and files; resume brings it back.
     await reattached.stop();

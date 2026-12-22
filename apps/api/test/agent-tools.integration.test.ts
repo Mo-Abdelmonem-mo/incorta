@@ -1,9 +1,8 @@
 import type { UIMessage, UIMessageChunk } from 'ai';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PREVIEW_PORT } from '../src/sandbox/opensandbox.service.js';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
-import { countInSandbox, credentialRules, NO_POOL, sandboxes, sh } from './support/sandbox.js';
+import { countInSandbox, credentialRules, NO_POOL, previewText, sandboxes, sh } from './support/sandbox.js';
 import {
   BUILD,
   BUILD_DONE,
@@ -39,6 +38,9 @@ interface ToolResult {
 
 const WRITE_CALL = 'toolu_scripted_build_write';
 const SERVE_CALL = 'toolu_scripted_build_serve';
+
+/** Paths in the agent's working directory, as the harness shows them: without that directory. What ran is unchanged. */
+const shown = (text: string): string => text.replaceAll('/workspace/', '');
 
 describe('Claude Code reasoning and tool calls through the harness, with a scripted provider', () => {
   const config = testConfig({ ANTHROPIC_API_KEY: ANTHROPIC_CANARY });
@@ -102,12 +104,12 @@ describe('Claude Code reasoning and tool calls through the harness, with a scrip
     );
     const inputs = chunks.filter((chunk) => chunk.type === 'tool-input-available');
     expect(inputs).toMatchObject([
-      { toolName: 'write', input: { file_path: BUILD_FILE, content: BUILD_HTML }, providerExecuted: true, providerMetadata: { 'claude-code': { nativeToolName: 'Write' } } },
-      { toolName: 'bash', input: { command: BUILD_SERVER }, providerExecuted: true, providerMetadata: { 'claude-code': { nativeToolName: 'Bash' } } },
+      { toolName: 'write', input: { file_path: shown(BUILD_FILE), content: BUILD_HTML }, providerExecuted: true, providerMetadata: { 'claude-code': { nativeToolName: 'Write' } } },
+      { toolName: 'bash', input: { command: shown(BUILD_SERVER) }, providerExecuted: true, providerMetadata: { 'claude-code': { nativeToolName: 'Bash' } } },
     ]);
     const outputs = chunks.filter((chunk) => chunk.type === 'tool-output-available');
     expect(outputs).toMatchObject([
-      { toolCallId: WRITE_CALL, output: { type: 'create', filePath: BUILD_FILE } },
+      { toolCallId: WRITE_CALL, output: { type: 'create', filePath: shown(BUILD_FILE) } },
       { toolCallId: SERVE_CALL, output: { interrupted: false } },
     ]);
 
@@ -137,17 +139,15 @@ describe('Claude Code reasoning and tool calls through the harness, with a scrip
     for (const call of provider.modelRequests()) expect([call.path, call.credential]).toEqual(['/v1/messages', ANTHROPIC_CANARY]);
   });
 
-  it('left the file in the workspace and a server on the preview port that the host can reach', async () => {
+  it('left the file in the workspace and a server on the preview port that the API can reach', async () => {
     const session = await sandboxes.resume(await sandboxOf(), { allowedHosts: [] });
     try {
       expect(await session.readTextFile({ path: BUILD_FILE })).toBe(BUILD_HTML);
       expect(await sh(session, `stat -c %U ${BUILD_FILE}`)).toBe('node');
 
-      const endpoint = await session.getPortEndpoint({ port: PREVIEW_PORT });
       let served = '';
       await until(async () => {
-        const response = await fetch(endpoint.url, { headers: { ...endpoint.headers } }).catch(() => undefined);
-        served = response?.ok === true ? await response.text() : '';
+        served = await previewText(session.id).then(({ status, body }) => (status === 200 ? body : ''), () => '');
         return served !== '';
       }, 30_000);
       expect(served).toBe(BUILD_HTML);
@@ -162,8 +162,8 @@ describe('Claude Code reasoning and tool calls through the harness, with a scrip
     const parts = opened.messages.at(-1)?.parts.filter((part) => part.type !== 'step-start');
     expect(parts).toMatchObject([
       { type: 'reasoning', text: BUILD_THINKING, state: 'done' },
-      { type: 'tool-write', toolCallId: WRITE_CALL, state: 'output-available', input: { file_path: BUILD_FILE, content: BUILD_HTML }, output: { type: 'create' } },
-      { type: 'tool-bash', toolCallId: SERVE_CALL, state: 'output-available', input: { command: BUILD_SERVER }, output: { interrupted: false } },
+      { type: 'tool-write', toolCallId: WRITE_CALL, state: 'output-available', input: { file_path: shown(BUILD_FILE), content: BUILD_HTML }, output: { type: 'create' } },
+      { type: 'tool-bash', toolCallId: SERVE_CALL, state: 'output-available', input: { command: shown(BUILD_SERVER) }, output: { interrupted: false } },
       { type: 'text', text: BUILD_DONE, state: 'done' },
     ]);
     expect(parts).toHaveLength(4);
