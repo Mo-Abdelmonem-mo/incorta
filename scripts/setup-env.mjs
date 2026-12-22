@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
@@ -28,6 +29,19 @@ function hostAddressSeenFromContainers() {
   }
 }
 
+/**
+ * Whether an address belongs to this machine, found by listening on it for a moment. The address
+ * containers use for the host is this machine's own (docker0) with Docker on native Linux, and one
+ * inside Docker's virtual machine with Docker Desktop.
+ */
+function isOwnAddress(address) {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.once('error', () => resolve(false));
+    server.listen(0, address, () => server.close(() => resolve(true)));
+  });
+}
+
 function parse(text) {
   const values = new Map();
   for (const line of text.split(/\r?\n/)) {
@@ -40,28 +54,38 @@ function parse(text) {
 const existing = existsSync(envPath) ? parse(readFileSync(envPath, 'utf8')) : new Map();
 const generated = [];
 
+const template = readFileSync(examplePath, 'utf8').split(/\r?\n/);
+const toDetect = template.some((line) => {
+  const [key, value] = line.split('=');
+  return value === DETECT && [undefined, DETECT].includes(existing.get(key));
+});
+const address = toDetect ? hostAddressSeenFromContainers() : '';
+// On native Linux a container cannot reach a port published on 127.0.0.1, and the sandbox server is one.
+const publishHost = address !== '' && (await isOwnAddress(address)) ? address : '127.0.0.1';
+
 const templateKeys = new Set();
-const lines = readFileSync(examplePath, 'utf8')
-  .split(/\r?\n/)
-  .map((line) => {
-    const match = /^([A-Z0-9_]+)=(.*)$/.exec(line);
-    if (!match) return line;
-    const [, key, exampleValue] = match;
-    templateKeys.add(key);
-    const current = existing.get(key);
-    if (current !== undefined && current !== PLACEHOLDER && current !== DETECT) return `${key}=${current}`;
-    if (exampleValue === DETECT) {
-      const address = hostAddressSeenFromContainers();
-      const registryPort = existing.get('REGISTRY_PORT') ?? '4873';
-      generated.push(address === '' ? `${key} (not detected, left empty)` : key);
-      return `${key}=${address === '' ? '' : `http://${address}:${registryPort}`}`;
-    }
-    if (exampleValue !== PLACEHOLDER) return line;
+const lines = template.map((line) => {
+  const match = /^([A-Z0-9_]+)=(.*)$/.exec(line);
+  if (!match) return line;
+  const [, key, exampleValue] = match;
+  templateKeys.add(key);
+  const current = existing.get(key);
+  if (current !== undefined && current !== PLACEHOLDER && current !== DETECT) return `${key}=${current}`;
+  if (exampleValue === DETECT && key !== 'PACKAGE_REGISTRY_URL') {
     generated.push(key);
-    // The key that encrypts stored provider credentials: AES-256 takes exactly 32 bytes, read as Base64.
-    if (key === 'CREDENTIAL_MASTER_KEY') return `${key}=${randomBytes(32).toString('base64')}`;
-    return `${key}=${randomBytes(24).toString('hex')}`;
-  });
+    return `${key}=${publishHost}`;
+  }
+  if (exampleValue === DETECT) {
+    const registryPort = existing.get('REGISTRY_PORT') ?? '4873';
+    generated.push(address === '' ? `${key} (not detected, left empty)` : key);
+    return `${key}=${address === '' ? '' : `http://${address}:${registryPort}`}`;
+  }
+  if (exampleValue !== PLACEHOLDER) return line;
+  generated.push(key);
+  // The key that encrypts stored provider credentials: AES-256 takes exactly 32 bytes, read as Base64.
+  if (key === 'CREDENTIAL_MASTER_KEY') return `${key}=${randomBytes(32).toString('base64')}`;
+  return `${key}=${randomBytes(24).toString('hex')}`;
+});
 
 // Keep settings the template does not know about instead of dropping them on a re-run.
 const extra = [...existing].filter(([key]) => !templateKeys.has(key)).map(([key, value]) => `${key}=${value}`);

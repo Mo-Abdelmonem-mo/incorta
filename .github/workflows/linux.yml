@@ -1,0 +1,61 @@
+name: Linux
+
+# The whole stack on native Linux from a fresh clone: the documented setup, real sandboxes and the
+# browser suite. The model is the scripted stand-in and every secret is generated for the run.
+# Started by hand: it takes about half an hour of runner time.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stack:
+    name: ${{ matrix.lane }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: sandboxes
+            run: pnpm --filter @incorta/api test:integration command-output preview-hmr sandbox-access sandbox-contract sandbox-isolation workspace.integration package-mirror
+          - lane: agents
+            run: pnpm --filter @incorta/api test:integration agent-turn agent-tools codex credential-containment image-input routing-skills sandbox-pool
+          - lane: continuity
+            run: pnpm --filter @incorta/api test:integration continuity acceptance-
+          - lane: tls
+            run: pnpm test:tls
+          - lane: browser
+            run: pnpm --filter @incorta/web exec playwright install --with-deps chromium && pnpm test:browser
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Only for the tests. The stand-in for the model providers listens on ports 80 and 443 of this
+      # machine, and sandboxes look it up as host.docker.internal, a name only Docker Desktop has.
+      # The DNS server gets an address of its own, as it has outside a test.
+      - run: |
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+          sudo apt-get install -y -q dnsmasq-base
+          upstream=$(awk '/^nameserver/{print $2; exit}' /run/systemd/resolve/resolv.conf)
+          sudo ip address add 10.53.53.53/32 dev lo
+          sudo dnsmasq --bind-interfaces --listen-address=10.53.53.53 --no-hosts --no-resolv --server="$upstream" --address=/host.docker.internal/172.17.0.1
+          echo '172.17.0.1 host.docker.internal' | sudo tee -a /etc/hosts
+          echo '{"dns":["10.53.53.53"]}' > daemon.json
+          sudo mv daemon.json /etc/docker/daemon.json && sudo systemctl restart docker
+          docker run --rm alpine:3 nslookup host.docker.internal
+      - run: pnpm infra:up
+      - run: ${{ matrix.run }}
+      - if: failure()
+        run: docker compose ps && docker compose logs --tail 60 opensandbox registry
