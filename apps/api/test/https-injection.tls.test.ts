@@ -187,6 +187,14 @@ describe('credential injection over HTTPS with a controlled TLS fixture', () => 
     expect(seen.at(-1)?.credential).toBe(CANARY);
   });
 
+  it('answers the questions Claude Code asks at its start itself, over HTTPS as well', async () => {
+    const before = seen.length;
+    expect(await request('GET', '/api/claude_code/settings', PLACEHOLDER)).toMatch(/^status 404/);
+    expect(await request('GET', '/api/claude_code/policy_limits', PLACEHOLDER)).toMatch(/^status 404/);
+    expect(await request('GET', '/api/claude_code/other', PLACEHOLDER)).toMatch(/^failed/);
+    expect(seen).toHaveLength(before);
+  });
+
   it('closes a TLS connection to the provider address that names no server', async () => {
     // Without a server name the sidecar does not decrypt, so it could not see the request inside.
     const before = seen.length;

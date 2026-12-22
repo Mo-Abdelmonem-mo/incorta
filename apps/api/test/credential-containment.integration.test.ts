@@ -116,6 +116,20 @@ describe('credential containment with synthetic credentials', () => {
     await refused(openai, 'POST', '/v1/chat/completions', 'authorization', `Bearer ${openaiPlaceholder}`);
   });
 
+  it('answers what Claude Code asks for at every start itself, and still delivers none of it', async () => {
+    // Claude Code asks for organisation settings before each session and waits for the answer. With
+    // the connection just ended it asks again five times, for about 17 seconds in all.
+    for (const path of ['/api/claude_code/settings', '/api/claude_code/policy_limits', '/api/claude_code/settings?a=1']) {
+      expect(await refused(anthropic, 'GET', path, 'x-api-key', anthropicPlaceholder)).toBe('answered 404');
+      expect(await refused(anthropic, 'GET', path, 'x-api-key', 'guessed-value')).toBe('answered 404');
+    }
+    // Only those two questions are answered. Everything else still gets nothing.
+    expect(await refused(anthropic, 'POST', '/api/claude_code/settings', 'x-api-key', anthropicPlaceholder)).toBe('no answer');
+    expect(await refused(anthropic, 'GET', '/api/claude_code/settings/more', 'x-api-key', anthropicPlaceholder)).toBe('no answer');
+    expect(await refused(anthropic, 'GET', '/v1/models', 'x-api-key', anthropicPlaceholder)).toBe('no answer');
+    expect((await send(anthropic, 'POST', '/v1/messages', 'x-api-key', anthropicPlaceholder)).seen).toBe(ANTHROPIC_CANARY);
+  });
+
   it('reaches the provider host on no port but the ones that pass through the credential proxy', async () => {
     // A listener on the same host as the provider stand-in, on a port the proxy does not handle.
     let connections = 0;

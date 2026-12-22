@@ -34,6 +34,10 @@ by storing the strings it redacts from response headers; this addon reads that l
    its destination address says so, and an injected request must name the same host in all of
    them. Connections on these ports that cannot be read (TLS that upstream chose not to
    decrypt, or bytes that are not HTTP) are closed, since they could carry the same request.
+   Two of those requests are answered here, with an empty 404, instead of being dropped: the
+   organisation settings and policy limits Claude Code asks for whenever it starts. It waits for
+   the settings and asks again five times when the connection just ends, which held back the
+   first word of every Claude Code turn by about 17 seconds. Nothing is sent on either way.
    Not covered: a host that has never had a binding in this sidecar, a provider address this
    sidecar has not seen used, and ports this proxy is not given (only TCP 80 and 443 are).
 
@@ -62,6 +66,8 @@ MAX_PER_WINDOW = int(os.environ.get("INCORTA_MAX_INJECTED_REQUESTS_PER_MINUTE", 
 # Headers a provider reads a key from. On an injected request each one present must hold the
 # stored credential.
 KEY_HEADERS = ("x-api-key", "authorization")
+# What Claude Code asks the provider's host for at every start, and what "there is none" looks like.
+STARTUP_QUESTIONS = ("/api/claude_code/settings", "/api/claude_code/policy_limits")
 # More provider addresses than any sandbox reaches; past it a new one is refused, not forgotten.
 MAX_ADDRESSES = 256
 
@@ -285,10 +291,21 @@ def _blank(secrets: list[bytes]):
     return modify
 
 
+def _startup_question(flow: http.HTTPFlow) -> bool:
+    request = flow.request
+    body = request.headers.get("content-length", "0").strip() != "0" or "transfer-encoding" in request.headers
+    return request.method == "GET" and not body and request.path.split("?", 1)[0] in STARTUP_QUESTIONS
+
+
 def requestheaders(flow: http.HTTPFlow) -> None:
     try:
         injected = bool(_secrets(flow))
         if not _provider_request_allowed(flow, injected):
+            if not injected and _startup_question(flow):
+                # An answer set here is the whole exchange: the proxy opens no connection for it.
+                flow.request.stream = False
+                flow.response = http.Response.make(404)
+                return
             flow.kill()
             return
         if not injected:
