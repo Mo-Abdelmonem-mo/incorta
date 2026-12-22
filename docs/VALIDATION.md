@@ -16,7 +16,7 @@ Scripted provider. Windows 11 with Docker Desktop, unless stated otherwise.
 |---|---|---|
 | Lint, type checks, builds | `pnpm lint`, `pnpm typecheck`, `pnpm build` | Clean |
 | Web unit | `pnpm test` | 209 passed |
-| API unit | `pnpm test` | 409 passed, 1 skipped: this Windows host may not create a symbolic link |
+| API unit | `pnpm test` | 410 passed, 1 skipped: this Windows host may not create a symbolic link |
 | Backend: API, PostgreSQL, Redis, scripted agent | `pnpm test:backend` | 246 passed |
 | Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 186 passed. Three of them first failed on an answer that the restored agent session had changed; the expectation was corrected and their two files passed again |
 | Credential injection over HTTPS | `pnpm test:tls` | 13 passed |

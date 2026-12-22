@@ -153,6 +153,8 @@ its containers, which can open the server's local ports like any account. `deplo
   `{ "host-gateway-ips": ["10.0.2.100"] }`.
 - In `.env`: `DOCKER_SOCKET=/run/user/<id>/docker.sock`, `OPENSANDBOX_PUBLISH_HOST=127.0.0.1`,
   `OPENSANDBOX_ENDPOINT_HOST=10.0.2.100`, `PACKAGE_REGISTRY_URL=http://10.0.2.100:4873`, `FRONT_PROXY=10.0.2.2/32`.
+- A sandbox whose random port is taken gets another one, as with the server's Docker. A rootless Docker reports this in
+  words the sandbox server does not know, so `docker-guard` adds the ones it does.
 - The key files belong to the first number of the account in `/etc/subuid` plus 10000, not to 10001.
 - Limits for everything the account runs belong in `user-<id>.slice`; the home directories of the other accounts must be
   closed to it. Run `deploy/preflight.sh` as root with the account's `DOCKER_HOST`.

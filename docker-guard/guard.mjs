@@ -252,6 +252,20 @@ export function createDockerGuard({ dockerSocket, log = () => undefined, ...opti
     response.pipe(res);
   };
 
+  /**
+   * Starts a container. The server picks a host port at random and tries another when Docker says the
+   * address is in use. A rootless Docker fails for the same reason in words the server does not know.
+   */
+  const start = async (res, pending) => {
+    const response = await pending;
+    if (response.statusCode !== 500) return relay(res, response);
+    const raw = await readAll(response);
+    const text = raw.toString('utf8');
+    if (!text.includes('slirp_add_hostfwd failed')) return answer(res, 500, raw);
+    log('a host port was taken');
+    return answer(res, 500, { message: `${JSON.parse(text).message}: address already in use` });
+  };
+
   async function handle(req, res) {
     const [rawPath, ...rawQuery] = req.url.split('?');
     // Escapes are refused, so a path means the same here and in Docker. The one exception is the "@"
@@ -329,7 +343,8 @@ export function createDockerGuard({ dockerSocket, log = () => undefined, ...opti
         await requireNoBody(req);
         const { id } = await owned(version, reference);
         const wait = /^\d{1,3}$/.test(query.get('t') ?? '') ? { t: query.get('t') } : {};
-        return relay(res, docker('POST', target(`${id}/${action}`), { query: action === 'stop' ? wait : {} }));
+        const pending = docker('POST', target(`${id}/${action}`), { query: action === 'stop' ? wait : {} });
+        return action === 'start' ? start(res, pending) : relay(res, pending);
       }
       case 'POST update':
         // Sent on every renewal with new labels, which Docker accepts and ignores: labels cannot
