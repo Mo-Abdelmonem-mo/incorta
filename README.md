@@ -95,13 +95,14 @@ it.
 | OpenCode | Claude Sonnet 5.5, Claude Haiku 5.5, GPT-5.6 Sol, GPT-5.4 mini |
 | Codex | GPT-5.6 Sol, GPT-5.4 mini |
 
-**Assignment coverage.** All 13 must-haves work, agent questions with all three agents. Stretch goals done: keys
-outside the sandbox, idle stop and resume, tokens and cost, active time, more agents and models, operations
-view, and the [cloud-ready document](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling) (a design for AWS and GCP that has not
-been run on either). Partly done: fast first reply, which meets its targets in some cases only.
+Every pair in this table has completed a turn with its real provider. All three agents can ask the user a question
+during a turn.
 
-Every pair in this table has completed a turn with its real provider. Each requirement of the assignment,
-with its evidence and gaps, is in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+**Cloud.** [DEPLOYMENT.md, section 13](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling) is a design for AWS and GCP. It has not
+been run on either.
+
+Each requirement of the assignment, with its implementation, evidence and gaps, is in
+[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 **Settings** reach a provider only where the agent's adapter supports them: effort for all three agents, the
 largest answer and the agent's own repeats for Claude Code only. An unsupported setting is refused, not dropped.
