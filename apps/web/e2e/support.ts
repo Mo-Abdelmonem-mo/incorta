@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Locator, type Page } from '@playwright/test';
+import { type Browser, type BrowserContext, expect, type Locator, type Page } from '@playwright/test';
 
 /** Markers understood by the scripted provider (apps/api/test/support/scripted-provider.ts). */
 export const BUILD = 'SCRIPT-BUILD';
@@ -9,7 +9,10 @@ export const SLOW = 'SCRIPT-SLOW';
 export const ASK = 'SCRIPT-ASK';
 export const FAIL = 'SCRIPT-FAIL';
 export const DOWN = 'SCRIPT-DOWN';
+export const WHO = 'SCRIPT-WHO';
 export const REPLY = 'Hello from the scripted provider.';
+/** What the scripted provider answers a `WHO` prompt with: the model it was asked for and the endpoint the request arrived on. */
+export const whoAnswered = (model: string, path: string): string => `Answered as ${model} on ${path}.`;
 
 /**
  * The administrator the browser-test server creates (apps/api/test/support/browser-test-server.ts).
@@ -113,6 +116,64 @@ export async function signInAsAdmin(page: Page): Promise<void> {
 export async function openAdminScreen(page: Page, name: 'Overview' | 'Agents & Models' | 'Model Routing' | 'Skills' | 'Playground' | 'Users' | 'Limits & Security'): Promise<void> {
   await page.getByRole('navigation', { name: 'Control Center' }).getByRole('link', { name }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+}
+
+/** The sandbox state as the chat's header says it, in words. */
+export const sandboxPill = (page: Page, label: string): Locator => page.getByRole('status').filter({ hasText: label });
+
+/**
+ * The page as it is now on a phone-sized screen: nothing is wider than the screen, and the
+ * accessibility check passes there too. The layout follows the new width a render later, so
+ * the check waits; an overflow that stays fails it. The wide screen is put back afterwards.
+ */
+export async function expectFitsNarrowScreen(page: Page, whileNarrow: () => Promise<void> = () => Promise.resolve()): Promise<void> {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await whileNarrow();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expectNoAccessibilityViolations(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+/** A second browser signed in as the synthetic administrator, through the API. The caller closes it. */
+export async function newAdminContext(browser: Browser): Promise<BrowserContext> {
+  const context = await browser.newContext();
+  expect((await context.request.post('/api/session/sign-in', { data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status()).toBe(200);
+  return context;
+}
+
+/** One chat's row in the administrator's list of sandboxes, as the API gives it. */
+export interface ListedSandbox {
+  chatId: string | null;
+  sandboxId: string | null;
+  lifecycle: 'running' | 'saving' | 'stopped' | 'warm';
+  runtimeState: string | null;
+  snapshot: { version: number; reason: string } | null;
+  error: string | null;
+}
+
+/** What the control center knows of a chat's sandbox; undefined when the chat has neither a sandbox nor a saved workspace. */
+export async function listedSandbox(admin: BrowserContext, chatId: string): Promise<ListedSandbox | undefined> {
+  const response = await admin.request.get('/api/admin/sandboxes');
+  expect(response.status()).toBe(200);
+  const { sandboxes } = (await response.json()) as { sandboxes: ListedSandbox[] };
+  return sandboxes.find((sandbox) => sandbox.chatId === chatId);
+}
+
+/** Whether this deployment can save a workspace at all: without object storage nothing is ever stopped with its files kept. */
+export async function snapshotsAvailable(admin: BrowserContext): Promise<boolean> {
+  return ((await (await admin.request.get('/api/admin/sandboxes')).json()) as { snapshotsAvailable: boolean }).snapshotsAvailable;
+}
+
+/**
+ * Changes how long a sandbox may sit unused before the application saves and stops it, on the
+ * browser-test server only (its control port, see apps/api/test/support/browser-test-server.ts),
+ * and returns the value it replaced. The application's own timer still does the stopping.
+ */
+export async function setIdleStopSeconds(seconds: number): Promise<number> {
+  const port = process.env['BROWSER_TEST_CONTROL_PORT'] ?? '3902';
+  const response = await fetch(`http://127.0.0.1:${port}/idle-stop-seconds/${String(seconds)}`, { method: 'PUT' });
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { previous: number }).previous;
 }
 
 /** A real 1x1 PNG: the server decides what an attachment is from its bytes. */

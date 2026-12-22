@@ -1,10 +1,22 @@
 import { expect, type Page, test } from '@playwright/test';
-import { ADMIN_EMAIL, composer, expectNoAccessibilityViolations, fillSignIn, openAdminScreen, shot, signInAsAdmin } from './support';
+import {
+  ADMIN_EMAIL,
+  composer,
+  conversation,
+  expectNoAccessibilityViolations,
+  fillSignIn,
+  newAdminContext,
+  openAdminScreen,
+  REPLY,
+  shot,
+  signInAsAdmin,
+  signInAsNewUser,
+} from './support';
 
 /**
  * Accounts in a browser, against the real API: an administrator creates a user, and what the
- * administrator then does to the account is seen from the user's own browser. No agent turn
- * runs here.
+ * administrator then does to the account is seen from the user's own browser. Only the last
+ * test runs an agent turn.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -139,5 +151,50 @@ test('an administrator creates a user, who signs in, changes the password, and i
     for (const secret of [firstPassword, chosen, resetPassword]) await expect(audit).not.toContainText(secret);
   } finally {
     await userContext.close();
+  }
+});
+
+test('an administrator limits what one account may spend: its next turn is refused with the reason, and runs once the limit is removed', async ({ page: user, browser }) => {
+  test.setTimeout(240_000);
+  const { email } = await signInAsNewUser(user);
+  await user.goto('/');
+  const adminContext = await newAdminContext(browser);
+  try {
+    const admin = await adminContext.newPage();
+    await admin.goto('/admin');
+    await openAdminScreen(admin, 'Users');
+    const limits = admin.getByRole('region', { name: 'Spending limit per account' });
+    const row = admin.getByRole('row', { name: new RegExp(email) });
+
+    // Nothing chosen: refused at the fields, and nothing is saved.
+    await limits.getByRole('button', { name: 'Save limit' }).click();
+    await expect(limits).toContainText('Nothing was saved. Check the marked fields.');
+
+    // Less than one turn holds back, so the account's first turn is already over it.
+    await limits.getByLabel('Account').click();
+    await admin.getByRole('option', { name: email }).click();
+    await expect(limits.getByRole('button', { name: 'Remove limit' })).toBeDisabled();
+    await limits.getByLabel('Spending limit (USD)').fill('0.01');
+    await limits.getByRole('button', { name: 'Save limit' }).click();
+    await expect(row).toContainText('$0.01');
+    await expectNoAccessibilityViolations(admin);
+
+    await composer(user).fill('Say hello.');
+    await user.getByRole('button', { name: 'Send message' }).click();
+    await expect(user.getByRole('alert')).toContainText('This account has reached the spending limit an administrator set for it, so the turn was not started.');
+    await expect(conversation(user).getByText(REPLY)).toHaveCount(0);
+    await expectNoAccessibilityViolations(user);
+
+    await limits.getByRole('button', { name: 'Remove limit' }).click();
+    await expect(row).not.toContainText('$0.01');
+    await composer(user).fill('Say hello.');
+    await user.getByRole('button', { name: 'Send message' }).click();
+    await expect(conversation(user).getByText(REPLY)).toBeVisible({ timeout: 90_000 });
+
+    await openAdminScreen(admin, 'Limits & Security');
+    const audit = admin.getByRole('group', { name: 'Audit log' });
+    await expect(audit.getByRole('row', { name: /user_spend_limit_changed/ })).toHaveCount(2);
+  } finally {
+    await adminContext.close();
   }
 });
