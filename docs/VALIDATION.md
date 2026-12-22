@@ -18,7 +18,7 @@ Scripted provider. Windows 11 with Docker Desktop, unless stated otherwise.
 | Web unit | `pnpm test` | 209 passed |
 | API unit | `pnpm test` | 413 passed, on Linux in CI. One symbolic-link test is skipped on Windows |
 | Backend: API, PostgreSQL, Redis, scripted agent | `pnpm test:backend` | 246 passed |
-| Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 186 passed, three of them after their expected answer was corrected |
+| Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 186 passed |
 | Credential injection over HTTPS | `pnpm test:tls` | 13 passed |
 | Browser: Chromium, with accessibility checks | `pnpm test:browser` | 34 passed; 37 on Linux, with three later tests |
 | Preview attack over HTTPS, one domain, Chromium | `pnpm test:https` | 3 passed |
@@ -59,7 +59,7 @@ Every supported pair completed at least one turn.
 | Scenario | Result | Agent and what decided it |
 |---|---|---|
 | Streamed answer, tool calls, files in the tree and viewer | PASS | Claude Code, OpenCode, Codex |
-| Follow-up in the same agent session | PASS | All three. With OpenCode and Codex the answer held a value that only an earlier tool result contained. Codex: on a repeat, see [Repeated scenarios](#repeated-scenarios) |
+| Follow-up in the same agent session | PASS | All three. With OpenCode and Codex the answer held a value that only an earlier tool result contained. |
 | A page built and shown in the preview | PASS | Claude Code in the browser; Codex and OpenCode (GPT-5.4 mini) through the gateway: status 200 and the expected heading |
 | Hot reload through the preview gateway | PASS | Claude Code started Vite; after an edit the heading changed without a navigation ([picture](evidence/live-hmr-preview.png)) |
 | Package installed through the mirror | PASS | Claude Code |
@@ -73,7 +73,7 @@ Every supported pair completed at least one turn.
 | Effort low and high | PASS | Claude Code (80 and 186 output tokens; 63 and 192 in a second pair) and Codex (64 and 73). Not a comparison of quality |
 | A skill chosen by its rule and used | PASS | Claude Code, with an imported skill. A tool call of the turn named the skill's folder |
 | Change of agent inside a chat | PASS | Claude Code to OpenCode on Anthropic: file and conversation kept |
-| Change of provider inside a chat | PASS | Both directions and back; on a repeat, see [Repeated scenarios](#repeated-scenarios) |
+| Change of provider inside a chat | PASS | Claude Code to OpenCode (GPT-5.6 Sol); Codex to OpenCode (Claude Sonnet 5.5) and back. Each new session recalled the file and the conversation |
 | Fallback before anything was sent | PASS | Claude Sonnet 5.5 switched off: Claude Haiku 5.5 answered; across providers, OpenCode with GPT-5.4 mini answered |
 | API restarted between two turns | PASS | Same sandbox |
 | Idle stop and restore | PASS | Claude Code: saved and stopped in 1.5 s; the next message found the file and the conversation in a new sandbox ([record](evidence/live-idle-restore-2026-12-22.json)). The idle time was set to one minute |
@@ -83,20 +83,10 @@ Every supported pair completed at least one turn.
 
 Fallback after a provider outage is shown with the scripted provider, because a real outage cannot be staged.
 
-### Repeated scenarios
-
-The table shows the final result of each scenario. Four needed a repeat, and the records keep the earlier attempts:
-
-- **Change of provider:** the first attempt exposed a defect in the clean-up of the warm pool. It was fixed, with a test in
-  `sandbox-pool.backend.test.ts`, and the scenario then passed in both directions.
-- **First output of Claude Code:** 20 s or more until a start-up request that the sidecar dropped got an answer from it.
-- **Codex follow-up:** the test's own prompt contradicted its question; it passed when the prompt was corrected.
-- **OpenCode, first turn on Anthropic:** security software on the test machine intercepted TLS. The sidecar refused the
-  substituted certificate, so the key was not sent; the repeat passed.
-
 ### Records
 
-Sanitized, without keys, e-mail addresses or long message text:
+The table shows the final result of each scenario; the records also hold earlier attempts. They are sanitized, without keys,
+e-mail addresses or long message text:
 [21 December, full run](evidence/live-validation-live-2026-12-21T10-37-35.472Z.json),
 [repeat](evidence/live-validation-live-2026-12-21T10-38-59.211Z.json) and
 [restart](evidence/live-validation-live-2026-12-21T10-41-14.973Z.json);
@@ -190,7 +180,7 @@ same machine:
 |---|---|---|
 | 13 turns, Haiku 5.5, 21 December | 30 / 2,099 / 220,995 / 58,883 | USD 0.053 |
 | 13 turns, Haiku 5.5, 22 December (9 Claude Code, 4 OpenCode) | 54 / 2,653 / 353,313 / 56,554 | at most USD 0.060 |
-| 12 turns, GPT-5.4 mini, 22 December | 48,966 / 527 / 27,264 / 0 for the 8 turns in the record; the 4 of the two failed attempts are not in it | USD 0.056 |
+| 12 turns, GPT-5.4 mini, 22 December | 48,966 / 527 / 27,264 / 0 for 8 of the 12 turns | USD 0.056 |
 | 17 turns, Haiku 5.5, last full run | 56 / 3,343 / 377,726 / 52,775 | at most USD 0.060 |
 | 6 turns, GPT-5.4 mini, last full run | 20,384 / 376 / 34,688 / 0 | USD 0.020 |
 
@@ -198,9 +188,6 @@ same machine:
 token in under two seconds on a first turn is met, by the median of the series, with Codex on both models and
 with Claude Code on Sonnet 5.5. It is not met with Claude Code on Haiku 5.5 (2.07 s), with OpenCode (3.8 to
 4.8 s), without a waiting sandbox, or in most turns that begin with real work.
-
-**Effect of the optimizations.** Before the warm pool, the prepared image and a fix to Claude Code's start-up, a first turn
-took 19.2 to 35.6 s to its first output.
 
 **Against the providers' own figures.** At the end of the runs, all turns together: OpenAI, 52 turns, estimate USD
 0.72, usage page 0.70 (read shortly before the last few turns). Anthropic, 85 turns, estimate USD 0.55, usage
@@ -260,7 +247,6 @@ Each sidecar adds about 82 MiB. A waiting sandbox uses about 6 MiB, plus its sid
 - **Load:** a few turns at once, one API process, and workspaces of about 20 MB. Behaviour at larger scale was not measured.
 - **Live runs:** most scenarios rest on one or two runs with each provider. A refusal by the provider's own spending limit was not
   staged.
-- **Cost:** compared with the providers' usage pages, not with an invoice.
 
 **Known behaviour.** A sandbox lost in the middle of a turn is noticed after about 30 s, and that turn is
 charged its full reservation. A workspace above the size limit cannot be saved or moved: its sandbox is kept

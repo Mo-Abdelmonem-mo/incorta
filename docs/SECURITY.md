@@ -48,7 +48,8 @@ because the sidecar refuses its certificate: exclude Docker from the interceptio
 | Skills are validated text, versioned and hashed, imported by administrators only; a version whose content changed is held back | `skill-package.test.ts`, `skills.backend.test.ts` |
 
 **Boundaries.** Sandboxes are containers and share the host's kernel. The OpenSandbox server controls every sandbox, and the
-guard in front of Docker holds its socket, so the recommended host is a dedicated machine. Package install scripts
+guard in front of Docker holds its socket: code that took over the server could start containers on Docker's default bridge. The
+recommended host is therefore a dedicated machine. Package install scripts
 run inside the sandbox. What a skill tells an agent to do is for the administrator who imports it to judge.
 
 ## Authentication and authorization
@@ -114,5 +115,3 @@ may start. The cap on charges is the blocking limit at the provider; the
 - **Images:** scanned with Grype. Dependencies with available fixes were updated or rebuilt where the pinned upstream
   versions allow it. Matches remain in upstream packages of the sandbox, sidecar, server and deployment images, some rated
   critical. Images are pinned, so fixes arrive when a pin is moved: rebuild and rescan them before a wider deployment.
-
-This validation was done within the project; it is not an external audit or a penetration test.

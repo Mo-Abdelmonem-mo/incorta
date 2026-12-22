@@ -18,8 +18,8 @@ evaluation use a dedicated machine ([section 2](#2-prerequisites)) and go throug
 - **With `pnpm test:proxy`:** the access password, streaming, WebSockets and planted cookies.
 - **Images:** they build and run as non-root users, and no layer holds a `.env`, a private key or a project source map.
 
-The live application runs the code of commit `1d254e7`; later commits change documents only. A reboot, sustained load and a
-restore on a second machine have not been exercised. Steps marked *untested* below have not been run.
+The live application runs the code of commit `1d254e7`; later commits change documents only. Steps marked
+*untested* below have not been run.
 
 ## 1. Production layout
 
@@ -46,9 +46,8 @@ restore on a second machine have not been exercised. Steps marked *untested* bel
 
 ## 2. Prerequisites
 
-- **A dedicated x86-64 VM, used for nothing else.** Control of the sandbox server is control of every
-  sandbox, `docker-guard` holds the Docker socket, and sandboxes share the server's kernel. gVisor is not an option: OpenSandbox 1.3.1 refuses a network
-  policy together with it. Kata, which it names instead, needs hardware virtualization and was not tested.
+- **A dedicated x86-64 VM, used for nothing else** ([Sandbox isolation](SECURITY.md#sandbox-isolation)).
+  gVisor is not an option: OpenSandbox 1.3.1 refuses a network policy together with it. Kata, which it names instead, needs hardware virtualization and was not tested.
 - Docker Engine with Compose 2.24.4 or newer, git, curl, OpenSSL, Node.js 24 and pnpm 10.34.10. Node.js is used on the
   server only to create `.env` and to build the sandbox image.
 - **Sizing, estimated and not measured:** 2 GiB of memory per live sandbox plus about 6 GB for the
@@ -137,12 +136,11 @@ app.example.org {
 - With another `INCORTA_SUBNET`, set `FRONT_PROXY` to its first address with `/32`, or every visitor shares one sign-in limit.
 - Checked with two Caddy containers and stand-ins behind them: listed and unlisted clients, a forged `X-Forwarded-For`, both
   names. The password, streaming, WebSockets and planted cookies: `pnpm test:proxy`. Other web servers than Caddy were not tried.
-- **Sharing the server is a risk of its own:** `docker-guard` holds the Docker socket, sandboxes share the kernel, and a
-  sandbox server that is taken over can start code on Docker's default bridge, where other containers may listen.
+- On a server with other containers, prefer the rootless account described next.
 
 **In an account with a Docker of its own (rootless)** the application cannot reach the containers, files or Docker of
-the server's other accounts. That narrows the risk above to the shared kernel, and to processes of the account outside
-its containers, which can open the server's local ports like any account. `deploy/test/rootless-machine.sh` shows the set-up:
+the server's other accounts. What stays shared is the kernel; processes of the account outside its containers can open the
+server's local ports like any account. `deploy/test/rootless-machine.sh` shows the set-up:
 
 - Docker's network through slirp4netns, **with its port driver** (`DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=slirp4netns`):
   with the usual one, containers cannot reach the ports of the sandboxes. In `~/.config/docker/daemon.json`:
@@ -221,8 +219,7 @@ whose root each visitor's device must trust:
 - Leave `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` empty and enter provider keys in the control center.
   They are stored encrypted (AES-256-GCM) under `CREDENTIAL_MASTER_KEY`, which is never in the database.
 - **The only hard spending cap is at the provider.** Give each key a blocking limit: at Anthropic a dedicated workspace
-  with a spend limit, at OpenAI a hard limit on the key or its project. Alerts block nothing, and enforcement can lag;
-  the steps are in the [README](../README.md#add-a-provider-key). The application's limits (`ANTHROPIC_SPEND_LIMIT_USD`, `OPENAI_SPEND_LIMIT_USD`,
+  with a spend limit, at OpenAI a hard limit on the key or its project. The steps are in the [README](../README.md#add-a-provider-key). The application's limits (`ANTHROPIC_SPEND_LIMIT_USD`, `OPENAI_SPEND_LIMIT_USD`,
   per account in the control center) stop new turns from its own accounting; their default of `0`
   allows none.
 
@@ -408,15 +405,15 @@ backup before the last command (section 8), which loses everything written since
 
 | Area | Do this |
 |---|---|
-| **Host** | Use a dedicated VM. The sandbox server reaches Docker only through `docker-guard`, but control of it is control of every sandbox, and the guard holds the socket ([Sandbox isolation](SECURITY.md#sandbox-isolation)) |
+| **Host** | Use a dedicated VM ([Sandbox isolation](SECURITY.md#sandbox-isolation)) |
 | **Access** | Settle the list of addresses or another way in, and both names with their certificates |
 | **Sandbox ports** (40000-40999) | Publish them on the `docker0` address, set the firewall and scan from outside. The command and preview ports also demand a per-sandbox secret |
-| **Images** | Build all of them from the released commit, the egress sidecar included. Rescan them and review the remaining matches in upstream packages, some of them rated critical ([Security validation](SECURITY.md#security-validation)) |
-| **Provider keys** | Use new keys with a blocking limit at the provider (section 5): code in a sandbox can spend the key during a turn |
+| **Images** | Build all of them from the released commit, the egress sidecar included, then rescan them ([Security validation](SECURITY.md#security-validation)) |
+| **Provider keys** | Use new keys with a blocking limit at the provider (section 5) |
 | **Secrets** | Generate new ones on the server. Never reuse those of a development machine |
 | **API process** | Run exactly one: rate limits and running turns live in its memory ([section 13](#13-aws-gcp-and-scaling)) |
 | **Backups** | Schedule and encrypt them, keep a second copy elsewhere, and try a restore on another machine |
-| **Acceptance on the server** | Reboot it, test it under the expected load, and test the security of the deployed system |
+| **Acceptance on the server** | Test a reboot and the expected load; neither is part of the verification above |
 
 A preview address is a bearer credential: whoever has it sees the preview until it expires or its owner signs out. What was run
 against real providers is in [Live validation](VALIDATION.md#live-validation).

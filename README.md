@@ -225,12 +225,12 @@ create a sandbox. Method, tokens and all figures: [docs/VALIDATION.md](docs/VALI
 
 - **Deployment scope.** The project is packaged for one Linux server and a small group of users. One API process holds the
   running turns; [DEPLOYMENT.md, section 13](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling) describes the steps to scale out.
-- **Host isolation.** Sandboxes share the host's kernel, and the sandbox server controls all of them. Use a dedicated machine.
-- **Provider spending.** Sandbox code never sees the provider key, but uses it through the sidecar during a turn, at a bounded
-  rate. Displayed costs are estimates; the limit at the provider is the cap.
+- **Costs.** Displayed costs are estimates from token counts and list prices. The limit at the provider is the cap.
 - **Continuity.** An agent resumes its own session after an idle stop. After a change of agent or model, a new session gets
   the files and the conversation as text, without the earlier tool history.
 - **Platforms.** Tested in Chromium, on Windows with Docker Desktop and on Linux.
+
+Trust boundaries and controls are in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Documents
 
