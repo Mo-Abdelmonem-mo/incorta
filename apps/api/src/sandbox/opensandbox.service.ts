@@ -1,9 +1,11 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConnectionConfig, Sandbox, SandboxApiException, SandboxManager } from '@alibaba-group/opensandbox';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import type { CredentialPolicy } from './credential-vault-mapping.js';
 import { OpenSandboxSession } from './opensandbox-session.js';
+import { type GuardedConnect, guardedConnect, previewKey, previewVerifier } from './preview-guard.js';
 
 /** Port the agent bridge listens on inside the sandbox. */
 export const BRIDGE_PORT = 4319;
@@ -21,6 +23,25 @@ export const ACCESS_NONCE_KEY = 'incorta-access';
 export const ACCESS_HEADER = 'X-EXECD-ACCESS-TOKEN';
 const ACCESS_KEY_LABEL = 'incorta/sandbox-access/v1';
 const ACCESS_NONCE = /^[0-9a-f]{32}$/;
+
+/**
+ * Metadata key that holds the nonce a sandbox's preview key is derived from (see
+ * `preview-guard.ts`). A sandbox without it was created before its preview port had a guard:
+ * that port answers any program on this machine, as it did then, until the sandbox is deleted.
+ */
+export const PREVIEW_NONCE_KEY = 'incorta-preview';
+const PREVIEW_KEY_LABEL = 'incorta/sandbox-preview/v1';
+/**
+ * How the guard is given the public half of the key: as one entry of a variable the sandbox
+ * server passes on to the egress sidecar and to nothing else. `egress/incorta_ports.py` takes the
+ * entry out again before OpenSandbox reads the variable.
+ */
+const PREVIEW_VERIFIER_ENV = 'OPENSANDBOX_EGRESS_METRICS_EXTRA_ATTRS';
+const PREVIEW_VERIFIER_NAME = 'incorta_preview_key';
+/** How long the preview port has to show that a server answers on it. */
+const PREVIEW_PROBE_MS = 1500;
+/** Sandboxes whose guard is remembered: far more than run at once. The oldest is forgotten first. */
+const MAX_REMEMBERED_GUARDS = 4096;
 
 export interface SandboxAccess {
   /** Hosts the sandbox may reach. Everything else is denied. */
@@ -49,10 +70,15 @@ export class OpenSandboxService {
   private readonly connection: ConnectionConfig;
   /** Derived from the sandbox server's key, so that key is never itself used to sign anything. */
   private readonly accessKey: Buffer;
+  /** Derived the same way under its own label: neither key opens what the other does. */
+  private readonly previewSecret: Buffer;
+  /** How to pass the preview guard of each sandbox `inspect` has seen; null for one created without a guard. */
+  private readonly previewGuards = new Map<string, GuardedConnect | null>();
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
     this.connection = this.connectionFor(undefined);
     this.accessKey = createHmac('sha256', config.openSandbox.apiKey).update(ACCESS_KEY_LABEL).digest();
+    this.previewSecret = createHmac('sha256', config.openSandbox.apiKey).update(PREVIEW_KEY_LABEL).digest();
   }
 
   /**
@@ -107,6 +133,7 @@ export class OpenSandboxService {
     const nonce = randomBytes(16).toString('hex');
     const connection = this.connectionFor(nonce);
     const verifier = createHash('sha256').update(this.accessToken(nonce)).digest('hex');
+    const previewNonce = randomBytes(16).toString('hex');
     const sandbox = await Sandbox.create({
       connectionConfig: connection,
       image: this.config.sandbox.image,
@@ -132,6 +159,10 @@ export class OpenSandboxService {
         // Only a hash of the token: what runs in the sandbox can read this, and cannot turn it
         // back into the token. The format is execd's own, "sha256:<key id>:<nonce>:<hash>".
         EXECD_ACCESS_TOKEN: `sha256:v1:${nonce}:${verifier}`,
+        // For the guard in front of the preview port, which runs in the egress sidecar: the public
+        // half of this sandbox's preview key. The sandbox server gives this variable to the sidecar
+        // only, so the workspace does not even see that much.
+        [PREVIEW_VERIFIER_ENV]: `${PREVIEW_VERIFIER_NAME}=${previewVerifier(previewKey(this.previewSecret, previewNonce))}`,
         ...(registry === undefined
           ? {}
           : {
@@ -144,7 +175,7 @@ export class OpenSandboxService {
       },
       // Real credentials are injected by the egress sidecar, outside the workload.
       credentialProxy: { enabled: true },
-      metadata: { ...metadata, [ACCESS_NONCE_KEY]: nonce },
+      metadata: { ...metadata, [ACCESS_NONCE_KEY]: nonce, [PREVIEW_NONCE_KEY]: previewNonce },
       ...(abortSignal === undefined ? {} : { signal: abortSignal }),
     });
     return this.toSession(sandbox, access, connection);
@@ -198,6 +229,7 @@ export class OpenSandboxService {
     }
     try {
       const [info, endpoint] = await Promise.all([handle.getInfo(), handle.getEndpoint(PREVIEW_PORT)]);
+      this.rememberGuard(sandboxId, info.metadata?.[PREVIEW_NONCE_KEY]);
       return { state: info.status.state, previewUrl: `http://${endpoint.endpoint}/`, expiresAt: info.expiresAt, createdAt: info.createdAt };
     } catch (error) {
       if (error instanceof SandboxApiException && error.statusCode === 404) return undefined;
@@ -205,6 +237,55 @@ export class OpenSandboxService {
     } finally {
       await handle.close();
     }
+  }
+
+  private rememberGuard(sandboxId: string, nonce: string | undefined): void {
+    if (nonce !== undefined && !ACCESS_NONCE.test(nonce)) throw new Error('The sandbox carries a preview nonce this API did not write.');
+    // Set again each time, so the sandboxes still being looked at are the last to be forgotten.
+    this.previewGuards.delete(sandboxId);
+    this.previewGuards.set(sandboxId, nonce === undefined ? null : guardedConnect(previewKey(this.previewSecret, nonce)));
+    const [oldest] = this.previewGuards.keys();
+    if (this.previewGuards.size > MAX_REMEMBERED_GUARDS && oldest !== undefined) this.previewGuards.delete(oldest);
+  }
+
+  /**
+   * How to open a connection to a sandbox's published preview port: what Node's HTTP client
+   * takes as `createConnection`. Known once `inspect` has seen the sandbox, which is also what
+   * says where the port is. Undefined for a sandbox without a guard, whose port is connected to
+   * as it is; a guarded port closes such a connection, so not knowing never opens anything.
+   */
+  previewConnect(sandboxId: string): GuardedConnect | undefined {
+    return this.previewGuards.get(sandboxId) ?? undefined;
+  }
+
+  /** Whether a server answers on a sandbox's preview port. Any HTTP answer at all counts, and is discarded. */
+  previewAnswers(sandboxId: string, previewUrl: string): Promise<boolean> {
+    const { hostname, port } = new URL(previewUrl);
+    const connect = this.previewConnect(sandboxId);
+    return new Promise((resolve) => {
+      const request = httpRequest({
+        host: hostname,
+        port,
+        method: 'GET',
+        path: '/',
+        ...(connect === undefined ? { agent: false } : { createConnection: connect }),
+      });
+      const settle = (answers: boolean): void => {
+        clearTimeout(timer);
+        resolve(answers);
+        request.destroy();
+      };
+      const timer = setTimeout(() => {
+        settle(false);
+      }, PREVIEW_PROBE_MS);
+      request.on('response', () => {
+        settle(true);
+      });
+      request.on('error', () => {
+        settle(false);
+      });
+      request.end();
+    });
   }
 
   /** What a sandbox is using right now. Undefined when it is gone or cannot say. */

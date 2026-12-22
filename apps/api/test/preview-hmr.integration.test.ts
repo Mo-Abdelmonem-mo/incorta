@@ -139,6 +139,8 @@ describe('a development server with hot reload, through the preview gateway', ()
       expect(JSON.stringify(answer.headers)).not.toContain(published);
       expect(answer.body).not.toContain(published);
     }
+    // The published port itself gives a caller that is not the gateway nothing of the page.
+    await expect(fetch(`http://${published}/`, { signal: AbortSignal.timeout(15_000) }).then((response) => response.text())).rejects.toThrow();
   });
 
   it('is only loadable by a frame that keeps its origin: Vite gives the opaque origin of a frame without it no CORS answer', async () => {

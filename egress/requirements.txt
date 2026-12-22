@@ -4,12 +4,23 @@ Brotli==1.2.1 \
     --hash=sha256:b0faa0b9af9367748388345d5b12f6add2a9cf896481e72910e88fbfe14ecd54
 h11==0.16.0 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
-# cryptography carries its own OpenSSL, the one the sidecar's TLS runs on. 48.0.1 is the lowest
-# release with the fix for GHSA-537c-gmf6-5ccf; pyOpenSSL 26.2.0 is the release that accepts it.
-cryptography==48.0.1 \
-    --hash=sha256:0ee6ea481db1ab889cba043ec1eda17bb9c1ea79db6722f779c3667f9f70322f \
-    --hash=sha256:66fd0771e7b9c6dcd44cf1120690d2338d16d72795cf40cae2786a39eba65429 \
-    --hash=sha256:3752f2dbc8f07a30aad2932c986cea495b03bb554887828225da104f732852b6 \
-    --hash=sha256:eb86ce1af36fe65041b6db9a8bb064ee621a7e5fded0f80d475ec243477cd242
-pyOpenSSL==26.2.0 \
-    --hash=sha256:4f9d971bc5298b8bc1fab282803da04bf000c755d4ad9d99b52de2569ca19a70
+# cryptography carries its own OpenSSL, the one the sidecar's TLS runs on. 48.0.1 was the lowest
+# release with the fix for GHSA-537c-gmf6-5ccf; four later findings are fixed in 49.0.0 and
+# 50.0.0, and 50.0.2 is the last release of that line. pyOpenSSL 26.2.0 accepts cryptography
+# below 49 only; 26.4.0 is the release that accepts 49 and 50 (and nothing above).
+cryptography==50.0.2 \
+    --hash=sha256:f9f6143a8c75945eb960d9eb98905a441394abfa24afaae239d514ffb2586480 \
+    --hash=sha256:4061c0079120205fb760c58acab6443e217307dcf05e3702cf970e0689972856 \
+    --hash=sha256:87e9ce85beb6b328ba370cc6e6aea483c92617b4c95b1d33a49297eb662bfb04 \
+    --hash=sha256:9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079
+pyOpenSSL==26.4.0 \
+    --hash=sha256:f0eb0cb2d581d3ad2b9c489468485e7f2ab6727d08401bcf9d824c3caddf3c1c
+# mitmproxy 11.0.2 names 6.4.2 and 1.1.0 as its upper bounds. tornado serves mitmproxy's web
+# interface, which the sidecar never starts (mitmdump does not import it); msgpack is imported
+# for one content view. Both keep their interfaces across these releases.
+tornado==6.5.10 \
+    --hash=sha256:bdf942448169e5336451d0494d7e3d81cfa726d5aa312affdc4682dd62a62f6d \
+    --hash=sha256:69acca6501eed74582b76dbbceee2a91613f54728e3e418346000d7103101676
+msgpack==1.2.4 \
+    --hash=sha256:a45ceb5f199d5e388f28b550ba881096a3740d4bda10e661d77f59d9a2e8187a \
+    --hash=sha256:0c75cfda0d3ccb1f6abc20e0608ad6b226e11f317b5ac297721504d2509e2bd9

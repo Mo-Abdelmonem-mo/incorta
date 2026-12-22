@@ -4,6 +4,8 @@ import type { Duplex } from 'node:stream';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
+import { OpenSandboxService } from '../sandbox/opensandbox.service.js';
+import type { GuardedConnect } from '../sandbox/preview-guard.js';
 import { SandboxLifecycle } from '../sandbox/sandbox-lifecycle.js';
 import { capabilityFromHost, downstreamResponseHeaders, frameAncestorsPolicy, isOriginFormTarget, newCapability, upstreamRequestHeaders } from './preview-host.js';
 import { checkedEndpoint, PreviewTargets } from './preview-targets.js';
@@ -13,6 +15,21 @@ export interface PreviewSession {
   url: string;
   expiresAt: string;
 }
+
+/** The published preview port of a sandbox, and how to get past the guard in front of it. */
+interface Target {
+  host: string;
+  port: number;
+  /** Absent for a sandbox created before the guard existed. */
+  connect: GuardedConnect | undefined;
+}
+
+/**
+ * How a request to the sandbox opens its connection. Through the guard it is one connection
+ * for one request, as it is without: Node uses no agent when it is given the connection.
+ */
+const through = (target: Target): { agent: false } | { createConnection: GuardedConnect } =>
+  target.connect === undefined ? { agent: false } : { createConnection: target.connect };
 
 /** What a capability stands for: one chat, as one signed-in session of its owner. */
 interface Grant {
@@ -28,7 +45,7 @@ interface Grant {
   /** Every request and socket open under this capability, so all of it can be cut at once. */
   open: Set<{ destroy(): void }>;
   checked: { at: number; result: Promise<Authorization> } | undefined;
-  target: { at: number; sandboxId: string; result: Promise<{ host: string; port: number } | undefined> } | undefined;
+  target: { at: number; sandboxId: string; result: Promise<Target | undefined> } | undefined;
 }
 
 /** `refused`: the session, account or chat is gone. `unknown`: the database could not say. */
@@ -70,6 +87,10 @@ const ignore = (): void => undefined;
  * and the chat. Where a request goes is decided here, from the chat's sandbox in the database
  * and the sandbox server's answer, and never from anything in the request.
  *
+ * The sandbox's published port does not answer anyone else: a guard in the sandbox's sidecar
+ * joins a connection to the workspace's server only for a caller that holds the sandbox's
+ * preview key, which this process alone can derive (`sandbox/preview-guard.ts`).
+ *
  * Capabilities are kept in the memory of this process: the product runs one API process, and
  * a restart only means the browser asks for a new one.
  */
@@ -100,6 +121,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(Database) private readonly database: Database,
     @Inject(PreviewTargets) private readonly targets: PreviewTargets,
     @Inject(SandboxLifecycle) private readonly lifecycle: SandboxLifecycle,
+    @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
   ) {}
 
   /** The port the gateway is listening on. */
@@ -288,13 +310,17 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** The published preview port of the chat's sandbox, checked to be on the one address sandboxes are published on. */
-  private resolveTarget(grant: Grant, sandboxId: string): Promise<{ host: string; port: number } | undefined> {
+  private resolveTarget(grant: Grant, sandboxId: string): Promise<Target | undefined> {
     const now = Date.now();
     if (grant.target?.sandboxId === sandboxId && now - grant.target.at < this.targetCacheMs) return grant.target.result;
     // A preview that is being looked at keeps its sandbox from being stopped for idleness.
     this.lifecycle.touch(grant.chatId);
     const result = this.targets.endpoint(sandboxId).then(
-      (endpoint) => (endpoint === undefined ? undefined : checkedEndpoint(endpoint, this.config.preview.upstreamHost)),
+      (endpoint) => {
+        const address = endpoint === undefined ? undefined : checkedEndpoint(endpoint, this.config.preview.upstreamHost);
+        // Asked after the endpoint: looking the sandbox up is what tells the service about its guard.
+        return address === undefined ? undefined : { ...address, connect: this.sandboxes.previewConnect(sandboxId) };
+      },
       () => undefined,
     );
     grant.target = { at: now, sandboxId, result };
@@ -302,7 +328,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** Everything a request and an upgrade have in common. Answers with a status when the request goes no further. */
-  private async admit(request: IncomingMessage): Promise<{ grant: Grant; target: { host: string; port: number } } | number> {
+  private async admit(request: IncomingMessage): Promise<{ grant: Grant; target: Target } | number> {
     const grant = this.grantFor(request);
     if (grant === undefined) return 404;
     if (!isOriginFormTarget(request.url)) return 400;
@@ -350,7 +376,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       method: request.method ?? 'GET',
       path: request.url ?? '/',
       headers: upstreamRequestHeaders(request.headers, capabilityHost, upstreamHost),
-      agent: false,
+      ...through(target),
       setHost: false,
       timeout: UPSTREAM_TIMEOUT_MS,
     });
@@ -424,7 +450,7 @@ export class PreviewGateway implements OnApplicationBootstrap, OnModuleDestroy {
       method: 'GET',
       path: request.url ?? '/',
       headers: { ...upstreamRequestHeaders(request.headers, capabilityHost, upstreamHost), connection: 'Upgrade', upgrade: 'websocket' },
-      agent: false,
+      ...through(target),
       setHost: false,
       timeout: UPSTREAM_TIMEOUT_MS,
     });

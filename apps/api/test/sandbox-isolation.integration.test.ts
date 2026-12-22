@@ -6,6 +6,7 @@ import {
   HOST_SERVICE_PORTS,
   inspectContainer,
   parseProbe,
+  previewText,
   PROBE_CONTROL,
   probeCommand,
   runUnrestricted,
@@ -41,8 +42,10 @@ describe('sandbox isolation', () => {
       });
     for (const [session, body] of [[first, 'app-one'], [second, 'app-two']] as const) {
       await (await serve(session, body)).stdout.getReader().read();
+      // Each is read past its own guard, with its own key; a plain request to the published port gets no page.
+      expect(await previewText(session.id)).toEqual({ status: 200, body });
       const endpoint = await session.getPortEndpoint({ port: PREVIEW_PORT });
-      expect(await (await fetch(endpoint.url, { headers: { ...endpoint.headers } })).text()).toBe(body);
+      expect(await fetch(endpoint.url, { headers: { ...endpoint.headers } }).then((response) => response.text(), () => 'refused')).toBe('refused');
     }
     // The second sandbox is serving on its address, yet the first cannot reach it: egress is denied.
     const peerIp = await sh(second, "hostname -i | awk '{print $1}'");

@@ -213,8 +213,10 @@ export class OpenSandboxSession implements HarnessV1NetworkSandboxSession {
     }
     const endpoint = await this.sandbox.getEndpoint(port);
     // A port with a path is reached through the sandbox's command service, which asks for the
-    // access token. The preview port is published on its own and goes straight to whatever the
-    // workspace runs there, so it is never sent the token.
+    // access token and passes it on to whatever listens on that port. The preview port is
+    // published on its own and leads to whatever the workspace runs there, so it is never sent
+    // the token. Its address is of use only to a caller that can answer the guard in front of it
+    // (`OpenSandboxService.previewConnect`).
     const headers = { ...endpoint.headers, ...(endpoint.endpoint.includes('/') ? this.accessHeaders : {}) };
     const result: HarnessV1PortEndpoint = {
       url: `${protocol ?? 'http'}://${endpoint.endpoint}`,

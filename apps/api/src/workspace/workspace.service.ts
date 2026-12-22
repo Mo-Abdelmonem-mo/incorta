@@ -141,7 +141,7 @@ export class WorkspaceService {
       if (view.state !== 'Running') {
         return { status: view.state === 'Pending' ? 'starting' : 'error', previewLive: false, lifecycle };
       }
-      return { status: 'ready', previewLive: await this.answers(view.previewUrl), lifecycle };
+      return { status: 'ready', previewLive: await this.sandboxes.previewAnswers(sandboxId, view.previewUrl), lifecycle };
     } catch (error) {
       this.logger.warn(`Sandbox ${sandboxId} could not be inspected: ${error instanceof Error ? error.name : 'unknown error'}`);
       return { status: 'error', previewLive: false, lifecycle };
@@ -232,17 +232,6 @@ export class WorkspaceService {
       throw new ApiError(502, 'sandbox_error', 'The sandbox could not read that path.');
     } finally {
       void session.close().catch(() => undefined);
-    }
-  }
-
-  /** Any HTTP answer at all means a server is listening. The response itself is discarded. */
-  private async answers(url: string): Promise<boolean> {
-    try {
-      const response = await fetch(url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(1500) });
-      await response.body?.cancel();
-      return true;
-    } catch {
-      return false;
     }
   }
 }

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { request as httpRequest } from 'node:http';
 import { promisify } from 'node:util';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
 import { loadAppConfig } from '../../src/config/app-config.js';
@@ -65,6 +66,31 @@ export async function credentialRules(
 export async function sh(session: OpenSandboxSession, command: string): Promise<string> {
   const result = await session.run({ command });
   return result.stdout.trim();
+}
+
+/**
+ * One GET to a sandbox's preview port, made the way the API makes it: past the guard in front of
+ * the port. A plain request to the published port gets no page (`sandbox-access.integration.test.ts`).
+ */
+export async function previewText(sandboxId: string, path = '/'): Promise<{ status: number; body: string }> {
+  const view = await sandboxes.inspect(sandboxId);
+  if (view === undefined) throw new Error(`Sandbox ${sandboxId} no longer exists.`);
+  const { hostname, port } = new URL(view.previewUrl);
+  const connect = sandboxes.previewConnect(sandboxId);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: hostname, port, path, timeout: 15_000, ...(connect === undefined ? { agent: false } : { createConnection: connect }) });
+    request.on('timeout', () => request.destroy(new Error('The preview port did not answer in time.')));
+    request.on('error', reject);
+    request.on('response', (response) => {
+      const parts: Buffer[] = [];
+      response.on('data', (part: Buffer) => parts.push(part));
+      response.on('error', reject);
+      response.on('end', () => {
+        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts).toString('utf8') });
+      });
+    });
+    request.end();
+  });
 }
 
 /** Host ports of the local OpenSandbox API, PostgreSQL, Redis and the object store: real listeners to probe. */
@@ -172,3 +198,70 @@ export const countInSandbox = (session: OpenSandboxSession, value: string): Prom
 
 /** For tests that build the agent runner themselves and want every sandbox created on demand. */
 export const NO_POOL = { take: () => Promise.resolve(undefined) };
+
+/** A file that is not in the workspace, which a workspace link points at: it must not travel with the workspace. */
+export const FIXTURE_OUTSIDE = '/home/node/outside-the-workspace.txt';
+const FIXTURE_LONG = 'a-directory-with-a-long-name-0123456789/'.repeat(3);
+/**
+ * A shell command that fills `/workspace` with what a saved or moved workspace has to keep:
+ * nested and empty directories, a few megabytes that do not compress, bytes that are not text,
+ * an executable, names with a space, a quote and non-ASCII characters, a path too long for one
+ * tar header, a hard link, and symbolic links to inside and outside the workspace.
+ */
+export const FIXTURE_COMMAND = [
+  'cd /workspace',
+  `mkdir -p src/deep/er "with space" empty-dir/inner-empty ${FIXTURE_LONG}`,
+  'printf "export {};\\n" > src/index.ts',
+  'head -c 3145728 /dev/urandom > src/deep/er/blob.bin',
+  'printf "\\000\\001\\377\\376\\200\\000tail" > src/deep/bytes.bin',
+  'printf "#!/bin/sh\\necho ran-\\$1\\n" > run.sh',
+  'chmod 750 run.sh',
+  'printf "quoted" > "with space/it\'s.txt"',
+  'printf "unicode" > "naïve-文件-✓.txt"',
+  `printf "deep" > ${FIXTURE_LONG}a-file-with-a-long-name-0123456789.txt`,
+  ': > empty-file',
+  'ln -s src/index.ts latest',
+  'ln -s /usr/bin/python3 interpreter',
+  'ln src/index.ts hard.ts',
+  `printf "outside" > ${FIXTURE_OUTSIDE}`,
+  `ln -s ${FIXTURE_OUTSIDE} escape`,
+].join(' && ');
+/**
+ * Everything in `/workspace` as text: kind, mode, size, link target and name of every entry,
+ * the SHA-256 of every file, and which names share a file. Equal output means equal workspaces.
+ */
+export const LISTING_COMMAND =
+  `cd /workspace && find . -mindepth 1 -printf '%y %m %s %l %p\\n' | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort -k2` +
+  ` && find . -type f -links +1 -printf 'links=%n %p\\n' | LC_ALL=C sort`;
+
+const SANDBOX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The two containers of one sandbox: the workload and its egress sidecar. Nothing else is ever named. */
+const containersOf = (sandboxId: string): [string, string] => {
+  if (!SANDBOX_ID.test(sandboxId)) throw new Error('Not a sandbox id.');
+  return [`sandbox-${sandboxId}`, `sandbox-egress-${sandboxId}`];
+};
+
+/** Which of a sandbox's two containers the Docker daemon still has, in any state. Asked of Docker, not of the sandbox server. */
+export async function sandboxContainers(sandboxId: string): Promise<string[]> {
+  const wanted = containersOf(sandboxId);
+  const { stdout } = await promisify(execFile)('docker', ['ps', '--all', '--format', '{{.Names}}', '--filter', `name=${sandboxId}`]);
+  return stdout.split('\n').map((name) => name.trim()).filter((name) => wanted.includes(name)).sort();
+}
+
+/**
+ * Removes a sandbox's two containers behind the back of the sandbox server and the API, the way
+ * a crash of the container runtime would. Only for a sandbox the calling test created itself.
+ */
+export async function killSandboxContainers(sandboxId: string): Promise<void> {
+  await promisify(execFile)('docker', ['rm', '--force', ...containersOf(sandboxId)]);
+}
+
+/**
+ * Removes the sandboxes that chats in the test database still name: what a run that was killed
+ * could not clean up. Called before the data that names them is reset.
+ */
+export async function destroyLeftoverSandboxes(database: { query(text: string): Promise<{ rows: Array<Record<string, unknown>> }> }): Promise<void> {
+  // A first run has no test database yet, and then nothing was left in it.
+  const left = await database.query('select sandbox_id from chats where sandbox_id is not null').catch(() => ({ rows: [] }));
+  for (const row of left.rows) await sandboxes.destroy(String(row['sandbox_id'])).catch(() => undefined);
+}
