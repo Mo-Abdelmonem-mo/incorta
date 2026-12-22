@@ -133,6 +133,7 @@ describe('headers passed to the browser', () => {
           'strict-transport-security': 'max-age=1; includeSubDomains',
           'alt-svc': 'h3=":443"',
           'clear-site-data': '"cookies"',
+          'www-authenticate': 'Basic realm="Agent Workspace"',
           'origin-agent-cluster': '?0',
           'set-cookie': ['a=b; Domain=localhost'],
           location: 'http://127.0.0.1:40123/x',

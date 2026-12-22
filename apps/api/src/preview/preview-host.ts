@@ -128,7 +128,8 @@ export function downstreamResponseHeaders(
     if (value === undefined || HOP_BY_HOP.has(name) || perConnection.has(name)) continue;
     // Statements about the whole host or domain are not for agent-written code to make.
     // `Clear-Site-Data` empties the cookies of the whole registrable domain, the application's included.
-    if (name === 'strict-transport-security' || name === 'alt-svc' || name === 'clear-site-data') continue;
+    // `WWW-Authenticate` would make the browser ask for a password in its own dialog, on an agent's page.
+    if (name === 'strict-transport-security' || name === 'alt-svc' || name === 'clear-site-data' || name === 'www-authenticate') continue;
     // Who may frame the preview is said below, once, by the gateway.
     if (name === 'x-frame-options') continue;
     if (name === 'set-cookie') {
