@@ -3,12 +3,13 @@ import { type HarnessAgentResumeSessionState, HarnessAgent } from '@ai-sdk/harne
 import { createClaudeCode } from '@ai-sdk/harness-claude-code';
 import { createCodex } from '@ai-sdk/harness-codex';
 import { createOpenCode } from '@ai-sdk/harness-opencode';
-import { randomBytes } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
 import { toUIMessageStream, type LanguageModelUsage } from 'ai';
 import type { AgentSelection, TokenUsage } from '../agents/catalog.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { importAgentSession, resumeStateOf, type SavedAgentSession } from '../sandbox/agent-session-archive.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { OpenSandboxService, PREVIEW_PORT, type SandboxAccess } from '../sandbox/opensandbox.service.js';
 import { SandboxPool } from '../sandbox/sandbox-pool.js';
@@ -29,6 +30,11 @@ const HOST_QUESTIONS = {
       'Ask the user one or more questions and wait for the answers. Use it when the user asks to be asked, or when a decision is theirs and guessing would waste work. Offer options where you can, each with a short id and label.',
   },
 };
+/**
+ * Codex leaves the command of a stopped turn running, and its adapter then holds the next turn open
+ * until that command exits. Each command is a session of its own directly under the Codex process.
+ */
+const END_CODEX_COMMANDS = `ps -eo pid=,ppid=,sid=,comm= | awk '$4 == "codex" { codex[$1] } { parent[$1] = $2; sid[$1] = $3 } END { for (pid in parent) if (sid[pid] == pid && parent[pid] in codex) print pid }' | while read -r sid; do pkill -KILL -s "$sid"; done`;
 /** Where a message's attachments are placed inside the workspace. */
 const ATTACHMENTS_DIRECTORY = '/workspace/.attachments';
 
@@ -36,8 +42,11 @@ function isResumeState(value: unknown): value is SavedSession {
   return typeof value === 'object' && value !== null && 'type' in value && value.type === 'resume-session';
 }
 
-/** What is saved with the chat: the harness's own state, and how much the agent had said the session cost by then. */
-type SavedSession = HarnessAgentResumeSessionState & { reportedSoFarUsd?: unknown };
+/**
+ * What is saved with the chat: the harness's own state, how much the agent had said the session
+ * cost by then, and what the session was set up with.
+ */
+type SavedSession = HarnessAgentResumeSessionState & { reportedSoFarUsd?: unknown; setUpWith?: unknown };
 
 /**
  * What the agent says this turn cost. Claude Code states a running total for its process, which
@@ -112,8 +121,9 @@ export function workspaceInstructions(packageMirror: boolean): string {
  *
  * Nothing is kept in memory between turns: each turn reattaches to the sandbox and resumes
  * the agent session from the state saved with the chat, so a turn after an API restart
- * continues the same conversation. The provider credential is placed with the egress broker
- * when the turn starts and removed when it ends.
+ * continues the same conversation. After an idle stop the agent's own session files are put into
+ * the new sandbox first, and it is resumed by its name. The provider credential is placed with
+ * the egress broker when the turn starts and removed when it ends.
  */
 /** Providers take an inline picture of up to 5 MB once encoded; Base64 adds a third. Larger ones stay files in the workspace. */
 export const MAX_INLINE_IMAGE_BYTES = 3_500_000;
@@ -157,6 +167,8 @@ export function answerForTheRecord(input: unknown, answer: unknown): unknown {
 
 @Injectable()
 export class HarnessAgentRunner implements AgentRunner {
+  private readonly logger = new Logger(HarnessAgentRunner.name);
+
   constructor(
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -171,21 +183,27 @@ export class HarnessAgentRunner implements AgentRunner {
     const { standIn, credentialPolicy } = resolveDestination(this.destinations, selection.provider, request.apiKey);
     const access: SandboxAccess = { allowedHosts: [credentialPolicy.host], credentialPolicy };
 
-    const { sandbox, resumed, pooled } = await this.openSandbox(request, access);
+    const { sandbox, resumed, pooled, restored } = await this.openSandbox(request, access);
     request.onSandboxReady(!resumed, pooled);
     try {
-      const { reportedSoFarUsd, ...saved } = resumed && isResumeState(request.agentSession) ? request.agentSession : { type: undefined };
+      const known = resumed ? request.agentSession : restored;
+      const { reportedSoFarUsd, setUpWith, ...saved } = isResumeState(known) ? known : { type: undefined, setUpWith: undefined };
       const resumeFrom = saved.type === undefined ? undefined : saved;
-      // A session that starts now knows nothing of what was said before in this chat.
-      const transcript = resumeFrom === undefined ? await request.transcript() : undefined;
+      const instructions = [workspaceInstructions(this.config.sandbox.packageRegistry !== undefined), request.instructions].filter((part) => part !== undefined).join('\n\n');
+      const skills = request.runtime.skills.map(({ name, description, content, files }) => ({ name, description, content, files }));
+      const tools = selection.agent.id === 'codex' ? HOST_QUESTIONS : undefined;
+      const setUp = createHash('sha256').update(JSON.stringify([instructions, skills, Object.entries(tools ?? {}).map(([name, { description }]) => [name, description])])).digest('hex');
+      // A session that starts now knows nothing of what was said before in this chat. Neither does a
+      // Codex session whose skills, instructions or tools changed: its adapter then goes on with a new,
+      // empty thread and does not say so. A restored one never had skills: see `restoreSession`.
+      const forgets = resumeFrom === undefined || (selection.agent.id === 'codex' && resumed && setUpWith !== setUp);
+      const transcript = forgets ? await request.transcript() : undefined;
       const agent = new HarnessAgent({
         harness: this.harness(selection, request.apiKey, standIn, request.runtime),
         model: selection.agent.id === 'opencode' ? `${selection.provider.id}/${selection.model.id}` : selection.model.id,
-        instructions: [workspaceInstructions(this.config.sandbox.packageRegistry !== undefined), request.instructions]
-          .filter((part) => part !== undefined)
-          .join('\n\n'),
-        skills: request.runtime.skills.map(({ name, description, content, files }) => ({ name, description, content, files })),
-        ...(selection.agent.id === 'codex' ? { tools: HOST_QUESTIONS } : {}),
+        instructions,
+        skills,
+        ...(tools === undefined ? {} : { tools }),
         // Every session works in /workspace itself. By default each gets a directory of its own under
         // it, and an agent the chat moves to then would not find what the last one made.
         sandboxConfig: { workDir: '.' },
@@ -202,6 +220,7 @@ export class HarnessAgentRunner implements AgentRunner {
       let failure: { error: unknown } | undefined;
       let before: string | undefined;
       const evidence = { watched: false, modelOutput: false };
+      let startOver = false;
       try {
         const { text: message, images } = await this.withAttachments(sandbox, request);
         const text = transcript === undefined ? message : withTranscript(transcript, message);
@@ -250,10 +269,29 @@ export class HarnessAgentRunner implements AgentRunner {
         }
       } catch (error) {
         failure = { error };
+        // The restored session itself did not work: no model said anything and no provider refused
+        // anything. The session is given up, with the message it was sent, for a new one.
+        startOver = restored !== undefined && !abortSignal.aborted && !evidence.modelOutput && classifyAgentError(error).kind === 'unknown';
+        if (startOver) await session.destroy().catch(() => undefined);
       } finally {
         // Keeps the agent process alive in the sandbox and returns what is needed to rejoin it.
         const state = await session.detach().catch(() => undefined);
-        if (state !== undefined) request = { ...request, agentSession: { ...state, reportedSoFarUsd: reportedTotalUsd ?? reportedSoFarUsd } satisfies SavedSession };
+        if (state !== undefined) request = { ...request, agentSession: { ...state, reportedSoFarUsd: reportedTotalUsd ?? reportedSoFarUsd, setUpWith: setUp } satisfies SavedSession };
+      }
+      if (startOver) {
+        await sandbox.revokeCredentials();
+        return await this.run({
+          ...request,
+          sandboxId: sandbox.id,
+          agentSession: undefined,
+          relocate: false,
+          // Reported already. And should this sandbox be gone as well, the same session is not tried again.
+          onSandboxReady: () => undefined,
+          restore: async () => {
+            const files = await request.restore();
+            return files === undefined ? undefined : { archive: files.archive, sha256: files.sha256 };
+          },
+        });
       }
       if (failure !== undefined) {
         // A stop is not a failure of the agent: the lifecycle knows why it stopped the turn.
@@ -272,6 +310,7 @@ export class HarnessAgentRunner implements AgentRunner {
       };
     } finally {
       await sandbox.revokeCredentials().catch(() => undefined);
+      if (abortSignal.aborted && selection.agent.id === 'codex') await Promise.resolve(sandbox.run({ command: END_CODEX_COMMANDS, abortSignal: AbortSignal.timeout(10_000) })).catch(() => undefined);
       // Not awaited: closing waits for the agent bridge's output stream, and the bridge is left
       // running in the sandbox on purpose so the next turn can rejoin it.
       void sandbox.close().catch(() => undefined);
@@ -336,11 +375,14 @@ export class HarnessAgentRunner implements AgentRunner {
    * credential rule is removed before the new sandbox can be given one; the files are unpacked
    * and counted in the new sandbox before the chat is pointed at it; and the old sandbox is
    * removed only after that, so a failure on the way leaves the chat with what it had.
+   *
+   * `restored` is the state to resume the agent's own session with, when that was saved with the
+   * workspace and is in place in the new sandbox.
    */
   private async openSandbox(
     request: AgentTurnRequest,
     access: SandboxAccess,
-  ): Promise<{ sandbox: OpenSandboxSession; resumed: boolean; pooled: boolean }> {
+  ): Promise<{ sandbox: OpenSandboxSession; resumed: boolean; pooled: boolean; restored?: unknown }> {
     let previous: OpenSandboxSession | undefined;
     if (request.sandboxId !== undefined) {
       try {
@@ -354,8 +396,9 @@ export class HarnessAgentRunner implements AgentRunner {
     const limits = this.config.sandbox.archive;
     let sandbox: OpenSandboxSession | undefined;
     let pooled: boolean;
+    let restored: unknown;
     try {
-      let files: { archive: Uint8Array; sha256: string } | undefined;
+      let files: Awaited<ReturnType<AgentTurnRequest['restore']>>;
       if (previous !== undefined) {
         const { archive, summary } = await exportWorkspace(previous, limits);
         files = { archive, sha256: summary.sha256 };
@@ -369,6 +412,7 @@ export class HarnessAgentRunner implements AgentRunner {
       pooled = warm !== undefined;
       sandbox = warm ?? (await this.sandboxes.create(access, request.abortSignal));
       if (files !== undefined) await importWorkspace(sandbox, files.archive, files, limits);
+      if (files?.session !== undefined) restored = await this.restoreSession(sandbox, files.session, request.runtime);
       await request.onSandbox(sandbox.id);
     } catch (error) {
       // Nobody recorded the new sandbox, so nobody else would ever remove it. The old one stays.
@@ -380,7 +424,21 @@ export class HarnessAgentRunner implements AgentRunner {
     // The chat now points at the new sandbox, which has its files; the old one, and whatever
     // agent process it still ran, goes.
     await previous?.destroy().catch(() => undefined);
-    return { sandbox, resumed: false, pooled };
+    return { sandbox, resumed: false, pooled, restored };
+  }
+
+  /** Puts the agent's saved session into a new sandbox. Undefined when it cannot be continued: the new session then gets the transcript. */
+  private async restoreSession(sandbox: OpenSandboxSession, session: SavedAgentSession, runtime: RuntimeSettings): Promise<unknown> {
+    // The Codex adapter starts a new, empty thread whenever it writes a skill it had not written
+    // before, which in a new sandbox is every skill. It does not say so, and the memory would be gone.
+    if (session.agentId === 'codex' && runtime.skills.length > 0) return undefined;
+    try {
+      await importAgentSession(sandbox, session);
+      return resumeStateOf(session);
+    } catch (error) {
+      this.logger.warn(`The saved ${session.agentId} session could not be restored (${error instanceof WorkspaceArchiveError ? error.problem : 'sandbox error'}). A new one gets the transcript.`);
+      return undefined;
+    }
   }
 
   /**

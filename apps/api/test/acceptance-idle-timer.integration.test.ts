@@ -5,7 +5,7 @@ import { SnapshotStore } from '../src/sandbox/snapshot-store.js';
 import { HarnessAgentRunner } from '../src/turns/harness-agent-runner.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, textOf, until } from './support/backend.js';
 import { destroyLeftoverSandboxes, FIXTURE_COMMAND, LISTING_COMMAND, NO_POOL, sandboxContainers, sandboxes, sh } from './support/sandbox.js';
-import { REPLY, run as runCommand, RUN_DONE, ScriptedProvider, STAND_INS } from './support/scripted-provider.js';
+import { run as runCommand, RUN_DONE, ScriptedProvider, STAND_INS } from './support/scripted-provider.js';
 
 /**
  * The idle stop as it happens in the product: nothing here calls the lifecycle. The application
@@ -139,7 +139,8 @@ describe('an idle sandbox is stopped by the timer itself, and the chat goes on a
     // The same message that was refused during the save, sent again as the browser would.
     const response = await user.send(chat, FOLLOW_UP, followUpId);
     expect(response.status).toBe(200);
-    expect(textOf(await readStream(response))).toBe(REPLY);
+    // The script answers so when the earlier command and its result are in the agent's own history, as in any follow-up.
+    expect(textOf(await readStream(response))).toBe(RUN_DONE);
     await until(async () => (await turns()).at(-1)?.status !== 'running', 30_000);
     expect((await turns()).map((turn) => [turn.status, turn.errorCode])).toEqual([
       ['completed', null],
@@ -155,9 +156,9 @@ describe('an idle sandbox is stopped by the timer itself, and the chat goes on a
     expect(await inSandbox(restored, 'cd /workspace && ./run.sh again && [ src/index.ts -ef hard.ts ] && echo one-file')).toBe('ran-again\none-file');
     expect(await view()).toMatchObject({ status: 'ready', lifecycle: { state: 'running', error: null } });
 
-    // The new agent session was told what had been said, and got the new message once.
+    // The agent went on with its own session: nothing was pasted into it, and it got the new message once.
     const body = provider.modelRequests().slice(before).at(-1)?.body ?? '';
-    expect(body).toMatch(/<conversation_so_far_[0-9a-f]{16}>/);
+    expect(body).not.toMatch(/<conversation_so_far_[0-9a-f]{16}>/);
     expect(count(body, FIRST)).toBeGreaterThanOrEqual(1);
     expect(count(body, FOLLOW_UP)).toBe(1);
     const stored = await user.json<{ messages: Array<{ id: string; role: string }> }>('GET', `/chats/${chat}`);

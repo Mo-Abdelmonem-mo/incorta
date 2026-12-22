@@ -759,7 +759,11 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
           agentSession: sameSession ? agentSession : undefined,
           relocate: sandboxId !== undefined && !sameSession,
           transcript,
-          restore: () => this.lifecycle.latest(chatId),
+          restore: () =>
+            this.lifecycle.latest(
+              chatId,
+              retrying ? undefined : { agentId: attempt.agent.id, modelId: attempt.model.id, providerId: attempt.provider.id, turnId: turn.id },
+            ),
           // Always: what the user is told after an outage ("nothing was changed") has to be evidence too.
           verifyUnchanged: true,
           abortSignal: abort.signal,

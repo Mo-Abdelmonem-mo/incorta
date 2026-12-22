@@ -121,7 +121,7 @@ describe.each([
     expect(after.session?.data?.openCodeSessionId).toBe(nativeSession);
   });
 
-  it('starts a new session in a new sandbox after a stop, told the conversation as text, with the files restored', async () => {
+  it('continues that same session in a new sandbox after a stop, with the files restored', async () => {
     const session = await sandboxes.attach(sandboxId);
     await sh(session, 'echo kept-across-the-stop > /workspace/kept.txt').finally(() => session.close());
     await api.app.get(SandboxLifecycle).stop(chat, 'manual');
@@ -132,17 +132,17 @@ describe.each([
     const after = await state();
     expect(after.sandboxId).not.toBe('');
     expect(after.sandboxId).not.toBe(sandboxId);
-    // The native session was not moved: this is another one, and it was given the earlier conversation as one marked block.
-    expect(after.session?.data?.openCodeSessionId ?? '').not.toBe('');
-    expect(after.session?.data?.openCodeSessionId).not.toBe(nativeSession);
+    // The native session was moved with the files: the earlier conversation is its own history, not a pasted block.
+    expect(after.session?.data?.openCodeSessionId).toBe(nativeSession);
     const body = fourth.requests.at(-1)?.body ?? '';
-    expect(body).toMatch(HANDED_OVER);
+    expect(body).not.toMatch(HANDED_OVER);
+    expect(count(body, REPLY)).toBe(3);
     for (const said of ['First question kestrel-7731.', 'Second question osprey-8842.', 'Third question harrier-9953.']) expect([said, count(body, said)]).toEqual([said, 1]);
     expect(count(body, 'Fourth question merlin-1064.')).toBe(1);
     const restored = await sandboxes.attach(after.sandboxId);
     expect(await sh(restored, 'cat /workspace/kept.txt').finally(() => restored.close())).toBe('kept-across-the-stop');
 
-    // And from there on it is that new session which continues.
+    // And from there on it goes on in the new sandbox.
     const fifth = await say('Fifth question hobby-2175.');
     expect(fifth.text).toBe(REPLY);
     expect((await state()).session?.data?.openCodeSessionId).toBe(after.session?.data?.openCodeSessionId);

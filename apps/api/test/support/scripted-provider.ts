@@ -50,6 +50,14 @@ export const RUN_DONE = 'The command has finished.';
 /** The shell tool of each agent, and the name of its command argument. */
 const SHELL_TOOLS: Readonly<Record<string, string>> = { Bash: 'command', bash: 'command', exec_command: 'cmd' };
 
+/** The model reasons, in its provider's own events, and then answers with `REPLY`. */
+export const THINK = 'SCRIPT-THINK';
+export const THINK_REASONING = 'The user only wants a greeting. No tool is needed for that.';
+/** An answer that takes about 20 seconds, sent word by word: long enough to be stopped in the middle. */
+export const LONG = 'SCRIPT-LONG';
+export const LONG_ANSWER = Array.from({ length: 100 }, (_, index) => `word-${String(index + 1)}`).join(' ');
+const LONG_DELAY_MS = 200;
+
 /** A three-request conversation: thinking and a file write, then a background server, then text. */
 export const BUILD = 'SCRIPT-BUILD';
 export const BUILD_THINKING = 'The user wants a page. I will write index.html and serve it on port 8080.';
@@ -95,21 +103,23 @@ const questionTool = (tools: unknown): 'AskUserQuestion' | 'question' => {
   return !offered.includes('AskUserQuestion') && offered.includes('question') ? 'question' : 'AskUserQuestion';
 };
 
+const questionInput = (tool: 'AskUserQuestion' | 'question'): unknown => ({
+  questions: [
+    {
+      question: 'Which colour should the button be?',
+      header: 'Colour',
+      // The same question in each agent's own words: OpenCode calls the flag `multiple`.
+      ...(tool === 'question' ? { multiple: false } : { multiSelect: false }),
+      options: [
+        { label: 'Blue', description: 'The brand colour.' },
+        { label: 'Green', description: 'A calmer option.' },
+      ],
+    },
+  ],
+});
+
 function anthropicQuestion(model: string, tool: 'AskUserQuestion' | 'question' = 'AskUserQuestion'): string[] {
-  const input = {
-    questions: [
-      {
-        question: 'Which colour should the button be?',
-        header: 'Colour',
-        // The same question in each agent's own words: OpenCode calls the flag `multiple`.
-        ...(tool === 'question' ? { multiple: false } : { multiSelect: false }),
-        options: [
-          { label: 'Blue', description: 'The brand colour.' },
-          { label: 'Green', description: 'A calmer option.' },
-        ],
-      },
-    ],
-  };
+  const input = questionInput(tool);
   return sse([
     ['message_start', { type: 'message_start', message: { id: 'msg_scripted_q', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 20, output_tokens: 1 } } }],
     ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_scripted_question', name: tool, input: {} } }],
@@ -206,6 +216,74 @@ function openaiToolCall(model: string, name: string, input: unknown): string[] {
     ['response.output_item.done', { type: 'response.output_item.done', sequence_number: 4, output_index: 0, item: done }],
     ['response.completed', { type: 'response.completed', sequence_number: 5, response: { ...response, status: 'completed', output: [done], usage: { input_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens: 6, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 21 } } }],
   ]);
+}
+
+/** Anthropic streams reasoning as a `thinking` block that ends with its signature. */
+function anthropicThinking(model: string): string[] {
+  const [start = '', ...answer] = anthropicText(model, REPLY);
+  return [
+    start,
+    ...sse([
+      ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }],
+      ...THINK_REASONING.split(/(?<= )/).map((word) => ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: word } }] as const),
+      ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'c2NyaXB0ZWQtc2lnbmF0dXJl' } }],
+      ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ]),
+    // The answer is the block after the reasoning.
+    ...answer.map((event) => event.replace('"index":0', '"index":1')),
+  ];
+}
+
+/**
+ * An answer of the Responses API sent word by word, after a reasoning item when `reasoning` is
+ * given. OpenAI never sends the reasoning itself: a summary of it is streamed, and the item
+ * carries the rest encrypted.
+ */
+function openaiStreamed(model: string, text: string, reasoning?: string): string[] {
+  const response = { id: 'resp_scripted_stream', object: 'response', created_at: 1_797_000_000, model, status: 'in_progress', output: [] };
+  const events: Array<Record<string, unknown> & { type: string }> = [{ type: 'response.created', response }];
+  const output: unknown[] = [];
+  if (reasoning !== undefined) {
+    const item = { id: 'rs_scripted', type: 'reasoning', summary: [] as unknown[], encrypted_content: 'c2NyaXB0ZWQtcmVhc29uaW5n' };
+    const at = { item_id: item.id, output_index: 0, summary_index: 0 };
+    const part = { type: 'summary_text', text: reasoning };
+    const done = { ...item, summary: [part] };
+    events.push(
+      { type: 'response.output_item.added', output_index: 0, item },
+      { type: 'response.reasoning_summary_part.added', ...at, part: { ...part, text: '' } },
+      ...reasoning.split(/(?<= )/).map((delta) => ({ type: 'response.reasoning_summary_text.delta', ...at, delta })),
+      { type: 'response.reasoning_summary_text.done', ...at, text: reasoning },
+      { type: 'response.reasoning_summary_part.done', ...at, part },
+      { type: 'response.output_item.done', output_index: 0, item: done },
+    );
+    output.push(done);
+  }
+  const item = { id: 'msg_scripted_stream', type: 'message', role: 'assistant', status: 'in_progress', content: [] };
+  const at = { item_id: item.id, output_index: output.length, content_index: 0 };
+  const part = { type: 'output_text', text, annotations: [] };
+  const done = { ...item, status: 'completed', content: [part] };
+  events.push(
+    { type: 'response.output_item.added', output_index: at.output_index, item },
+    { type: 'response.content_part.added', ...at, part: { ...part, text: '' } },
+    ...text.split(/(?<= )/).map((delta) => ({ type: 'response.output_text.delta', ...at, delta })),
+    { type: 'response.output_text.done', ...at, text },
+    { type: 'response.content_part.done', ...at, part },
+    { type: 'response.output_item.done', output_index: at.output_index, item: done },
+  );
+  output.push(done);
+  const usage = { input_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens: 6, output_tokens_details: { reasoning_tokens: reasoning === undefined ? 0 : 4 }, total_tokens: 21 };
+  events.push({ type: 'response.completed', response: { ...response, status: 'completed', output, usage } });
+  return sse(events.map((event, index) => [event.type, { ...event, sequence_number: index }] as const));
+}
+
+/** The events for the `THINK` and `LONG` markers, and for OpenCode's own question over the Responses API. Undefined for any other request. */
+function streamedAnswer(model: string, openai: boolean, lastTurn: string, conversation: ReadonlyArray<unknown>, tools: unknown): string[] | undefined {
+  if (lastTurn.includes(THINK)) return openai ? openaiStreamed(model, REPLY, THINK_REASONING) : anthropicThinking(model);
+  if (lastTurn.includes(LONG)) return openai ? openaiStreamed(model, LONG_ANSWER) : anthropicText(model, LONG_ANSWER);
+  if (!openai || !lastTurn.includes(ASK) || questionTool(tools) !== 'question') return undefined;
+  const prompt = conversation.findLastIndex((item) => (item as { role?: unknown } | null)?.role === 'user');
+  const answered = conversation.slice(prompt + 1).some((item) => (item as { type?: unknown } | null)?.type === 'function_call_output');
+  return answered ? openaiText(model, 'Thanks, noted.') : openaiToolCall(model, 'question', questionInput('question'));
 }
 
 /**
@@ -394,6 +472,11 @@ export class ScriptedProvider {
       // A 400 on purpose: agents retry 5xx and overloaded answers several times before giving up.
       const body = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Scripted provider failure.' } });
       response.writeHead(400, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }).end(body);
+      return;
+    }
+    const streamed = /\/(messages|responses)$/.test(path) ? streamedAnswer(model, path.endsWith('/responses'), lastTurn, conversation, json.tools) : undefined;
+    if (streamed !== undefined) {
+      await writeEvents(response, streamed, lastTurn.includes(LONG) ? LONG_DELAY_MS : 0);
       return;
     }
     const running = runStep(conversation, json.tools);

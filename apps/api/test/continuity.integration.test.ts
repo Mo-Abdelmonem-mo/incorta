@@ -315,8 +315,9 @@ describe('a chat keeps its files and its conversation when its sandbox changes',
       expect([text, turn.status]).toEqual([REPLY, 'completed']);
       expect(await inSandbox(chat, 'cat /workspace/app/data.txt; readlink /workspace/link')).toBe('saved-file\napp/data.txt');
       expect(await view(chat)).toMatchObject({ status: 'ready', lifecycle: { state: 'running' } });
-      // The agent's own session was not saved: a new one is told what was said.
+      // The agent goes on with its own session, which was saved beside the workspace.
       const body = requests.at(-1)?.body ?? '';
+      expect(body).not.toMatch(/<conversation_so_far_[0-9a-f]{16}>/);
       expect(count(body, 'First question theta-8.')).toBeGreaterThanOrEqual(1);
       expect(count(body, 'Second question iota-9.')).toBe(1);
     });

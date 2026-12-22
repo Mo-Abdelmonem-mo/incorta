@@ -13,7 +13,7 @@ import { type OpenSandboxSession, WORKSPACE_ROOT } from './opensandbox-session.j
  *
  * Only `/workspace` is archived. The provider credential is never in a sandbox, and the agent's
  * own state (its session files, the bridge and its token) lives under the home directory, which
- * is left out: a new sandbox starts a new agent session.
+ * is left out. The agent's conversation is saved separately: see `agent-session-archive.ts`.
  */
 export const ARCHIVE_FORMAT = 'tar.gz/gnu/1';
 
@@ -133,8 +133,10 @@ function checkLink(target: string, hard: boolean): string | undefined {
  * The archive is read the way the `tar` that unpacks it reads it, and where the two could
  * differ it is refused: a header with a wrong checksum, a number that is not plain octal, a
  * file or link whose name ends in a slash, and anything but zeros after the first empty block.
+ *
+ * `allow` narrows further what the archive may hold; a member it does not name is refused.
  */
-export function inspectArchive(archive: Uint8Array, limits: ArchiveLimits): ArchiveSummary {
+export function inspectArchive(archive: Uint8Array, limits: ArchiveLimits, allow?: (name: string, isFile: boolean) => boolean): ArchiveSummary {
   if (archive.byteLength > limits.maxArchiveBytes) throw new WorkspaceArchiveError('archive_too_large');
   let tar: Buffer;
   try {
@@ -197,6 +199,7 @@ export function inspectArchive(archive: Uint8Array, limits: ArchiveLimits): Arch
         files.add(name);
       }
     } else throw new WorkspaceArchiveError('unsupported_entry');
+    if (allow?.(name, type === '0' || type === '\0') === false) throw new WorkspaceArchiveError('unsafe_path');
     names.push(name);
     // The workspace directory itself is a member (`./`) and not a thing in it.
     if (name !== '.') entries += 1;

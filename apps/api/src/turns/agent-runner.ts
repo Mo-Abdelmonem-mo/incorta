@@ -1,5 +1,6 @@
 import type { UIMessageChunk } from 'ai';
 import type { AgentSelection, TokenUsage } from '../agents/catalog.js';
+import type { SavedAgentSession } from '../sandbox/agent-session-archive.js';
 
 export const AGENT_RUNNER = Symbol('AGENT_RUNNER');
 
@@ -55,11 +56,16 @@ export interface AgentTurnRequest {
   relocate: boolean;
   /**
    * The conversation so far, as text, for an agent session that starts without a memory of it.
-   * Asked for only when a new session starts in a chat that already has messages.
+   * Asked for only when a new session starts in a chat that already has messages, and never
+   * when the agent continues its own session.
    */
   transcript(): Promise<string | undefined>;
-  /** The chat's saved workspace, asked for only when it has no sandbox. Throws when one is recorded but cannot be used. */
-  restore(): Promise<{ archive: Uint8Array; sha256: string } | undefined>;
+  /**
+   * The chat's saved workspace, asked for only when it has no sandbox. Throws when one is
+   * recorded but cannot be used. `session` is the agent's own conversation saved with it, given
+   * only when this attempt may continue it; without one, a new session gets the transcript.
+   */
+  restore(): Promise<{ archive: Uint8Array; sha256: string; session?: SavedAgentSession | undefined } | undefined>;
   /** True when the caller would try elsewhere after an outage: the workspace is then compared before and after. */
   verifyUnchanged: boolean;
   abortSignal: AbortSignal;

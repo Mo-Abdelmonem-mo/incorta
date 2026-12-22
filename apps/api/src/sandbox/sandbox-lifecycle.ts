@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { SandboxApiException } from '@alibaba-group/opensandbox';
+import { type AgentId, AGENTS } from '../agents/catalog.js';
 import { ApiError } from '../common/api-error.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Database } from '../database/database.js';
+import { exportAgentSession, inspectSessionArchive, nativeSessionId, type SavedAgentSession, SESSION_FORMAT } from './agent-session-archive.js';
+import type { OpenSandboxSession } from './opensandbox-session.js';
 import { OpenSandboxService } from './opensandbox.service.js';
 import { SnapshotStore, SnapshotStoreError } from './snapshot-store.js';
 import { ARCHIVE_FORMAT, type ArchiveProblem, exportWorkspace, inspectArchive, WorkspaceArchiveError } from './workspace-archive.js';
@@ -27,8 +30,10 @@ const RECONCILE_KEYS = 5_000;
 /** An object younger than this is never removed as unknown: it may be a save that has not been recorded yet. */
 const ORPHAN_AGE_MS = 3_600_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** The keys `storeVerified` makes, and nothing else: chat, version and hash. */
-const SNAPSHOT_KEY = /^chats\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(\d{1,10})-[0-9a-f]{64}\.tgz$/;
+/** The keys a save makes, and nothing else: chat, version and hash, of a workspace or of the agent session saved with it. */
+const SNAPSHOT_KEY = /^chats\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(\d{1,10})-[0-9a-f]{64}(\.session)?\.tgz$/;
+/** Every key a record names. */
+const RECORDED = '(select object_key from workspace_snapshots union all select object_key from agent_session_snapshots) recorded';
 const SNAPSHOT_PREFIX = 'chats/';
 const ACTIVE = `('running', 'awaiting_answer')`;
 
@@ -72,6 +77,14 @@ export interface SandboxInventoryItem {
   error: string | null;
 }
 
+/** The turn that would continue a saved agent session. */
+export interface SessionUse {
+  agentId: AgentId;
+  modelId: string;
+  providerId: string;
+  turnId: string;
+}
+
 export interface LifecycleStatus {
   state: 'none' | 'running' | 'saving' | 'stopped';
   savedAt: string | null;
@@ -95,7 +108,7 @@ const isGone = (error: unknown): boolean => error instanceof SandboxApiException
 /** A stored object as a log line may name it: by chat and version, and by nothing else. */
 const describeKey = (key: string): string => {
   const match = SNAPSHOT_KEY.exec(key);
-  return match === null ? 'a stored object' : `saved workspace ${match[2] ?? ''} of chat ${match[1] ?? ''}`;
+  return match === null ? 'a stored object' : `saved ${match[3] === undefined ? 'workspace' : 'agent session'} ${match[2] ?? ''} of chat ${match[1] ?? ''}`;
 };
 /** The name of a failure, never its message: a message can quote a request. */
 const failureName = (error: unknown): string => (error instanceof SnapshotStoreError ? error.message : error instanceof Error ? error.name : 'unknown error');
@@ -110,8 +123,10 @@ const failureName = (error: unknown): string => (error instanceof SnapshotStoreE
  *
  * While a workspace is being saved the chat is marked `saving`, and turn admission refuses a
  * turn for a chat in that state; the mark and the admission both take the chat's row lock, so
- * one of them always sees the other. Saved workspaces hold `/workspace` only: no credential is
- * ever in a sandbox, and the agent's own session is not saved (a new session is started).
+ * one of them always sees the other. Saved workspaces hold `/workspace` only, and no credential
+ * is ever in a sandbox. The agent's own conversation is saved as a second object, recorded with
+ * the workspace copy it belongs to and removed with it. It is a convenience on top: when it could
+ * not be saved, or may not or cannot be continued, a new session is told what was said.
  *
  * Stored copies are removed in three ways, all of them here. A copy whose record is deleted (an
  * older version, a discarded workspace, a deleted chat) is queued by a database trigger and
@@ -243,7 +258,7 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
       if (this.stopping || failures >= FAILURES_PER_PASS) return;
       try {
         // A discarded workspace starts again at version 1, so a save can have recorded this very key since it was queued.
-        const recorded = await this.database.query('select 1 from workspace_snapshots where object_key = $1', [key]);
+        const recorded = await this.database.query(`select 1 from ${RECORDED} where object_key = $1`, [key]);
         // No await between this check and the request: a save marks its key before it stores anything.
         if (this.saving.has(key)) continue;
         if ((recorded.rowCount ?? 0) === 0) await this.store.delete(key);
@@ -273,7 +288,7 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
     const cutoff = Date.now() - minAgeMs;
     const old = objects.flatMap(({ key, lastModified }) => (SNAPSHOT_KEY.test(key) && lastModified !== undefined && lastModified.getTime() <= cutoff ? [key] : []));
     if (old.length === 0) return 0;
-    const recorded = await this.database.query<{ key: string }>('select object_key as key from workspace_snapshots where object_key = any($1::text[])', [old]);
+    const recorded = await this.database.query<{ key: string }>(`select object_key as key from ${RECORDED} where object_key = any($1::text[])`, [old]);
     const known = new Set(recorded.rows.map((row) => row.key));
     let removed = 0;
     let failures = 0;
@@ -282,7 +297,7 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
       if (known.has(key)) continue;
       try {
         // Asked again for this key alone: a save that failed and was repeated writes the same key.
-        const again = await this.database.query('select 1 from workspace_snapshots where object_key = $1', [key]);
+        const again = await this.database.query(`select 1 from ${RECORDED} where object_key = $1`, [key]);
         if ((again.rowCount ?? 0) > 0 || this.saving.has(key)) continue;
         await this.store.delete(key);
         removed += 1;
@@ -315,7 +330,11 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
       let saved: SnapshotInfo;
       try {
         const { archive, summary } = await exportWorkspace(sandbox, this.config.sandbox.archive);
-        saved = await this.storeVerified(chatId, ownerId, archive, summary, reason);
+        saved = await this.storeWorkspace(chatId, ownerId, archive, summary, reason);
+        // The workspace is safe by now, and stays saved whatever happens to the session.
+        await this.saveSession(chatId, saved.version, sandbox).catch((error: unknown) => {
+          this.logger.warn(`The agent session of chat ${chatId} could not be saved (${error instanceof WorkspaceArchiveError ? error.problem : failureName(error)}). Its next one gets the transcript.`);
+        });
       } finally {
         await sandbox.close().catch(() => undefined);
       }
@@ -365,8 +384,25 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
     });
   }
 
-  /** Stores an archive, reads it back, and records it only if what came back is what was sent. */
-  private async storeVerified(
+  /** Stores an archive, reads it back, and has it recorded only if what came back is what was sent. */
+  private async storeVerified<T>(key: string, archive: Uint8Array, sha256: string, record: () => Promise<T>): Promise<T> {
+    // From before the object exists until it is recorded, the removal passes leave this key alone.
+    this.saving.add(key);
+    try {
+      await this.store.put(key, archive);
+      const stored = await this.store.get(key);
+      if (stored === undefined || createHash('sha256').update(stored).digest('hex') !== sha256) {
+        await this.store.delete(key).catch(() => undefined);
+        throw new WorkspaceArchiveError('integrity_mismatch');
+      }
+      // If the process dies here, the object is in no table: `reconcile` finds it later.
+      return await record();
+    } finally {
+      this.saving.delete(key);
+    }
+  }
+
+  private async storeWorkspace(
     chatId: string,
     ownerId: string | null,
     archive: Uint8Array,
@@ -376,28 +412,63 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
     const latest = await this.database.query<{ version: number }>('select coalesce(max(version), 0) as version from workspace_snapshots where chat_id = $1', [chatId]);
     const version = (latest.rows[0]?.version ?? 0) + 1;
     const key = `${SNAPSHOT_PREFIX}${chatId}/${version}-${summary.sha256}.tgz`;
-    // From before the object exists until it is recorded, the removal passes leave this key alone.
-    this.saving.add(key);
-    let inserted;
-    try {
-      await this.store.put(key, archive);
-      const stored = await this.store.get(key);
-      if (stored === undefined || createHash('sha256').update(stored).digest('hex') !== summary.sha256) {
-        await this.store.delete(key).catch(() => undefined);
-        throw new WorkspaceArchiveError('integrity_mismatch');
-      }
-      // If the process dies here, the object is in no table: `reconcile` finds it later.
-      inserted = await this.database.query<{ createdAt: Date }>(
+    const inserted = await this.storeVerified(key, archive, summary.sha256, () =>
+      this.database.query<{ createdAt: Date }>(
         `insert into workspace_snapshots (chat_id, owner_id, version, object_key, sha256, bytes, entries, format, image, reason)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning created_at as "createdAt"`,
         [chatId, ownerId, version, key, summary.sha256, archive.byteLength, summary.entries, ARCHIVE_FORMAT, this.config.sandbox.image, reason],
-      );
-    } finally {
-      this.saving.delete(key);
-    }
+      ),
+    );
     // Older copies go only now that a newer one is recorded; the trigger queues their objects for removal.
     await this.database.query('delete from workspace_snapshots where chat_id = $1 and version <= $2', [chatId, version - SNAPSHOTS_KEPT]);
     return { version, bytes: archive.byteLength, entries: summary.entries, createdAt: (inserted.rows[0]?.createdAt ?? new Date()).toISOString() };
+  }
+
+  /** Saves the agent's own conversation with the workspace copy just made, when the chat has one that may be kept. */
+  private async saveSession(chatId: string, version: number, sandbox: OpenSandboxSession): Promise<void> {
+    const { rows } = await this.database.query<{ agentId: string | null; modelId: string | null; providerId: string | null; state: unknown; hidden: boolean }>(
+      `select session_agent_id as "agentId", session_model_id as "modelId", sandbox_provider_id as "providerId", agent_session as state,
+              exists (select 1 from messages where chat_id = chats.id and parts::text like '%"freeform": "(hidden)"%') as hidden
+       from chats where id = $1`,
+      [chatId],
+    );
+    const row = rows[0];
+    if (row?.agentId == null || row.modelId === null || row.providerId === null || !Object.hasOwn(AGENTS, row.agentId)) return;
+    // The user typed something into a field the agent marked secret. The conversation has it in
+    // the clear, and it was promised to the agent only: it is not put into storage.
+    if (row.hidden) return;
+    const agentId = row.agentId as AgentId;
+    const nativeId = nativeSessionId(agentId, row.state);
+    if (nativeId === undefined) return;
+    const { archive, summary } = await exportAgentSession(sandbox, agentId, nativeId);
+    const key = `${SNAPSHOT_PREFIX}${chatId}/${version}-${summary.sha256}.session.tgz`;
+    await this.storeVerified(key, archive, summary.sha256, () =>
+      this.database.query(
+        `insert into agent_session_snapshots (snapshot_id, agent_id, model_id, provider_id, native_id, object_key, sha256, bytes, format)
+         select id, $3, $4, $5, $6, $7, $8, $9, $10 from workspace_snapshots where chat_id = $1 and version = $2`,
+        [chatId, version, agentId, row.modelId, row.providerId, nativeId, key, summary.sha256, archive.byteLength, SESSION_FORMAT],
+      ),
+    );
+  }
+
+  /**
+   * The agent session saved with a workspace copy, for a turn of the same agent, model and
+   * provider. Undefined when there is none, when it cannot be read or does not match its hash, or
+   * when another turn ran after it was saved: that session does not know what was said since.
+   */
+  private async savedSession(snapshotId: string, turn: SessionUse): Promise<SavedAgentSession | undefined> {
+    const { rows } = await this.database.query<{ nativeId: string; key: string; sha256: string }>(
+      `select sessions.native_id as "nativeId", sessions.object_key as key, sessions.sha256
+       from agent_session_snapshots sessions join workspace_snapshots saved on saved.id = sessions.snapshot_id
+       where sessions.snapshot_id = $1 and sessions.agent_id = $2 and sessions.model_id = $3 and sessions.provider_id = $4 and sessions.format = $5
+         and not exists (select 1 from turns where chat_id = saved.chat_id and id <> $6 and started_at > saved.created_at)`,
+      [snapshotId, turn.agentId, turn.modelId, turn.providerId, SESSION_FORMAT, turn.turnId],
+    );
+    const row = rows[0];
+    if (row === undefined) return undefined;
+    const archive = await this.store.get(row.key);
+    if (archive === undefined || inspectSessionArchive(archive, turn.agentId, row.nativeId).sha256 !== row.sha256) throw new WorkspaceArchiveError('integrity_mismatch');
+    return { agentId: turn.agentId, nativeId: row.nativeId, archive, sha256: row.sha256 };
   }
 
   /**
@@ -433,11 +504,12 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
   /**
    * The newest saved workspace of a chat that can still be read and still matches its hash, or
    * undefined when the chat has none. Throws when copies are recorded but none can be used: a
-   * chat that had files must not quietly continue with an empty workspace.
+   * chat that had files must not quietly continue with an empty workspace. The agent session
+   * saved with that same copy comes along when `use` may continue it.
    */
-  async latest(chatId: string): Promise<{ archive: Uint8Array; sha256: string; version: number } | undefined> {
-    const { rows } = await this.database.query<{ version: number; key: string; sha256: string; format: string }>(
-      'select version, object_key as key, sha256, format from workspace_snapshots where chat_id = $1 order by version desc',
+  async latest(chatId: string, use?: SessionUse): Promise<{ archive: Uint8Array; sha256: string; version: number; session: SavedAgentSession | undefined } | undefined> {
+    const { rows } = await this.database.query<{ id: string; version: number; key: string; sha256: string; format: string }>(
+      'select id, version, object_key as key, sha256, format from workspace_snapshots where chat_id = $1 order by version desc',
       [chatId],
     );
     if (rows.length === 0) return undefined;
@@ -447,7 +519,16 @@ export class SandboxLifecycle implements OnApplicationBootstrap, OnApplicationSh
       const archive = await this.store.get(row.key).catch(() => undefined);
       if (archive === undefined) continue;
       try {
-        if (inspectArchive(archive, this.config.sandbox.archive).sha256 === row.sha256) return { archive, sha256: row.sha256, version: row.version };
+        if (inspectArchive(archive, this.config.sandbox.archive).sha256 === row.sha256) {
+          const session =
+            use === undefined
+              ? undefined
+              : await this.savedSession(row.id, use).catch(() => {
+                  this.logger.warn(`Saved agent session ${row.version} of chat ${chatId} cannot be used.`);
+                  return undefined;
+                });
+          return { archive, sha256: row.sha256, version: row.version, session };
+        }
       } catch (error) {
         if (error instanceof WorkspaceArchiveError) problem = error.problem;
       }

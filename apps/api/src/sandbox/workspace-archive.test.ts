@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { inspectSessionArchive, nativeSessionId, resumeStateOf } from './agent-session-archive.js';
 import { type ArchiveLimits, inspectArchive, WorkspaceArchiveError } from './workspace-archive.js';
 
 const LIMITS: ArchiveLimits = { maxArchiveBytes: 1_000_000, maxUnpackedBytes: 1_000_000, maxEntries: 100 };
@@ -218,5 +219,47 @@ describe('checking a workspace archive without unpacking it', () => {
     const one = archive([{ name: './a', content: 'hello' }]);
     const two = archive([{ name: './a', content: 'hellp' }]);
     expect(inspectArchive(one, LIMITS).sha256).not.toBe(inspectArchive(two, LIMITS).sha256);
+  });
+});
+
+describe('checking an archive of an agent session', () => {
+  const ID = '0f9a3c52-7a45-4c52-9f7e-0123456789ab';
+  const CLAUDE = `.claude/projects/-workspace/${ID}`;
+  const session = (members: Member[], agent: 'claude-code' | 'codex' | 'opencode' = 'claude-code', id = ID): string => {
+    try {
+      inspectSessionArchive(archive(members), agent, id);
+    } catch (error) {
+      if (error instanceof WorkspaceArchiveError) return error.problem;
+      throw error;
+    }
+    return 'accepted';
+  };
+
+  it('accepts the files of that one conversation, for each agent', () => {
+    expect(session([{ name: `${CLAUDE}.jsonl`, content: '{}' }, { name: `${CLAUDE}/subagents/agent-a1.jsonl`, content: '{}' }])).toBe('accepted');
+    expect(session([{ name: `.codex/sessions/2026/12/22/rollout-2026-12-22T12-55-50-${ID}.jsonl`, content: '{}' }], 'codex')).toBe('accepted');
+    expect(session([{ name: '.local/share/opencode/session-export.json', content: '{}' }], 'opencode', 'ses_d622d3d8affeBw8Kd2SgIxN0z8')).toBe('accepted');
+  });
+
+  it('refuses every other file, and links and directories, wherever they are', () => {
+    const good: Member = { name: `${CLAUDE}.jsonl`, content: '{}' };
+    for (const name of ['.claude/.credentials.json', '.claude.json', '.claude/settings.json', '.codex/auth.json', '.bashrc', '.claude/projects/-workspace/another.jsonl', `${CLAUDE}/../../../settings.json`, `/home/node/${CLAUDE}.jsonl`]) {
+      expect([name, session([good, { name, content: 'x' }])]).toEqual([name, 'unsafe_path']);
+    }
+    expect(session([good, { name: `${CLAUDE}/link`, type: '2', link: '/etc/passwd' }])).toBe('unsafe_path');
+    expect(session([good, { name: `${CLAUDE}/link`, type: '1', link: `${CLAUDE}.jsonl` }])).toBe('unsafe_path');
+    expect(session([good, { name: `${CLAUDE}/`, type: '5' }])).toBe('unsafe_path');
+    // One agent's files are not another's, and an archive of nothing is not a session.
+    expect(session([good], 'codex')).toBe('unsafe_path');
+    expect(session([])).toBe('archive_unreadable');
+  });
+
+  it('takes only the name of the conversation out of the stored agent state, and only when it is one', () => {
+    const stored = { type: 'resume-session', data: { claudeSessionId: ID, bridge: { port: 1, privateKey: 'canary-key' }, sandboxCredentialEnvironment: { ANTHROPIC_API_KEY: 'canary-placeholder' } } };
+    expect(nativeSessionId('claude-code', stored)).toBe(ID);
+    expect(resumeStateOf({ agentId: 'claude-code', nativeId: ID })).toEqual({ type: 'resume-session', harnessId: 'claude-code', specificationVersion: 'harness-v1', data: { claudeSessionId: ID } });
+    for (const claudeSessionId of [`${ID}'; id #`, '../x', '', 7, undefined]) expect(nativeSessionId('claude-code', { data: { claudeSessionId } })).toBeUndefined();
+    for (const state of [null, undefined, 'text', {}, { data: null }]) expect(nativeSessionId('codex', state)).toBeUndefined();
+    expect(() => inspectSessionArchive(archive([]), 'codex', '.*')).toThrow('unsafe_path');
   });
 });
