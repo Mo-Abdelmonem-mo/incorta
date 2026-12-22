@@ -22,7 +22,6 @@ x-service: &service
 x-in-net: &in-net
   <<: *service
   network_mode: "service:net"
-  ports: !reset []
 
 services:
   net:
@@ -117,9 +116,12 @@ services:
 
   postgres:
     <<: *in-net
+    # In each service, not in `x-in-net`: Compose 2.38 ignores a `!reset` that arrives through a merge.
+    ports: !reset []
 
   redis:
     <<: *in-net
+    ports: !reset []
     # The password is read from standard input, so that it is not in the process list.
     command:
       - sh
@@ -131,12 +133,14 @@ services:
 
   objectstore:
     <<: *in-net
+    ports: !reset []
 
   docker-guard:
     <<: *service
 
   opensandbox:
     <<: *in-net
+    ports: !reset []
     extra_hosts: !reset []
 
   # Sandboxes must reach the mirror, so it keeps a network of its own and the port the root file
