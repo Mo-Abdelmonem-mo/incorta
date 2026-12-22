@@ -30,6 +30,28 @@ export interface IssuedSession {
   principal: Principal;
 }
 
+/**
+ * Marks a browser that has signed in with the right password before. It is not a session and
+ * opens nothing: all it changes is which counter that browser's failed sign-ins are held against.
+ * A browser may be used for more than one account, so the cookie carries one token for each.
+ */
+export const DEVICE_COOKIE = 'incorta_device';
+/** How long a browser stays known after the sign-in that made it so. */
+const DEVICE_DAYS = 90;
+/**
+ * Known browsers kept for one account; a new one replaces the oldest. Each has its own count of
+ * failed sign-ins, so this is also how many of those counts one account can have.
+ */
+export const MAX_DEVICES = 5;
+/** Tokens read from, and written to, one cookie. */
+const MAX_DEVICE_TOKENS = 5;
+const DEVICE_TOKEN = /^[\w-]{43}$/;
+
+export interface IssuedDevice {
+  cookie: string;
+  maxAgeSeconds: number;
+}
+
 type AuthenticatedRequest = Request & { principal?: Principal };
 
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
@@ -40,6 +62,11 @@ function readCookie(request: Request, name: string): string | undefined {
     if (key === name) return value.join('=');
   }
   return undefined;
+}
+
+/** The device tokens a request carries, newest first. Anything that is not shaped like one is dropped. */
+function deviceTokens(request: Request): string[] {
+  return (readCookie(request, DEVICE_COOKIE) ?? '').split('.').filter((token) => DEVICE_TOKEN.test(token)).slice(0, MAX_DEVICE_TOKENS);
 }
 
 /** The one route whose body is a file of any type. The path is matched as routes are: whatever its case. */
@@ -131,6 +158,56 @@ export class Sessions {
   private decoyHash: Promise<string> | undefined;
 
   /**
+   * Whether the request comes from a browser that signed in to this account before, and which
+   * one: a name for its own counter of failed sign-ins. A cookie that is made up, altered, run
+   * out, or another account's finds nothing here and counts as no cookie at all. The one query
+   * is the same whether or not the address has an account, and is skipped without a cookie.
+   */
+  async knownDevice(request: Request, email: string): Promise<string | undefined> {
+    const tokens = deviceTokens(request);
+    if (tokens.length === 0) return undefined;
+    const { rows } = await this.database.query<{ device: string }>(
+      `select encode(sign_in_devices.token_hash, 'hex') as device from sign_in_devices
+       join users on users.id = sign_in_devices.user_id
+       where sign_in_devices.token_hash = any($1) and users.email = $2
+         and sign_in_devices.expires_at > now() and users.disabled_at is null
+       order by sign_in_devices.created_at desc limit 1`,
+      [tokens.map(hashToken), email.trim().toLowerCase()],
+    );
+    return rows[0]?.device;
+  }
+
+  /**
+   * Makes the browser known to an account, right after it gave that account's password: the only
+   * way to become known. Returns the cookie to send, or undefined when it could not be stored,
+   * which never lets a sign-in fail. The account's oldest known browsers give way to the new one.
+   */
+  async rememberDevice(request: Request, userId: string): Promise<IssuedDevice | undefined> {
+    const token = randomBytes(32).toString('base64url');
+    try {
+      await this.database.transaction(async (client) => {
+        // One at a time for an account, and dated by the clock rather than by when the transaction
+        // began, so that two sign-ins at once cannot keep a browser too many or drop the newest.
+        await client.query('select 1 from users where id = $1 for update', [userId]);
+        await client.query(
+          `insert into sign_in_devices (token_hash, user_id, created_at, expires_at)
+           values ($1, $2, clock_timestamp(), now() + make_interval(days => $3))`,
+          [hashToken(token), userId, DEVICE_DAYS],
+        );
+        await client.query(
+          `delete from sign_in_devices where user_id = $1 and (expires_at <= now() or token_hash not in
+             (select token_hash from sign_in_devices where user_id = $1 order by created_at desc limit $2))`,
+          [userId, MAX_DEVICES],
+        );
+      });
+    } catch {
+      return undefined;
+    }
+    // Tokens the browser holds for other accounts are kept; this account's is the newest.
+    return { cookie: [token, ...deviceTokens(request)].slice(0, MAX_DEVICE_TOKENS).join('.'), maxAgeSeconds: DEVICE_DAYS * 24 * 60 * 60 };
+  }
+
+  /**
    * Deletes sessions that have run out, a bounded number at a time. They are refused whether or
    * not their row is still there; this only keeps the table from growing for ever. Called at
    * each sign-in, and never lets a sign-in fail.
@@ -181,7 +258,8 @@ export class Sessions {
 
   /**
    * Replaces the caller's own password after checking the current one, and ends every other
-   * session of the account. Returns false when the current password is wrong.
+   * session of the account. Returns false when the current password is wrong. As with every
+   * change of a password, the database then forgets the browsers the account was known on.
    */
   async changePassword(request: Request, principal: Principal, current: string, next: string): Promise<boolean> {
     const { rows } = await this.database.query<{ passwordHash: string }>(

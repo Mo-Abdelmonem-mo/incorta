@@ -7,7 +7,17 @@ import { clientAddress, trustProxies } from '../common/client-address.js';
 import { RateLimiter } from '../common/rate-limiter.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { MIN_PASSWORD_LENGTH } from './passwords.js';
-import { CurrentPrincipal, type IssuedSession, type Principal, PrincipalGuard, requireOwnRequest, SESSION_COOKIE, Sessions } from './principal.js';
+import {
+  CurrentPrincipal,
+  DEVICE_COOKIE,
+  type IssuedDevice,
+  type IssuedSession,
+  type Principal,
+  PrincipalGuard,
+  requireOwnRequest,
+  SESSION_COOKIE,
+  Sessions,
+} from './principal.js';
 
 const signInSchema = z.object({ email: z.string().min(3).max(200), password: z.string().min(1).max(1000) });
 const passwordSchema = z.object({
@@ -59,16 +69,38 @@ export class SessionController implements OnModuleInit {
     const limit = this.config.rateLimits.signInsPerQuarterHour;
     const address = clientAddress(request);
     const account = email.trim().toLowerCase();
-    // Three counters, each of failures only. An attempt is counted before the password is looked
-    // at, so attempts made at the same moment are all counted, and given back when it was right.
+    // A browser that signed in to this account before shows a cookie it was given then. What it
+    // gets wrong is held against that browser alone and against none of the counters below, so
+    // strangers who use those up do not keep the owner out of a browser they have used. The
+    // counter is strict: a browser past its limit is refused for the rest of the window, right
+    // password or not, and a sign-in that works takes back its own attempt only, so a cookie
+    // that was stolen is worth one limit of guesses in a window whatever its owner does. An
+    // account keeps `MAX_DEVICES` such browsers, a browser becomes one only by giving the right
+    // password, and all are forgotten when the password changes or the account is disabled.
+    const device = await this.sessions.knownDevice(request, account);
+    if (device !== undefined) {
+      const byDevice = `sign-in:device:${device}`;
+      this.limiter.take(byDevice, limit, QUARTER_HOUR);
+      const known = await this.sessions.signIn(email, password);
+      if (known === undefined) throw new ApiError(401, 'sign_in_failed', 'The e-mail address or password is not right.');
+      this.limiter.giveBack(byDevice);
+      await this.sessions.signOut(request);
+      return this.setCookie(response, known);
+    }
+    // Every other browser: three counters, each of failures only. An attempt is counted before
+    // the password is looked at, so attempts made at the same moment are all counted, and given
+    // back when it was right.
     //  - what one address got wrong, on any account;
     //  - what one address got wrong on this account: the limit that refuses a guesser. It is kept
     //    per address so that someone who only knows an e-mail address cannot lock its owner out;
     //  - what all addresses together got wrong on this account, much higher: the bound on a guess
     //    spread over many addresses. Its price: someone with that many addresses can keep the
-    //    owner out for the length of the window. Bounding the guess was judged the worse to lose.
+    //    owner out of every browser the account is not known on, a new one included, for the
+    //    length of the window. Bounding the guess was judged the worse to lose.
     // In this order: an attempt refused by an earlier counter does not reach a later one, so one
-    // address can add no more than its own limit to the account's total.
+    // address can add no more than its own limit to the account's total. Together with the known
+    // browsers, the guesses at one account in one window are at most `limit` times
+    // `ACCOUNT_FACTOR`, plus `limit` for each stolen cookie, of which there are at most `MAX_DEVICES`.
     const byAddress = `sign-in:address:${address}`;
     const byAccountAndAddress = `sign-in:account-address:${account}|${address}`;
     const byAccount = `sign-in:account:${account}`;
@@ -85,7 +117,9 @@ export class SessionController implements OnModuleInit {
     this.limiter.forget(byAccountAndAddress);
     this.limiter.giveBack(byAccount);
     await this.sessions.signOut(request);
-    return this.setCookie(response, session);
+    const principal = this.setCookie(response, session);
+    this.setDeviceCookie(response, await this.sessions.rememberDevice(request, principal.userId));
+    return principal;
   }
 
   @Post('sign-out')
@@ -96,17 +130,27 @@ export class SessionController implements OnModuleInit {
     response.clearCookie(SESSION_COOKIE, this.cookieOptions());
   }
 
-  /** Changes the caller's own password. Their other sessions end; this one continues. */
+  /**
+   * Changes the caller's own password. Their other sessions end; this one continues. Every
+   * browser the account was known on is forgotten; this one, which just gave the right
+   * password, is made known again.
+   */
   @Put('password')
   @HttpCode(204)
   @UseGuards(PrincipalGuard)
-  async changePassword(@Req() request: Request, @CurrentPrincipal() principal: Principal, @Body() body: unknown): Promise<void> {
+  async changePassword(
+    @Req() request: Request,
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
     const { currentPassword, newPassword } = parseInput(passwordSchema, body);
     this.limiter.take(`password:${principal.userId}`, this.config.rateLimits.signInsPerQuarterHour, QUARTER_HOUR);
     if (!(await this.sessions.changePassword(request, principal, currentPassword, newPassword))) {
       throw new ApiError(403, 'password_not_right', 'The current password is not right.');
     }
     this.limiter.forget(`password:${principal.userId}`);
+    this.setDeviceCookie(response, await this.sessions.rememberDevice(request, principal.userId));
   }
 
   /** These routes run before any session exists, so the checks of the guard are repeated here. */
@@ -122,5 +166,14 @@ export class SessionController implements OnModuleInit {
   private setCookie(response: Response, session: IssuedSession): Principal {
     response.cookie(SESSION_COOKIE, session.token, { ...this.cookieOptions(), maxAge: session.maxAgeSeconds * 1000 });
     return session.principal;
+  }
+
+  /**
+   * Sent after the session cookie, never in its place, and only to the routes that read it. It
+   * is not cleared at sign-out: the browser stays known for the next sign-in.
+   */
+  private setDeviceCookie(response: Response, device: IssuedDevice | undefined): void {
+    if (device === undefined) return;
+    response.cookie(DEVICE_COOKIE, device.cookie, { ...this.cookieOptions(), path: '/api/session', maxAge: device.maxAgeSeconds * 1000 });
   }
 }

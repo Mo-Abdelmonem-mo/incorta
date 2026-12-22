@@ -145,6 +145,297 @@ describe('sign-in limits', () => {
   });
 });
 
+describe('sign-in from a browser the account is known on', () => {
+  const OTHER_EMAIL = 'other-admin@example.test';
+  const WRONG = 'a wrong password';
+  const DEVICE = 'incorta_device=';
+
+  interface Reply {
+    status: number;
+    body: string;
+    /** Every cookie the reply set, in the order it set them. */
+    cookies: string[];
+    /** The `name=value` of the two cookies a sign-in can set; empty when it set none. */
+    session: string;
+    device: string;
+  }
+  const read = async (response: Response): Promise<Reply> => {
+    const cookies = response.headers.getSetCookie();
+    const pair = (name: string): string => (cookies.find((cookie) => cookie.startsWith(`${name}=`)) ?? '').split(';')[0] ?? '';
+    return { status: response.status, body: await response.text(), cookies, session: pair('incorta_session'), device: pair('incorta_device') };
+  };
+  /** A sign-in from the client at `address`, as a reverse proxy would pass it on, showing `cookie` if there is one. */
+  const attempt = async (address: string, email: string, password: string, cookie = ''): Promise<Reply> =>
+    read(
+      await fetch(`${api.url}/api/session/sign-in`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': address, ...(cookie === '' ? {} : { cookie }) },
+        body: JSON.stringify({ email, password }),
+      }),
+    );
+  /** Strangers at the first `addresses` addresses of a network, each guessing wrong `each` times. */
+  const strangers = async (network: string, addresses: number, email: string, each = 1): Promise<number[]> => {
+    const statuses: number[] = [];
+    for (let address = 1; address <= addresses; address += 1) {
+      for (let guess = 0; guess < each; guess += 1) statuses.push((await attempt(`${network}.${address}`, email, WRONG)).status);
+    }
+    return statuses;
+  };
+  const failures = async (): Promise<number> => (await api.database.query(`select 1 from audit_log where action = 'sign_in_failed'`)).rowCount ?? 0;
+  /** How many browsers an account is known on. */
+  const devices = async (email: string): Promise<number> =>
+    (await api.database.query(`select 1 from sign_in_devices join users on users.id = sign_in_devices.user_id where users.email = $1`, [email])).rowCount ?? 0;
+  const whoAmI = async (cookie: string): Promise<number> => {
+    const response = await fetch(`${api.url}/api/session`, { method: 'POST', headers: { cookie } });
+    await response.arrayBuffer();
+    return response.status;
+  };
+  const startWithAdmin = async (signIns: number, overrides: Partial<NodeJS.ProcessEnv> = {}): Promise<void> => {
+    await start({ RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: String(signIns), TRUSTED_PROXY_HOPS: '1', ...overrides });
+    await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+  };
+  /** A regular user, and the administrator who made it: only regular users can be disabled or reset from the control center. */
+  const startWithUser = async (email: string): Promise<{ admin: TestUser; id: string; password: string }> => {
+    await startWithAdmin(1);
+    const admin = await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD);
+    if (admin === undefined) throw new Error('The administrator could not sign in.');
+    return { admin, ...(await admin.json<{ id: string; password: string }>('POST', '/admin/users', { email })) };
+  };
+
+  it('lets the owner in from a browser they used before while strangers hold the account at its limit, and from no other', async () => {
+    await startWithAdmin(1);
+    const first = await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD);
+    expect(first.status).toBe(200);
+    // The session cookie first, then the one that makes the browser known: long-lived, out of
+    // reach of scripts and of other sites, and sent to the sign-in routes only.
+    expect(first.cookies).toHaveLength(2);
+    expect(first.cookies[0]).toMatch(/^incorta_session=/);
+    expect(first.cookies[1]).toMatch(/^incorta_device=[\w-]{43};/);
+    for (const attribute of ['Max-Age=7776000', 'Path=/api/session', 'HttpOnly', 'SameSite=Strict']) expect(first.cookies[1]?.split('; ')).toContain(attribute);
+    expect(first.cookies[1]).not.toContain('Secure');
+    // Only a hash of it is stored.
+    const token = first.device.slice(DEVICE.length);
+    const stored = await api.database.query<{ hash: string }>(`select encode(token_hash, 'hex') as hash from sign_in_devices`);
+    expect(stored.rows).toEqual([{ hash: createHash('sha256').update(token).digest('hex') }]);
+    // It is not a session: shown alone, or passed off as one, it opens nothing.
+    expect(await whoAmI(first.device)).toBe(401);
+    expect(await whoAmI(`incorta_session=${token}`)).toBe(401);
+    expect(await whoAmI(first.session)).toBe(200);
+
+    // Strangers at ten addresses use up what the account allows; the eleventh is refused.
+    expect(await strangers('203.0.113', 11, ADMIN_EMAIL)).toEqual([...Array<number>(10).fill(401), 429]);
+    // The limit that remains: in a browser the account is not known on, the owner is refused
+    // with the right password for the rest of the quarter hour.
+    expect((await attempt('198.51.100.8', ADMIN_EMAIL, ADMIN_PASSWORD)).status).toBe(429);
+
+    // Signing out leaves the browser known.
+    const signedOut = await read(await fetch(`${api.url}/api/session/sign-out`, { method: 'POST', headers: { cookie: `${first.session}; ${first.device}` } }));
+    expect(signedOut.status).toBe(204);
+    expect(signedOut.cookies.filter((cookie) => cookie.startsWith(DEVICE))).toEqual([]);
+    // In that browser the owner gets in, from whatever address, and is not given a second cookie.
+    const back = await attempt('198.51.100.9', ADMIN_EMAIL, ADMIN_PASSWORD, first.device);
+    expect(back.status).toBe(200);
+    expect(back.cookies).toHaveLength(1);
+    expect(await whoAmI(back.session)).toBe(200);
+    expect(await devices(ADMIN_EMAIL)).toBe(1);
+
+    // Their getting in gave nothing back to the strangers, nor to the owner elsewhere.
+    expect((await attempt('203.0.113.12', ADMIN_EMAIL, WRONG)).status).toBe(429);
+    expect((await attempt('198.51.100.10', ADMIN_EMAIL, ADMIN_PASSWORD)).status).toBe(429);
+    expect(await failures()).toBe(10);
+  });
+
+  it('marks the cookie for HTTPS only when the app is served over HTTPS', async () => {
+    await startWithAdmin(1, { WEB_ORIGIN: 'https://workspace.example.test' });
+    const reply = await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD);
+    expect(reply.cookies[1]).toMatch(/^incorta_device=/);
+    expect(reply.cookies[1]?.split('; ')).toContain('Secure');
+  });
+
+  it('holds what a known browser gets wrong against that browser alone, and refuses it past its own limit', async () => {
+    await startWithAdmin(2);
+    const laptop = await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD);
+    const phone = await attempt('198.51.100.8', ADMIN_EMAIL, ADMIN_PASSWORD);
+
+    // Two wrong, as anywhere else; then the browser is refused, with the right password and from another address as well.
+    const guesses: number[] = [];
+    for (let guess = 0; guess < 3; guess += 1) guesses.push((await attempt('198.51.100.7', ADMIN_EMAIL, WRONG, laptop.device)).status);
+    expect(guesses).toEqual([401, 401, 429]);
+    expect((await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD, laptop.device)).status).toBe(429);
+    expect((await attempt('198.51.100.20', ADMIN_EMAIL, ADMIN_PASSWORD, laptop.device)).status).toBe(429);
+    expect(await failures()).toBe(2);
+
+    // Nobody else is held to it: not a browser that is not known, even at the same address, and
+    // not the other known browser. That one's own count is not wiped by getting it right either:
+    // two wrong in the window are two wrong, so a stolen cookie is never worth more than that.
+    expect((await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD)).status).toBe(200);
+    const onPhone: number[] = [];
+    for (const password of [WRONG, ADMIN_PASSWORD, WRONG, ADMIN_PASSWORD]) onPhone.push((await attempt('198.51.100.8', ADMIN_EMAIL, password, phone.device)).status);
+    expect(onPhone).toEqual([401, 200, 401, 429]);
+    expect(await failures()).toBe(4);
+
+    // And nothing was taken from, or added to, what strangers may get wrong: ten addresses, twice each.
+    expect(await strangers('203.0.113', 10, ADMIN_EMAIL, 2)).toEqual(Array<number>(20).fill(401));
+    expect((await attempt('203.0.113.11', ADMIN_EMAIL, WRONG)).status).toBe(429);
+    expect(await failures()).toBe(24);
+  });
+
+  it('takes a cookie only for the account it was given for, and one that is made up or altered for nothing', async () => {
+    await startWithAdmin(1);
+    await api.app.get(Sessions).createAdmin(OTHER_EMAIL, ADMIN_PASSWORD);
+    const mine = await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD);
+    const theirs = await attempt('198.51.100.8', OTHER_EMAIL, ADMIN_PASSWORD);
+    const token = mine.device.slice(DEVICE.length);
+    expect(await strangers('203.0.113', 10, ADMIN_EMAIL)).toEqual(Array<number>(10).fill(401));
+
+    // With the account at its limit, only a cookie that counts gets the right password in. None
+    // of these does: another account's, a made-up one, an altered one, the stored hash, nothing.
+    const worthless = [
+      theirs.device,
+      `${DEVICE}${randomBytes(32).toString('base64url')}`,
+      `${DEVICE}${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`,
+      `${DEVICE}${token}x`,
+      `${DEVICE}${createHash('sha256').update(token).digest('hex')}`,
+      `${DEVICE}${createHash('sha256').update(token).digest('base64url')}`,
+      DEVICE,
+    ];
+    for (const [index, cookie] of worthless.entries()) {
+      const reply = await attempt(`198.51.100.${20 + index}`, ADMIN_EMAIL, ADMIN_PASSWORD, cookie);
+      expect([cookie, reply.status, reply.cookies]).toEqual([cookie, 429, []]);
+    }
+    expect((await attempt('198.51.100.40', ADMIN_EMAIL, ADMIN_PASSWORD, mine.device)).status).toBe(200);
+
+    // A cookie that does not count is no cookie, not a fault: where nothing is at its limit the sign-in goes on as ever.
+    const shared = await attempt('198.51.100.41', OTHER_EMAIL, ADMIN_PASSWORD, mine.device);
+    expect(shared.status).toBe(200);
+    // That browser is now known to both accounts, each by a token of its own in the one cookie.
+    expect(shared.device.slice(DEVICE.length).split('.')).toEqual([expect.stringMatching(/^[\w-]{43}$/), token]);
+    expect(await strangers('192.0.2', 10, OTHER_EMAIL)).toEqual(Array<number>(10).fill(401));
+    expect((await attempt('198.51.100.42', OTHER_EMAIL, ADMIN_PASSWORD)).status).toBe(429);
+    expect((await attempt('198.51.100.43', OTHER_EMAIL, ADMIN_PASSWORD, mine.device)).status).toBe(429);
+    expect((await attempt('198.51.100.44', OTHER_EMAIL, ADMIN_PASSWORD, shared.device)).status).toBe(200);
+    expect((await attempt('198.51.100.45', ADMIN_EMAIL, ADMIN_PASSWORD, shared.device)).status).toBe(200);
+  });
+
+  it('bounds the guesses at one account in one window, with and without stolen cookies', async () => {
+    const limit = 2;
+    await startWithAdmin(limit);
+    // Seven browsers sign in. The account stays known on the newest five; the first two are strangers again.
+    const browsers: Reply[] = [];
+    for (let browser = 1; browser <= 7; browser += 1) browsers.push(await attempt(`198.51.100.${browser}`, ADMIN_EMAIL, ADMIN_PASSWORD));
+    expect(browsers.map((browser) => browser.status)).toEqual(Array<number>(7).fill(200));
+    expect(await devices(ADMIN_EMAIL)).toBe(5);
+
+    // Without a cookie: ten times the limit, however many addresses the guesses come from.
+    expect(await strangers('203.0.113', 12, ADMIN_EMAIL, limit)).toEqual([...Array<number>(10 * limit).fill(401), ...Array<number>(2 * limit).fill(429)]);
+    expect(await failures()).toBe(10 * limit);
+
+    // With every cookie the account ever gave out in the guesser's hands: the limit once more for
+    // each of the five that still count, each try from an address not seen before, and nothing
+    // for the two that were replaced.
+    const stolen: number[][] = [];
+    for (const [index, browser] of browsers.entries()) {
+      const statuses: number[] = [];
+      for (let guess = 0; guess <= limit; guess += 1) statuses.push((await attempt(`192.0.2.${index * 10 + guess + 1}`, ADMIN_EMAIL, WRONG, browser.device)).status);
+      stolen.push(statuses);
+    }
+    expect(stolen).toEqual([[429, 429, 429], [429, 429, 429], ...Array<number[]>(5).fill([401, 401, 429])]);
+    // The whole of it: (10 + 5) x the limit in a quarter hour, which is 75 guesses at the default
+    // limit of 5. The first 10 x the limit are what it was before; each further one needs a
+    // cookie taken out of one of the owner's own browsers.
+    expect(await failures()).toBe(15 * limit);
+    // After that nothing is looked at any more, whatever is shown.
+    for (const browser of browsers) expect((await attempt('192.0.2.200', ADMIN_EMAIL, ADMIN_PASSWORD, browser.device)).status).toBe(429);
+    expect((await attempt('192.0.2.201', ADMIN_EMAIL, ADMIN_PASSWORD)).status).toBe(429);
+    expect(await failures()).toBe(15 * limit);
+  });
+
+  it('forgets every browser of an account when an administrator resets its password, on the host as well', async () => {
+    const { admin, id, password } = await startWithUser('rosa@example.test');
+    const known = await attempt('198.51.100.7', 'rosa@example.test', password);
+    const adminKnown = await attempt('198.51.100.8', ADMIN_EMAIL, ADMIN_PASSWORD);
+    // The administrator is known on two browsers: this one, and the one that created the user.
+    expect([known.status, adminKnown.status, await devices('rosa@example.test'), await devices(ADMIN_EMAIL)]).toEqual([200, 200, 1, 2]);
+
+    const reset = await admin.json<{ password: string }>('POST', `/admin/users/${id}/password-reset`);
+    expect(await devices('rosa@example.test')).toBe(0);
+    expect(await strangers('203.0.113', 10, 'rosa@example.test')).toEqual(Array<number>(10).fill(401));
+    // The old cookie with the new password: a stranger like any other.
+    expect((await attempt('198.51.100.9', 'rosa@example.test', reset.password, known.device)).status).toBe(429);
+
+    // `pnpm admin:create` on an existing administrator is a reset too.
+    await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, 'another synthetic test password');
+    expect(await devices(ADMIN_EMAIL)).toBe(0);
+    expect(await strangers('192.0.2', 10, ADMIN_EMAIL)).toEqual(Array<number>(10).fill(401));
+    expect((await attempt('198.51.100.10', ADMIN_EMAIL, 'another synthetic test password', adminKnown.device)).status).toBe(429);
+  });
+
+  it('forgets every browser of an account when it is disabled, and does not bring them back when it is enabled', async () => {
+    const { admin, id, password } = await startWithUser('sami@example.test');
+    const known = await attempt('198.51.100.7', 'sami@example.test', password);
+    expect([known.status, await devices('sami@example.test')]).toEqual([200, 1]);
+
+    expect((await admin.request('PUT', `/admin/users/${id}/status`, { enabled: false })).status).toBe(204);
+    expect(await devices('sami@example.test')).toBe(0);
+    expect((await admin.request('PUT', `/admin/users/${id}/status`, { enabled: true })).status).toBe(204);
+    expect(await devices('sami@example.test')).toBe(0);
+
+    expect(await strangers('203.0.113', 10, 'sami@example.test')).toEqual(Array<number>(10).fill(401));
+    expect((await attempt('198.51.100.9', 'sami@example.test', password, known.device)).status).toBe(429);
+  });
+
+  it('forgets every browser of an account when its owner changes the password, and keeps the one they did it in', async () => {
+    const { password } = await startWithUser('tala@example.test');
+    const elsewhere = await attempt('198.51.100.7', 'tala@example.test', password);
+    const here = await attempt('198.51.100.8', 'tala@example.test', password);
+    expect(await devices('tala@example.test')).toBe(2);
+
+    const chosen = 'a password tala chose herself';
+    const changed = await read(
+      await fetch(`${api.url}/api/session/password`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', cookie: `${here.session}; ${here.device}` },
+        body: JSON.stringify({ currentPassword: password, newPassword: chosen }),
+      }),
+    );
+    // The reply carries a new cookie for this browser and nothing else; the old ones are gone.
+    expect([changed.status, changed.cookies.length, changed.session]).toEqual([204, 1, '']);
+    expect(changed.device).toMatch(/^incorta_device=[\w-]{43}\./);
+    expect(changed.device).not.toBe(here.device);
+    expect(await devices('tala@example.test')).toBe(1);
+
+    expect(await strangers('203.0.113', 10, 'tala@example.test')).toEqual(Array<number>(10).fill(401));
+    expect((await attempt('198.51.100.20', 'tala@example.test', chosen, elsewhere.device)).status).toBe(429);
+    expect((await attempt('198.51.100.21', 'tala@example.test', chosen, here.device)).status).toBe(429);
+    expect((await attempt('198.51.100.22', 'tala@example.test', chosen, changed.device)).status).toBe(200);
+  });
+
+  it('answers the same for an account that exists and one that does not, whatever cookie is shown', async () => {
+    await startWithAdmin(2);
+    await api.app.get(Sessions).createAdmin(OTHER_EMAIL, ADMIN_PASSWORD);
+    const known = await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD);
+    const plain = (await attempt('198.51.100.8', 'nobody-0@example.test', WRONG)).body;
+
+    // No cookie, a made-up one, and a real one of another account: each shown to an account that
+    // exists and to one that does not, up to and past the limit. Status, body and cookies are the
+    // same at every step, and the same as without any cookie.
+    const cookies = ['', `${DEVICE}${randomBytes(32).toString('base64url')}`, known.device];
+    for (const [index, cookie] of cookies.entries()) {
+      const real: Reply[] = [];
+      const none: Reply[] = [];
+      for (let guess = 0; guess < 3; guess += 1) {
+        real.push(await attempt(`203.0.113.${index + 1}`, OTHER_EMAIL, WRONG, cookie));
+        none.push(await attempt(`192.0.2.${index + 1}`, `nobody-${index + 1}@example.test`, WRONG, cookie));
+      }
+      expect(real.map((reply) => reply.status)).toEqual([401, 401, 429]);
+      expect(real).toEqual(none);
+      expect(real[0]).toEqual({ status: 401, body: plain, cookies: [], session: '', device: '' });
+    }
+    // A cookie that counts changes which limit applies, never the answer: wrong is wrong in the same words.
+    expect(await attempt('198.51.100.9', ADMIN_EMAIL, WRONG, known.device)).toEqual({ status: 401, body: plain, cookies: [], session: '', device: '' });
+  });
+});
+
 describe('health', () => {
   it('answers many callers at once from a single check, and again from that answer for a while', async () => {
     await start();
