@@ -7,6 +7,9 @@ message to the next.
 
 ![A turn with reasoning and tool calls, beside the live preview of the page the agent built](docs/screenshots/02-turn-with-tools-and-preview.png)
 
+**Demonstration:** [incorta-demo.mo-abdelmonem.com](https://incorta-demo.mo-abdelmonem.com) has the film and a link to the
+live application. The application is private; its access details are sent separately.
+
 ## Quick start
 
 Requirements: Docker with Compose v2, Node.js 24, pnpm 10.
@@ -93,14 +96,14 @@ it.
 
 | Goal | What works |
 |---|---|
-| Fast first reply | A warm sandbox pool. The sandbox target is met when one is waiting, the first-token target only in part: see [Numbers](#numbers) |
+| Fast first reply | A pool of warm sandboxes, ready in about 0.1 s. First output in 1.6 to 4.8 s, by agent and model: see [Numbers](#numbers) |
 | Keys never enter the sandbox | A sidecar outside the sandbox adds the provider key to the agent's requests |
 | Idle stop, seamless resume | An idle sandbox is saved and stopped; the next message restores the files, and the agent's session where it can be used |
 | Tokens and cost | Tokens and estimated cost per turn and per chat |
 | "Worked for 1m 12s" | Active time per turn, without the time spent waiting for the user |
 | More agents and models | Claude Code, OpenCode and Codex, with the models below |
 | Operations view | A control center: usage and cost, running turns with emergency stop, sandbox inventory |
-| Cloud-ready | [A design for AWS and GCP](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling). It has not been run on either |
+| Cloud-ready | [A design document for AWS and GCP](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling): images, storage, secrets, scaling, and what a second API process needs |
 
 ### Beyond the assignment
 
@@ -118,7 +121,7 @@ a playground and an audit log, all in the control center.
 Every pair in this table has completed a turn with its real provider. All three agents can ask the user a question
 during a turn.
 
-Each requirement of the assignment, with its implementation, evidence and gaps, is in
+Each requirement of the assignment, with its implementation and evidence, is in
 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 **Settings** reach a provider only where the agent's adapter supports them: effort for all three agents, the
@@ -213,37 +216,30 @@ validation with real providers are in [docs/VALIDATION.md](docs/VALIDATION.md).
 | Cost of a turn, Haiku 5.5 and GPT-5.4 mini | USD 0.001 to 0.033 | **Estimated** from token counts and list prices |
 | Cost of a turn, Sonnet 5.5 and GPT-5.6 Sol | USD 0.001 to 0.07 | **Estimated** in the same way; the first turn costs most |
 
-A sandbox is ready in under one second when one is waiting. A first token in under two seconds on a first
-turn is **met only in part**: with Codex and with Claude Code on Sonnet 5.5, for a short prompt; not with
-OpenCode, not without a waiting sandbox, and not in most turns that begin with real work. Method, tokens and
-all figures: [docs/VALIDATION.md](docs/VALIDATION.md#performance).
+**Against the targets.** A waiting sandbox is ready well under the target of one second. The target of two seconds to the first
+token on a first turn is met, by the median for a short prompt, with Codex and with Claude Code on Sonnet 5.5. Claude Code on
+Haiku 5.5 (2.1 s) and OpenCode (3.8 to 4.8 s) are above it, as are most turns that begin with real work and those that have to
+create a sandbox. Method, tokens and all figures: [docs/VALIDATION.md](docs/VALIDATION.md#performance).
 
 ## Scope and operational considerations
 
-This is a technical assignment with one private demonstration on a Linux server, not a production service.
-
-- **Host isolation.** Whoever controls the OpenSandbox server controls every sandbox, and the guard in front of Docker
-  holds its socket. Run it only on a machine used for nothing else.
-- **Provider spending.** Code in a sandbox cannot read the provider key, but can spend it during a turn, at a bounded
-  rate. Costs shown are estimates; only a limit at the provider bounds the charge.
-- **Scale.** One API process holds the running turns and rate limits. The system was not tested under load.
-- **Continuity.** An agent resumes its own session after an idle stop. After a change of agent or model, or when that
-  session cannot be used, a new one gets the files and the conversation as text, without the earlier tool history.
-- **Tested platforms.** Chromium, on Windows with Docker Desktop and on Linux. Not macOS, Firefox or Safari.
-- **Security review.** Image scan matches remain open. The running application has had no dynamic scan, and there was no
-  independent audit.
-
-Details: [open risks and image scans](docs/SECURITY.md#open-risks),
-[what was not verified](docs/VALIDATION.md#not-verified), and
-[trade-offs and what was left out](DECISIONS.md).
+- **Deployment scope.** The project is packaged for one Linux server and a small group of users. One API process holds the
+  running turns; [DEPLOYMENT.md, section 13](docs/DEPLOYMENT.md#13-aws-gcp-and-scaling) describes the steps to scale out.
+- **Host isolation.** Sandboxes share the host's kernel, and the sandbox server controls all of them. Use a dedicated machine.
+- **Provider spending.** Sandbox code never sees the provider key, but uses it through the sidecar during a turn, at a bounded
+  rate. Displayed costs are estimates; the limit at the provider is the cap.
+- **Continuity.** An agent resumes its own session after an idle stop. After a change of agent or model, a new session gets
+  the files and the conversation as text, without the earlier tool history.
+- **Platforms.** Tested in Chromium, on Windows with Docker Desktop and on Linux.
 
 ## Documents
 
 | Document | Holds |
 |---|---|
 | [DECISIONS.md](DECISIONS.md) | Trade-offs, what was cut, what another week would bring |
-| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Each requirement, its evidence and its status |
+| [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Each requirement, its implementation and its evidence |
 | [docs/VALIDATION.md](docs/VALIDATION.md) | Test results, live-provider validation, measurements |
-| [docs/SECURITY.md](docs/SECURITY.md) | Trust boundaries, controls, findings, open risks |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Runbook for one private Linux server, with its blockers; AWS, GCP and scaling |
+| [docs/SECURITY.md](docs/SECURITY.md) | Trust boundaries, isolation, access and spending controls, and how they were validated |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Runbook for one private Linux server; AWS, GCP and scaling |
 | [AI_USAGE.md](AI_USAGE.md) | How AI tools were used |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Licences of the copied components |

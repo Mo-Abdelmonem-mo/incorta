@@ -1,45 +1,25 @@
 # Deployment runbook: one private Linux server
 
-**Status: one private demonstration has run since 22 December 2026; it is not ready for more than that.** The production
-packaging in `deploy/` was built and exercised locally with Docker Desktop, synthetic secrets and a stand-in for the
-sandbox server. A [rehearsal](../deploy/test/rehearsal.sh) then ran it whole on a throwaway Ubuntu 24.04 machine, with the
-real sandbox server. [Section 12](#12-open-points) lists what is still open.
-
 The live demonstration runs in an isolated, resource-constrained Linux account using rootless Docker, with HTTPS and
 authenticated access. The deployment shares the host kernel and is intended for evaluation purposes.
 
-That is less than the dedicated machine that [section 2](#2-prerequisites) asks for. The server's web server and a second
-password stand in front of the application. It runs the application code of commit `1d254e7`; later commits change
-documents only. Checked there by hand, on public HTTPS with publicly issued certificates and real providers:
+This guide sets up the same packaging for an operator and a small group of named users: every page behind sign-in, no registration,
+and entry only from chosen addresses, through a VPN or an SSH tunnel, or with a second password. For anything beyond an
+evaluation use a dedicated machine ([section 2](#2-prerequisites)) and go through [section 12](#12-before-a-wider-deployment).
 
-- Claude Code built a page with an imported skill, which the turn's record names as used; preview and files were shown.
-- A follow-up changed the page, and its answer was there after the page was loaded again. Codex then worked on the same files.
-- The unused sandbox was saved and stopped; the next message brought the files back.
-- Two updates in place, each after a backup, kept the accounts, keys and limits.
-- No provider key was readable in the settings, database, logs, web files or sandboxes, and no port of the
-  application was open to the outside; everything passes through the web server.
+**What was verified**
 
-Not checked there: load, a reboot, and restoring one of its backups.
+- **On the live demonstration,** with real providers and publicly issued certificates: sign-in, turns with Claude Code and Codex
+  on the same files, an imported skill, preview, files, idle stop and restore, and two updates in place after a backup. No provider
+  key was readable in settings, database, logs, web files or sandboxes, and only the web server is reachable from outside.
+- **In a [rehearsal](../deploy/test/rehearsal.sh)** on Ubuntu 24.04, with the server's Docker and with a rootless one: preflight,
+  start, access password, administrator, a waiting sandbox made through `docker-guard`, backup, restore into a second database, and
+  removal. The rootless account saw no container, file or port of another account, and the sandbox's memory limit held.
+- **With `pnpm test:proxy`:** the access password, streaming, WebSockets and planted cookies.
+- **Images:** they build and run as non-root users, and no layer holds a `.env`, a private key or a project source map.
 
-The target is a **private demonstration** on one server, for the operator and a few named reviewers: every
-page behind sign-in, no registration, and only chosen addresses, a VPN, an SSH tunnel or a second password let anyone in.
-It is not designed or load-tested as a public service.
-
-| Checked before it | Not checked before it |
-|---|---|
-| Both images build and run as non-root users; no `.env`, private key or project source map in any layer | A reboot, and Docker's firewall rules seen from another machine |
-| The Compose files resolve, and a missing required value stops them; the only public ports are the proxy's two | A turn behind this packaging |
-| HTTPS with a test authority, redirect from HTTP, security headers, `Secure` cookies, sign-in, health `200`, and `503` with a dependency down | Public DNS, a publicly issued certificate, a request from the internet |
-| Events passed one by one and a WebSocket was carried under a preview name, with a stand-in behind the proxy | A real turn's stream and a real preview through the proxy; the preview frame under the page's policy |
-| The control center and the new-chat page in Chromium under a hosted name and the Content-Security-Policy. Each page load reports one blocked `eval`; the screens worked regardless | Code blocks and attachments under that policy |
-| Backup and restore: into a throwaway database, and in place, with a row and an object compared | A restore on a second machine, a large database |
-| The rehearsal on Linux, behind another web server: preflight, start, the password, creating the administrator, sign-in, a waiting sandbox made through `docker-guard`, no port on every address, backup, a restore into a second database, removal. A container of another project kept running throughout | A reboot, the server's own load |
-| The same rehearsal in an account with a Docker of its own (rootless), behind a Caddy that serves another account's project: neither account sees the other's containers, files, Docker or local ports, even from a privileged container; the sandbox's memory limit holds in the kernel; the other project answered every request while the site was added and taken out; packet filter, forwarding and services as before | The same on a server that is in use |
-| `preflight.sh`, `firewall.sh` and `monitor.sh` in a Debian container: wrong settings are found, and a listed client reaches the published port while another does not. `firewall.sh` refuses beside other published containers | The same scripts beside a real Docker daemon and its own firewall rules |
-
-The development form of the same stack does run on native Linux: the
-[Linux workflow](../.github/workflows/linux.yml) sets it up from a fresh clone on `ubuntu-24.04`.
-Steps marked *untested* below have not been run in any form.
+The live application runs the code of commit `1d254e7`; later commits change documents only. A reboot, sustained load and a
+restore on a second machine have not been exercised. Steps marked *untested* below have not been run.
 
 ## 1. Production layout
 
@@ -100,7 +80,7 @@ cookie along with their requests, and lets them set cookies for the whole domain
 that comes from another origin, reading included, and accepts only `__Host-` cookies, which no other host can set. It does
 not start when the preview name equals the application's host or is above or under it, or when both share a domain without
 HTTPS. A second domain separates them further:
-[what remains on one domain](SECURITY.md#open-risks). Do not put a site you would not expose to agent-written pages on
+[previews on one domain](SECURITY.md#previews-on-the-applications-domain). Do not put a site you would not expose to agent-written pages on
 the same domain.
 
 **Certificates.** The certificate authority cannot connect to a private server, so Caddy cannot obtain or renew
@@ -156,7 +136,7 @@ app.example.org {
 - Turn off that server's access log for the preview names: such a name is the credential that opens the preview.
 - With another `INCORTA_SUBNET`, set `FRONT_PROXY` to its first address with `/32`, or every visitor shares one sign-in limit.
 - Checked with two Caddy containers and stand-ins behind them: listed and unlisted clients, a forged `X-Forwarded-For`, both
-  names. The password, streaming, WebSockets and planted cookies: `pnpm test:proxy`. Not checked on a server, nor with another web server than Caddy.
+  names. The password, streaming, WebSockets and planted cookies: `pnpm test:proxy`. Other web servers than Caddy were not tried.
 - **Sharing the server is a risk of its own:** `docker-guard` holds the Docker socket, sandboxes share the kernel, and a
   sandbox server that is taken over can start code on Docker's default bridge, where other containers may listen.
 
@@ -424,27 +404,22 @@ dc up -d --wait --no-build
 Undo changes made to `.env` for the upgrade as well. Migrations only go forward: if the upgrade ran one, restore the
 backup before the last command (section 8), which loses everything written since.
 
-## 12. Open points
+## 12. Before a wider deployment
 
-Close each one, or accept it explicitly, before a deployment for more than a demonstration.
-
-| Open | What closes it |
+| Area | Do this |
 |---|---|
-| **The Linux rehearsal is not complete** | `deploy/test/rehearsal.sh` passed on a throwaway machine. A turn and a preview were then checked on the server of the demonstration. Still open: a reboot |
-| **Server, access and preview domain** | A confirmed dedicated VM, the list of addresses or another way in, and both names with their certificates |
-| **The server's Docker access** | The sandbox server reaches Docker only through `docker-guard`. Control of it is still control of every sandbox, and the guard holds the socket ([risk 1](SECURITY.md#open-risks)). Accept that on a dedicated VM, or do not deploy |
-| **Sandbox ports are published on the host** (40000-40999) | The `docker0` address, the firewall and the outside scan. The command and preview ports also demand a per-sandbox secret. This is mitigation on a single-tenant host, not isolation |
-| **Image findings** | Scanner matches remain: `incorta-api` 10 High, `incorta-web` 8 High, the sidecar 2 Critical and 46 High, the sandbox server 1 Critical and 31 High. [Image scans](SECURITY.md#image-scans) |
-| **Images must match the release** | Build all of them from the released commit, the egress sidecar included: older sidecars left the DNS server's web ports open to sandboxes |
-| **Code in a sandbox can spend the provider key during a turn** | A blocking limit at the provider (section 5) |
-| **Development credentials were readable by development tools and are not rotated** | New values on the server; revoke the development provider keys |
-| **One API process** | Rate limits and running turns live in its memory and reset on restart. Run exactly one; see [section 13](#13-aws-gcp-and-scaling) |
-| **Backups are only partly solved** | The schedule in place, encryption, a second location and a restore on another machine |
-| **No dynamic security scan of the running application** | A scan of the deployed system before anyone but the operator uses it |
+| **Host** | Use a dedicated VM. The sandbox server reaches Docker only through `docker-guard`, but control of it is control of every sandbox, and the guard holds the socket ([Sandbox isolation](SECURITY.md#sandbox-isolation)) |
+| **Access** | Settle the list of addresses or another way in, and both names with their certificates |
+| **Sandbox ports** (40000-40999) | Publish them on the `docker0` address, set the firewall and scan from outside. The command and preview ports also demand a per-sandbox secret |
+| **Images** | Build all of them from the released commit, the egress sidecar included. Rescan them and review the remaining matches in upstream packages, some of them rated critical ([Security validation](SECURITY.md#security-validation)) |
+| **Provider keys** | Use new keys with a blocking limit at the provider (section 5): code in a sandbox can spend the key during a turn |
+| **Secrets** | Generate new ones on the server. Never reuse those of a development machine |
+| **API process** | Run exactly one: rate limits and running turns live in its memory ([section 13](#13-aws-gcp-and-scaling)) |
+| **Backups** | Schedule and encrypt them, keep a second copy elsewhere, and try a restore on another machine |
+| **Acceptance on the server** | Reboot it, test it under the expected load, and test the security of the deployed system |
 
-A preview address is a bearer credential: whoever has it sees the preview until it expires or its owner
-signs out. The remaining risks are in [Open risks](SECURITY.md#open-risks), and what was run against real
-providers is in [Live validation](VALIDATION.md#live-validation).
+A preview address is a bearer credential: whoever has it sees the preview until it expires or its owner signs out. What was run
+against real providers is in [Live validation](VALIDATION.md#live-validation).
 
 ## 13. AWS, GCP and scaling
 

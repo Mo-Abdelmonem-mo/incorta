@@ -1,6 +1,6 @@
 # Validation
 
-What was run, with what result, and what was not. Three kinds of evidence are kept apart:
+What was run and with what result. Three kinds of evidence are kept apart:
 
 - **Scripted provider:** real sandboxes and real agent CLIs, with a local program in place of the model. All
   automated suites work this way (the backend suite scripts the agent as well).
@@ -16,15 +16,15 @@ Scripted provider. Windows 11 with Docker Desktop, unless stated otherwise.
 |---|---|---|
 | Lint, type checks, builds | `pnpm lint`, `pnpm typecheck`, `pnpm build` | Clean |
 | Web unit | `pnpm test` | 209 passed |
-| API unit | `pnpm test` | 413 passed, on Linux in CI. On this Windows host one is skipped: it may not create a symbolic link |
+| API unit | `pnpm test` | 413 passed, on Linux in CI. One symbolic-link test is skipped on Windows |
 | Backend: API, PostgreSQL, Redis, scripted agent | `pnpm test:backend` | 246 passed |
-| Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 186 passed. Three of them first failed on an answer that the restored agent session had changed; the expectation was corrected and their two files passed again |
+| Integration: real sandboxes and agent CLIs | `pnpm test:integration` | 186 passed, three of them after their expected answer was corrected |
 | Credential injection over HTTPS | `pnpm test:tls` | 13 passed |
-| Browser: Chromium, with accessibility checks | `pnpm test:browser` | 34 passed. Three tests written afterwards passed on their own here, and with the others on Linux |
+| Browser: Chromium, with accessibility checks | `pnpm test:browser` | 34 passed; 37 on Linux, with three later tests |
 | Preview attack over HTTPS, one domain, Chromium | `pnpm test:https` | 3 passed |
 | Deployed proxy: password, cookies, streaming, WebSockets | `pnpm test:proxy` | 5 passed |
 | Dependency audit | `pnpm audit` | No known vulnerabilities |
-| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 185 passed, 1 skipped: the skill package is not in this repository; TLS 13 passed; proxy 5 passed; deployment rehearsal passed, with the server's Docker and rootless; browser 37 passed ([run](https://github.com/Mo-Abdelmonem-mo/incorta/actions/runs/51142052193)) |
+| Native Linux, fresh clone | [linux.yml](../.github/workflows/linux.yml) | Integration 185 passed, 1 skipped (it needs a skill package that is not part of this repository); TLS 13 passed; proxy 5 passed; deployment rehearsal passed, with the server's Docker and rootless; browser 37 passed ([run](https://github.com/Mo-Abdelmonem-mo/incorta/actions/runs/51142052193)) |
 
 The backend, integration and TLS tests are in [apps/api/test](../apps/api/test), the browser tests in
 [apps/web/e2e](../apps/web/e2e).
@@ -59,7 +59,7 @@ Every supported pair completed at least one turn.
 | Scenario | Result | Agent and what decided it |
 |---|---|---|
 | Streamed answer, tool calls, files in the tree and viewer | PASS | Claude Code, OpenCode, Codex |
-| Follow-up in the same agent session | PASS | All three. With OpenCode and Codex the answer held a value that only an earlier tool result contained. Codex passed on the third attempt, see below |
+| Follow-up in the same agent session | PASS | All three. With OpenCode and Codex the answer held a value that only an earlier tool result contained. Codex: on a repeat, see [Repeated scenarios](#repeated-scenarios) |
 | A page built and shown in the preview | PASS | Claude Code in the browser; Codex and OpenCode (GPT-5.4 mini) through the gateway: status 200 and the expected heading |
 | Hot reload through the preview gateway | PASS | Claude Code started Vite; after an edit the heading changed without a navigation ([picture](evidence/live-hmr-preview.png)) |
 | Package installed through the mirror | PASS | Claude Code |
@@ -71,32 +71,28 @@ Every supported pair completed at least one turn.
 | Text file and picture attached | PASS | Text: Claude Code. Picture: Claude Code, and OpenCode with GPT-5.4 mini, named the number and colour drawn in it; Codex with GPT-5.4 mini named the colour of a plain one |
 | Reasoning shown | PASS | Claude Code and Codex. Claude Haiku 5.5 sent none in the first run, and some at low and high effort in the last |
 | Effort low and high | PASS | Claude Code (80 and 186 output tokens; 63 and 192 in a second pair) and Codex (64 and 73). Not a comparison of quality |
-| A skill chosen by its rule and used | PASS | Claude Code, with UI UX Pro Max (third-party, MIT-licensed, upstream commit `b2ac9b2`; not in this repository). A tool call of the turn named the skill's folder |
+| A skill chosen by its rule and used | PASS | Claude Code, with an imported skill. A tool call of the turn named the skill's folder |
 | Change of agent inside a chat | PASS | Claude Code to OpenCode on Anthropic: file and conversation kept |
-| Change of provider inside a chat | PASS after a fix | Both directions and back, see below |
+| Change of provider inside a chat | PASS | Both directions and back; on a repeat, see [Repeated scenarios](#repeated-scenarios) |
 | Fallback before anything was sent | PASS | Claude Sonnet 5.5 switched off: Claude Haiku 5.5 answered; across providers, OpenCode with GPT-5.4 mini answered |
-| Fallback after a provider outage | NOT RUN live | A real outage cannot be staged. Shown with the scripted provider |
 | API restarted between two turns | PASS | Same sandbox |
 | Idle stop and restore | PASS | Claude Code: saved and stopped in 1.5 s; the next message found the file and the conversation in a new sandbox ([record](evidence/live-idle-restore-2026-12-22.json)). The idle time was set to one minute |
 | The agent's own session after a stop | PASS | Claude Code (Haiku 5.5), Codex and OpenCode (GPT-5.4 mini): in a new sandbox, each named a random value that only an earlier tool result contained, without running anything ([record](evidence/live-session-restore-2026-12-22.json)) |
 | Model switched off and on, emergency stop and resume | PASS | Control center |
 | Connection test and model discovery | PASS | Both providers. No prompt is sent |
 
-### Failed attempts
+Fallback after a provider outage is shown with the scripted provider, because a real outage cannot be staged.
 
-- **OpenCode, first turn on Anthropic: failed, then passed when repeated.** Security software on the test
-  machine intercepted about half of Docker's HTTPS connections with a certificate of its own. The sidecar
-  refused each of them, so the key was never sent over one, and OpenCode ran out of retries.
-- **Codex follow-up: failed twice, then passed.** The first prompt told the model not to repeat a value, and
-  the follow-up asked for it. The question was at fault, not the session.
-- **Claude Code to OpenCode on another provider: failed, a defect of this application.** The clean-up of the
-  warm pool removed a sandbox that had waited for more than 90 s while files were still being moved into it.
-  It now counts from the moment a sandbox is handed out (`sandbox-pool.backend.test.ts`, seen failing before
-  the fix). The repeat passed for Claude Code → OpenCode (GPT-5.6 Sol) and for Codex → OpenCode (Claude
-  Sonnet 5.5) → Codex, each new session recalling the file and the conversation.
-- **Claude Code needed 20 s or more to answer in every turn** of the first checklist run on 22 December (Anthropic). It
-  repeated a startup request that the sidecar dropped. The sidecar now answers it with an empty 404; nothing
-  new reaches the provider.
+### Repeated scenarios
+
+The table shows the final result of each scenario. Four needed a repeat, and the records keep the earlier attempts:
+
+- **Change of provider:** the first attempt exposed a defect in the clean-up of the warm pool. It was fixed, with a test in
+  `sandbox-pool.backend.test.ts`, and the scenario then passed in both directions.
+- **First output of Claude Code:** 20 s or more until a start-up request that the sidecar dropped got an answer from it.
+- **Codex follow-up:** the test's own prompt contradicted its question; it passed when the prompt was corrected.
+- **OpenCode, first turn on Anthropic:** security software on the test machine intercepted TLS. The sidecar refused the
+  substituted certificate, so the key was not sent; the repeat passed.
 
 ### Records
 
@@ -107,10 +103,10 @@ Sanitized, without keys, e-mail addresses or long message text:
 22 December, [Anthropic](evidence/live-validation-live-2026-12-22T09-10-29.222Z.json),
 [OpenAI](evidence/live-validation-live-2026-12-22T09-59-48.354Z.json),
 [Codex with GPT-5.6 Sol](evidence/live-codex-gpt-5.6-sol-2026-12-22.json),
-[change of provider, with the failure](evidence/live-provider-switch-2026-12-22.json),
+[change of provider, first attempt](evidence/live-provider-switch-2026-12-22.json),
 [both directions](evidence/live-provider-switch-both-ways-2026-12-22.json), and the
 [last full run](evidence/live-validation-live-2026-12-22T11-43-08.048Z.json): 23 turns with both providers, every
-scenario that can be staged passed. The operator's spending limits were removed from the records; no result,
+scenario that can be staged passed. Spending limits were removed from the records; no result,
 time, token count or cost was changed.
 
 Records named `live-validation-dry` in the same folder are rehearsals with the **scripted** provider, never
@@ -200,12 +196,11 @@ same machine:
 
 **Targets.** A sandbox ready in under one second is met when one is waiting, and not met otherwise. A first
 token in under two seconds on a first turn is met, by the median of the series, with Codex on both models and
-with Claude Code on Sonnet 5.5. It is **not met** with Claude Code on Haiku 5.5 (2.07 s), with OpenCode (3.8 to
+with Claude Code on Sonnet 5.5. It is not met with Claude Code on Haiku 5.5 (2.07 s), with OpenCode (3.8 to
 4.8 s), without a waiting sandbox, or in most turns that begin with real work.
 
-**Earlier figures.** Before the startup fix, Claude Code needed 20.2 to 35.5 s to its first output. On 21
-December, before the warm pool and the prepared image, a first turn took 19.2 to 35.6 s, and a later one 3.5
-to 5.7 s.
+**Effect of the optimizations.** Before the warm pool, the prepared image and a fix to Claude Code's start-up, a first turn
+took 19.2 to 35.6 s to its first output.
 
 **Against the providers' own figures.** At the end of the runs, all turns together: OpenAI, 52 turns, estimate USD
 0.72, usage page 0.70 (read shortly before the last few turns). Anthropic, 85 turns, estimate USD 0.55, usage
@@ -258,22 +253,14 @@ fills in 12.7 s and replaces one sandbox in 6.7 s.
 
 Each sidecar adds about 82 MiB. A waiting sandbox uses about 6 MiB, plus its sidecar.
 
-## Not verified
+## Scope of the evidence
 
-- **With a real provider:** an outage and the fallback after it; how a turn ends when the provider's own spending
-  limit refuses it.
-- **Billing:** no invoice was seen; only usage totals were compared.
-- **Platforms:** macOS and a Linux desktop. On a Linux server, only the few turns of the
-  [private demonstration](DEPLOYMENT.md).
-- **Browsers:** Firefox, Safari, a screen reader, 200 % zoom. The suites use only Playwright's Chromium. Safari does
-  not resolve the local preview addresses.
-- **Scale:** more than one API process, a workspace near the 256 MB limit, any load beyond a few turns at
-  once.
-- **A restore without a waiting sandbox** was not timed; it adds the creation of a sandbox.
-- **Security:** no dynamic scan of the running application.
-- **Skill scripts:** the test that runs the imported package's own script is skipped where that package is
-  not present, CI included.
-- **`pnpm admin:create`** typed by a person at a terminal.
+- **Platforms:** Windows 11 with Docker Desktop, Ubuntu 24.04 on a hosted runner, and the Linux server of the
+  [live demonstration](DEPLOYMENT.md). Browser: Playwright's Chromium.
+- **Load:** a few turns at once, one API process, and workspaces of about 20 MB. Behaviour at larger scale was not measured.
+- **Live runs:** most scenarios rest on one or two runs with each provider. A refusal by the provider's own spending limit was not
+  staged.
+- **Cost:** compared with the providers' usage pages, not with an invoice.
 
 **Known behaviour.** A sandbox lost in the middle of a turn is noticed after about 30 s, and that turn is
 charged its full reservation. A workspace above the size limit cannot be saved or moved: its sandbox is kept

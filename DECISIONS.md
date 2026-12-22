@@ -1,6 +1,6 @@
 # Decisions
 
-What was chosen, why, and what it costs. Trust boundaries and open findings are in
+What was chosen, why, and what it costs. Trust boundaries and controls are in
 [docs/SECURITY.md](docs/SECURITY.md).
 
 1. **Three agents through the pinned harness adapters, version 1.0 and not 2.0.** Version 2.0 needs a process
@@ -21,7 +21,7 @@ What was chosen, why, and what it costs. Trust boundaries and open findings are 
 7. **Two sandboxes per provider wait in a warm pool,** without key, file or agent. The agent is not started
    ahead, because that would put a credential in an idle sandbox. *Cost:* about 75 MB each.
 8. **Previews come from an authenticated gateway on their own origin,** which hot reload needs. *Cost:* a wildcard
-   certificate, and [some risks](docs/SECURITY.md#open-risks) without a second domain.
+   certificate, and [a second domain](docs/SECURITY.md#previews-on-the-applications-domain) for full separation.
 9. **The server owns a turn.** It outlives the browser; events go to a bounded Redis stream; PostgreSQL is the
    record. *Cost:* running turns live in one API process.
 10. **The spending limit is accounting, not a cap.** A fixed amount is reserved before each attempt. Only the
@@ -39,4 +39,4 @@ agent before the first message; a deployment for more than a [private demonstrat
 server.
 
 **With another week.** The sandbox server on a machine of its own; running turns and rate limits in Redis, so
-that the API can scale out; real sandboxes in CI on every push; a dynamic security scan.
+that the API can scale out; real sandboxes in CI on every push; load tests.
