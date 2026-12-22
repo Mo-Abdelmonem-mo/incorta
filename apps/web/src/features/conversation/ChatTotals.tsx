@@ -1,5 +1,5 @@
 import type { TurnUsage } from '@/api/types';
-import { formatCount, formatDuration, formatUsd } from '@/lib/format';
+import { formatCompact, formatCount, formatDurationShort, formatUsd } from '@/lib/format';
 import { ESTIMATE_NOTE } from './TurnUsageLine';
 
 export interface ChatTotals {
@@ -38,9 +38,14 @@ export function chatTotals(usage: ReadonlyArray<TurnUsage>): ChatTotals {
 
 const turnsText = (count: number): string => `${formatCount(count)} ${count === 1 ? 'turn' : 'turns'}`;
 
-/** The closed line: "This chat: 3 turns · est. $0.0123". */
+/** The closed line: "This chat: 3 turns · 48.2k tokens · est. $0.0123". */
 export function totalsSummary(totals: ChatTotals): string {
-  return `This chat: ${turnsText(totals.turns)}${totals.costMicroUsd === null ? '' : ` \u00b7 est. ${formatUsd(totals.costMicroUsd)}`}`;
+  const tokens = sum([totals.inputTokens, totals.outputTokens, totals.cacheReadTokens, totals.cacheWriteTokens]);
+  return [
+    `This chat: ${turnsText(totals.turns)}`,
+    ...(tokens === null ? [] : [`${formatCompact(tokens)} tokens`]),
+    ...(totals.costMicroUsd === null ? [] : [`est. ${formatUsd(totals.costMicroUsd)}`]),
+  ].join(' \u00b7 ');
 }
 
 /** The rows behind the line, known values only. */
@@ -53,7 +58,7 @@ export function totalsRows(totals: ChatTotals): Array<[term: string, value: stri
   add('Output tokens', totals.outputTokens, formatCount);
   add('Cache-read tokens', totals.cacheReadTokens, formatCount);
   add('Cache-write tokens', totals.cacheWriteTokens, formatCount);
-  add('Working time', totals.activeMs, formatDuration);
+  add('Working time', totals.activeMs, formatDurationShort);
   if (totals.costMicroUsd !== null) {
     const partial = totals.costedTurns < totals.turns ? ` (${formatCount(totals.costedTurns)} of ${turnsText(totals.turns)} reported tokens)` : '';
     rows.push(['Estimated cost', `${formatUsd(totals.costMicroUsd)}${partial}`]);
@@ -62,15 +67,15 @@ export function totalsRows(totals: ChatTotals): Array<[term: string, value: stri
 }
 
 /**
- * The open chat's totals, closed until asked for so they do not crowd the conversation. Token
+ * The open chat's running total, between its header and the conversation. The rows are closed until asked for. Token
  * counts are as the agents reported them; the money is the same estimate as under each answer.
  */
 export function ChatTotalsLine({ usage }: { usage: ReadonlyArray<TurnUsage> }) {
   const totals = chatTotals(usage);
   if (totals.turns === 0) return null;
   return (
-    <details className="mx-auto w-full max-w-3xl px-4 pb-1 text-muted-foreground text-xs" data-slot="chat-totals">
-      <summary className="w-fit cursor-pointer rounded-sm tabular-nums">{totalsSummary(totals)}</summary>
+    <details className="shrink-0 border-b px-4 py-1 text-muted-foreground text-xs" data-slot="chat-totals">
+      <summary className="w-fit cursor-pointer rounded-sm py-1 tabular-nums pointer-coarse:py-3">{totalsSummary(totals)}</summary>
       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 tabular-nums">
         {totalsRows(totals).map(([term, value]) => (
           <div className="contents" key={term}>

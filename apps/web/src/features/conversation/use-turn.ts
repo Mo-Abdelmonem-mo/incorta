@@ -58,7 +58,8 @@ export function useTurn(chatId: string, opened: OpenChat, { onSettled, onRejecte
   const alive = useRef(true);
   const syncs = useRef(0);
   const rejoins = useRef(0);
-  const sending = useRef<Draft | null>(null);
+  /** The message on its way, until the server is known to have saved it. */
+  const sending = useRef<{ id: string; draft: Draft } | null>(null);
   const [notice, setNotice] = useState<TurnNotice | null>(null);
   const [submittedAnswers, setSubmittedAnswers] = useState<ReadonlySet<string>>(() => new Set());
   const [isStopping, setIsStopping] = useState(false);
@@ -85,17 +86,17 @@ export function useTurn(chatId: string, opened: OpenChat, { onSettled, onRejecte
       // A failure inside the agent reaches the stream as the SDK's own placeholder text.
       const message = error.message === SDK_GENERIC_ERROR ? 'The agent could not complete this turn.' : describeError(error);
       setNotice({ message, canReconnect: false });
-      const draft = sending.current;
       // An HTTP rejection means the server saved nothing, so the message is handed back.
       if (error instanceof ApiError) {
-        if (draft !== null) callbacks.current.onRejected(draft);
+        const refused = sending.current;
+        sending.current = null;
+        if (refused !== null) callbacks.current.onRejected(refused.draft);
       } else if (!(error instanceof TypeError)) {
         // An error event on the stream: the turn itself ended badly. (A TypeError is the network.)
         setDidFail(true);
       }
     },
     onFinish: ({ isAbort }) => {
-      sending.current = null;
       // An abort is this client letting go (unmount, stop, a newer rejoin); whoever caused it syncs.
       if (!isAbort && alive.current) void sync.current();
     },
@@ -116,6 +117,10 @@ export function useTurn(chatId: string, opened: OpenChat, { onSettled, onRejecte
     if (stale()) return;
     turnId.current = state.activeTurn?.id ?? null;
     setMessages(withoutTurnReply(state.messages, state.activeTurn));
+    // The network failed before the message arrived: it is not in the chat, so it goes back to the composer.
+    const sent = sending.current;
+    sending.current = null;
+    if (sent !== null && !state.messages.some((message) => message.id === sent.id)) callbacks.current.onRejected(sent.draft);
     if (state.activeTurn === null) {
       rejoins.current = 0;
       setSubmittedAnswers(new Set());
@@ -157,10 +162,10 @@ export function useTurn(chatId: string, opened: OpenChat, { onSettled, onRejecte
         callbacks.current.onRejected(uploaded.draft);
         return;
       }
-      sending.current = uploaded.draft;
       rejoins.current = 0;
       turnId.current = null;
       const message = buildUserMessage(chatId, crypto.randomUUID(), draft.text.trim(), uploaded.attachments);
+      sending.current = { id: message.id, draft: uploaded.draft };
       await sendMessage(message, { body: { attachmentIds: uploaded.attachments.map((attachment) => attachment.id) } });
     },
     [chatId, sendMessage],

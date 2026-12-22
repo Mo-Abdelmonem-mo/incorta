@@ -144,8 +144,8 @@ test('shows real usage on the four screens after scripted turns, and saves a tig
     // One ordinary turn, so the screens have something real to show.
     await startChat(page, 'Say hello.');
     await expect(conversation(page).getByText(REPLY)).toBeVisible();
-    await expect(usageLine(page)).toContainText(/Active \d/);
-    await expect(usageLine(page)).toContainText('12 in, 7 out (as reported)');
+    await expect(usageLine(page)).toContainText(/Worked for \d/);
+    await expect(usageLine(page)).toContainText('Tokens as reported: input 12, cache read 0, cache write 0, output 7');
 
     // 1. Overview.
     await page.getByRole('link', { name: 'Control Center' }).click();

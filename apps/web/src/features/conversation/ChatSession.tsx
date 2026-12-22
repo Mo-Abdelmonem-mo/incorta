@@ -120,8 +120,9 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
   const isEmpty = turn.messages.length === 0 && !turn.isBusy && !turn.isUploading;
   return (
     <>
+      <ChatTotalsLine usage={usage} />
       {isEmpty ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-y-auto p-6">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-4 overflow-y-auto p-6">
           <EmptyState className="h-auto" icon={<MessageSquareTextIcon aria-hidden />} title="No messages yet">
             Describe what the agent should build or change. It works in this chat&rsquo;s own sandbox.
           </EmptyState>
@@ -152,7 +153,6 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
           namesAgents={answeredByMany(usage)}
         />
       )}
-      <ChatTotalsLine usage={usage} />
       {switched !== null && (
         <div className="mx-auto w-full max-w-3xl px-4 pb-2">
           <div

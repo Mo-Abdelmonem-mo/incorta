@@ -1,5 +1,5 @@
 import { CircleCheckIcon, MessageCircleQuestionIcon } from 'lucide-react';
-import { type SyntheticEvent, useId, useState } from 'react';
+import { type SyntheticEvent, useEffect, useId, useRef, useState } from 'react';
 import { describeError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +24,14 @@ interface QuestionCardProps {
 export function QuestionCard({ part, mode, onAnswer }: QuestionCardProps) {
   const questions = parseQuestions(part.input);
   const answered = part.state === 'output-available';
+  const isOpen = mode === 'open' && !answered;
+  const settled = useRef<HTMLElement>(null);
+  const wasOpen = useRef(isOpen);
+  // The form leaves the page with the focused button in it: focus goes to what replaces it, unless the reader has moved on.
+  useEffect(() => {
+    if (wasOpen.current && !isOpen && document.activeElement === document.body) settled.current?.focus();
+    wasOpen.current = isOpen;
+  }, [isOpen]);
 
   if (questions === null) {
     return (
@@ -32,9 +40,9 @@ export function QuestionCard({ part, mode, onAnswer }: QuestionCardProps) {
       </p>
     );
   }
-  if (answered || mode !== 'open') {
+  if (!isOpen) {
     return (
-      <section aria-label="Agent question" className="rounded-lg border bg-paper px-4 py-3">
+      <section aria-label="Agent question" className="rounded-lg border bg-paper px-4 py-3 wrap-anywhere" ref={settled} tabIndex={-1}>
         <ul className="grid gap-1">
           {questions.map((question, index) => (
             <li className="font-semibold text-foreground text-sm" key={index}>
@@ -43,7 +51,7 @@ export function QuestionCard({ part, mode, onAnswer }: QuestionCardProps) {
           ))}
         </ul>
         <p className="mt-2 flex items-center gap-1.5 text-muted-foreground text-sm">
-          {answered && <CircleCheckIcon aria-hidden className="size-4 text-success" />}
+          {answered && <CircleCheckIcon aria-hidden className="size-4 shrink-0 text-success" />}
           {answered
             ? summarizeOutput(questions, part.output)
             : mode === 'submitted'
@@ -88,7 +96,7 @@ function QuestionForm({ toolCallId, questions, onAnswer }: QuestionFormProps) {
   };
 
   return (
-    <form aria-label="Agent question" className="rounded-lg border border-heading bg-paper" onSubmit={submit}>
+    <form aria-label="Agent question" className="rounded-lg border border-heading bg-paper wrap-anywhere" onSubmit={submit}>
       <p className="flex items-center gap-1.5 border-b px-4 py-2 font-semibold text-heading text-xs">
         <MessageCircleQuestionIcon aria-hidden className="size-4" />
         The agent needs your answer to continue
@@ -116,7 +124,7 @@ function QuestionForm({ toolCallId, questions, onAnswer }: QuestionFormProps) {
                   >
                     <input
                       checked={checked}
-                      className="mt-0.5 size-4 accent-(--heading)"
+                      className="mt-0.5 size-4 shrink-0 accent-(--heading)"
                       id={inputId}
                       name={name}
                       onChange={() => {

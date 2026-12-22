@@ -114,7 +114,7 @@ export function DeleteChatDialog({ chat, onDelete, onClose }: DeleteChatDialogPr
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
-          <AlertDialogDescription>
+          <AlertDialogDescription className="wrap-anywhere">
             &ldquo;{chat.title}&rdquo;, its messages and its sandbox with every file in it will be removed. A running turn is
             stopped. This cannot be undone.
           </AlertDialogDescription>

@@ -2,10 +2,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning';
+import type { TurnUsage } from '@/api/types';
 import { CrashFallback, ErrorBoundary } from '@/components/error-boundary';
 import { isOwnAttachment } from './MessageList';
 import { QuestionCard } from './QuestionCard';
 import { type ToolPart, toolCallState } from './ToolCall';
+import { ESTIMATE_NOTE, tokensSummary, TurnUsageLine, usageParts, workedText } from './TurnUsageLine';
 
 const CHAT = 'c0ffee00-0000-4000-8000-000000000001';
 
@@ -149,5 +151,72 @@ describe('toolCallState', () => {
     expect(toolCallState({ state: 'input-available' }, false)).toBe('unfinished');
     expect(toolCallState({ state: 'output-available' }, false)).toBe('done');
     expect(toolCallState({ state: 'output-error' }, true)).toBe('failed');
+  });
+});
+
+describe('what a reply took', () => {
+  const usage: TurnUsage = {
+    id: 't',
+    assistantMessageId: 'a',
+    status: 'completed',
+    agentId: 'claude-code',
+    modelId: 'claude-sonnet-5-5',
+    inputTokens: 1240,
+    outputTokens: 3105,
+    cacheReadTokens: 41_200,
+    cacheWriteTokens: 2655,
+    usageCostMicroUsd: 84_000,
+    chargedMicroUsd: 500_000,
+    startedAt: '2026-12-22T12:00:00.000Z',
+    finishedAt: '2026-12-22T12:02:17.000Z',
+    activeMs: 72_000,
+    waitingMs: 65_000,
+    firstOutputMs: 2100,
+    sandboxReadyMs: 900,
+    sandboxCreated: true,
+    requestedModelId: null,
+    runtime: null,
+  };
+  const none = { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, usageCostMicroUsd: null };
+  const render = (value: TurnUsage): string => renderToStaticMarkup(<TurnUsageLine usage={value} />);
+
+  it('says how long the agent worked, without the time spent waiting for an answer', () => {
+    expect(workedText(usage)).toBe('Worked for 1m 12s');
+    expect(usageParts(usage)).toContain('Waited 1m 05s for your answer, not counted as work');
+  });
+
+  it('says how a reply that did not complete ended', () => {
+    expect(workedText({ ...usage, status: 'cancelled' })).toBe('Stopped after 1m 12s');
+    expect(workedText({ ...usage, status: 'failed' })).toBe('Failed after 1m 12s');
+    expect(workedText({ ...usage, status: 'interrupted' })).toBe('Interrupted after 1m 12s');
+    expect(workedText({ ...usage, status: 'failed', activeMs: null })).toBe('Failed');
+    expect(workedText({ ...usage, activeMs: null })).toBe('Working time unknown');
+  });
+
+  it('adds up all four kinds of token behind one button, closed at first and described in full', () => {
+    expect(tokensSummary(usage)).toBe('48.2k tokens');
+    const html = render(usage);
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('48.2k tokens · est. $0.0840');
+    expect(html).toContain('input 1,240, cache read 41,200, cache write 2,655, output 3,105');
+    expect(html).toContain(ESTIMATE_NOTE);
+    // The amount held against the limit is not what the reply cost.
+    expect(html).not.toContain('0.5000');
+  });
+
+  it('calls a missing value unknown and never counts it as zero', () => {
+    expect(tokensSummary({ ...usage, ...none })).toBe('tokens unknown');
+    expect(render({ ...usage, ...none })).toContain('cost unknown');
+    expect(render({ ...usage, ...none })).toContain('Tokens not reported');
+    // A sum without one of its parts is only a lower bound.
+    expect(tokensSummary({ ...usage, cacheWriteTokens: null })).toBe('at least 45.5k tokens');
+    expect(usageParts({ ...usage, cacheWriteTokens: null }).join(' ')).toContain('cache write unknown');
+    expect(tokensSummary({ ...usage, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBe('0 tokens');
+  });
+
+  it('is not shown while the turn runs or waits', () => {
+    expect(render({ ...usage, status: 'running' })).toBe('');
+    expect(render({ ...usage, status: 'awaiting_answer' })).toBe('');
   });
 });

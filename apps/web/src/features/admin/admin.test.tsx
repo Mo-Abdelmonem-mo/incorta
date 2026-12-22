@@ -274,8 +274,8 @@ describe('the usage line under an answer', () => {
       </TooltipProvider>,
     );
 
-  it('shows the active time, first output, reported tokens and the estimate, and never the reservation', () => {
-    expect(usageParts(usage)).toEqual(['Active 4.2 s', 'First output 1.3 s', 'Tokens 1,200 in, 7 out (as reported)']);
+  it('shows the working time, first output, reported tokens and the estimate, and never the reservation', () => {
+    expect(usageParts(usage)).toEqual(['First output after 1.3s', 'Waited 800ms for your answer, not counted as work', 'Worked for 4.2s', 'Tokens as reported: input 1,200, cache read 0, cache write 0, output 7']);
     const html = render(usage);
     expect(html).toContain('est. $0.0025');
     expect(html).toContain('It is not a bill.');
@@ -306,11 +306,11 @@ describe('the usage line under an answer', () => {
     expect(usageParts({ ...usage, runtime: { ...runtime, skillsOutcome: 'not_reached' } }).join(' ')).not.toContain('page-layout');
   });
 
-  it('shows nothing for what is not known, instead of zeros', () => {
+  it('calls what is not known unknown, instead of zero', () => {
     const unknown = { ...usage, inputTokens: null, outputTokens: null, usageCostMicroUsd: null, firstOutputMs: null };
-    expect(usageParts(unknown)).toEqual(['Active 4.2 s']);
+    expect(usageParts(unknown)).toEqual(['Waited 800ms for your answer, not counted as work', 'Worked for 4.2s', 'Tokens as reported: input unknown, cache read 0, cache write 0, output unknown']);
     expect(render(unknown)).not.toContain('est.');
-    expect(render({ ...unknown, activeMs: null })).toBe('');
+    expect(render({ ...unknown, activeMs: null })).toContain('Working time unknown');
   });
 
   it('says how a turn that did not complete ended, and shows nothing while it runs', () => {

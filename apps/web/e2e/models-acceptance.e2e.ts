@@ -128,7 +128,7 @@ test('OpenAI models say why they cannot run while OpenAI has no key; with a key,
       await expect(usageLine(page).last()).toContainText(step.line);
     }
     await expect(usageLine(page).first()).toContainText('Codex \u00b7 GPT-5.6 Sol');
-    await expect(usageLine(page).last()).toContainText('(as reported)');
+    await expect(usageLine(page).last()).toContainText('Tokens as reported:');
     await expect(page.getByRole('alert')).toHaveCount(0);
 
     // The stored turns agree: each ran on the pair that was asked for, at the first attempt, and reported tokens.

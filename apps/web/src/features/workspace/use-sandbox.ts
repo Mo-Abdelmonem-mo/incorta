@@ -13,6 +13,11 @@ export interface SandboxState {
   refresh: () => void;
 }
 
+/** The sandbox as it can be shown: one whose agent has just asked a question is running, whatever the last poll said. */
+export function shownSandbox(view: SandboxView | null, asking: boolean): SandboxView | null {
+  return asking && view?.status === 'starting' ? { ...view, status: 'ready' } : view;
+}
+
 /** Polls the chat's sandbox status: faster while a turn runs, not at all while the tab is hidden. */
 export function useSandbox(chatId: string, active: boolean): SandboxState {
   const [view, setView] = useState<SandboxView | null>(null);

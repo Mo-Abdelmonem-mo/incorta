@@ -5,7 +5,7 @@ import { LIVE, MODE } from '../../playwright.live.config';
 import type { CatalogView, ChatUsage, ChatUsagePage, LimitsView, Overview, ProviderId, Route, RoutingView, SkillsView } from '../../src/api/admin';
 import type { ProvidersView } from '../../src/api/providers';
 import type { OpenChat, TurnUsage, WorkspaceFile } from '../../src/api/types';
-import { formatDuration, formatUsd } from '../../src/lib/format';
+import { formatDuration, formatDurationShort, formatUsd } from '../../src/lib/format';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, ASK, BUILD, composer, conversation, deleteAllChats, DOWN, openAdminScreen, REPLY, sidebarChats, signInWithIssuedPassword, SLOW, usageLine } from '../support';
 import { clean, describeFailure, evidenceShot, type Figures, NO_FIGURES, openRecord, parseUsageLine, type ScenarioResult, type Status, type TurnEvidence } from './evidence';
 import {
@@ -533,8 +533,8 @@ test('walks through the workspace and the control center, and records what each 
     // The newest turn's line is the last one, once the page has read the turn list again.
     const line = usageLine(sent.target).last();
     try {
-      if (ended.activeMs !== null) await expect(line).toContainText(`Active ${formatDuration(ended.activeMs)}`, { timeout: 20_000 });
-      evidence.displayed = parseUsageLine(await line.innerText());
+      if (ended.activeMs !== null) await expect(line).toContainText(formatDurationShort(ended.activeMs), { timeout: 20_000 });
+      evidence.displayed = parseUsageLine((await line.textContent()) ?? '');
     } catch {
       evidence.displayed = null;
     }

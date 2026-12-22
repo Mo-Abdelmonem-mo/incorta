@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { imageDataUrl } from './FileViewer';
 import { isSafePreviewUrl, PREVIEW_FRAME_SANDBOX } from './preview-url';
+import { shownSandbox } from './use-sandbox';
 
 const APP = 'http://localhost:5173';
 const CAPABILITY = '0123456789abcdef0123456789abcdef01234567';
@@ -94,5 +95,19 @@ describe('imageDataUrl', () => {
     expect(imageDataUrl({ kind: 'image', mediaType: 'image/png', content: '"><script>' })).toBeNull();
     expect(imageDataUrl({ kind: 'text', mediaType: 'image/png', content: 'iVBORw0KGgo=' })).toBeNull();
     expect(imageDataUrl({ kind: 'image', mediaType: 'image/png', content: null })).toBeNull();
+  });
+});
+
+describe('shownSandbox', () => {
+  const starting = { status: 'starting', previewLive: false } as const;
+
+  it('does not call a sandbox starting while the agent in it waits for an answer', () => {
+    expect(shownSandbox(starting, true)).toEqual({ status: 'ready', previewLive: false });
+  });
+
+  it('leaves every other status as the server reported it', () => {
+    expect(shownSandbox(starting, false)).toBe(starting);
+    expect(shownSandbox({ status: 'error', previewLive: false }, true)?.status).toBe('error');
+    expect(shownSandbox(null, true)).toBeNull();
   });
 });

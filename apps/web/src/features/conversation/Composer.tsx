@@ -168,7 +168,7 @@ function AttachmentChip({ attachment, onRemove }: { attachment: DraftAttachment;
       ) : (
         <img alt="" className="size-8 rounded object-cover" src={preview} />
       )}
-      <span className="max-w-40 truncate font-semibold text-foreground">{file.name}</span>
+      <span className="max-w-40 truncate font-semibold text-foreground" title={file.name}>{file.name}</span>
       <span className="text-muted-foreground">{formatBytes(file.size)}</span>
       <button
         aria-label={`Remove ${file.name}`}

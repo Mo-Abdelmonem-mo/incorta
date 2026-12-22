@@ -101,7 +101,7 @@ describe('who answered a turn', () => {
   it('says nothing when the turn ran on what the chat names', () => {
     expect(answeredBy(turn, agents)).toBeUndefined();
     expect(answeredBy({ ...turn, requestedAgentId: null }, agents)).toBeUndefined();
-    expect(usageParts(turn, agents)[0]).toBe('Active 4.0 s');
+    expect(usageParts(turn, agents)).not.toContainEqual(expect.stringMatching(/Answered by|Claude Code/));
   });
 
   it('names the agent and the model on both sides when another model of the same agent answered', () => {
@@ -155,7 +155,7 @@ describe('who answered a turn', () => {
     expect(answeredByMany([turn, { ...turn, id: 't2' }])).toBe(false);
     expect(answeredByMany([turn, second])).toBe(true);
     expect(usageParts(second, agents, true)[0]).toBe('Codex · GPT-5.6 Sol');
-    expect(usageParts(second, agents, false)[0]).toBe('Active 4.0 s');
+    expect(usageParts(second, agents, false).join(' ')).not.toContain('Codex');
     const html = renderToStaticMarkup(
       <TooltipProvider>
         <TurnUsageLine agents={agents} named usage={second} />
@@ -214,7 +214,7 @@ describe('the totals of a chat', () => {
   it('shows known values only, and says how many turns an estimate covers when not all', () => {
     expect(totalsRows(chatTotals([unreported]))).toEqual([
       ['Turns', '1'],
-      ['Working time', '1.5 s'],
+      ['Working time', '1.5s'],
     ]);
     expect(totalsRows(chatTotals([turn, unreported]))).toEqual([
       ['Turns', '2'],
@@ -222,19 +222,19 @@ describe('the totals of a chat', () => {
       ['Output tokens', '200'],
       ['Cache-read tokens', '5,000'],
       ['Cache-write tokens', '300'],
-      ['Working time', '5.5 s'],
+      ['Working time', '5.5s'],
       ['Estimated cost', '$0.0040 (1 of 2 turns reported tokens)'],
     ]);
     expect(totalsRows(chatTotals([turn])).at(-1)).toEqual(['Estimated cost', '$0.0040']);
   });
 
   it('labels the money as an estimate and never shows the reservation', () => {
-    expect(totalsSummary(chatTotals([turn]))).toBe('This chat: 1 turn · est. $0.0040');
+    expect(totalsSummary(chatTotals([turn]))).toBe('This chat: 1 turn · 6.5k tokens · est. $0.0040');
     expect(totalsSummary(chatTotals([unreported]))).toBe('This chat: 1 turn');
     const html = renderToStaticMarkup(<ChatTotalsLine usage={[turn, turn]} />);
     expect(html).toContain('<details');
     expect(html).toContain('<summary');
-    expect(html).toContain('This chat: 2 turns · est. $0.0080');
+    expect(html).toContain('This chat: 2 turns · 13k tokens · est. $0.0080');
     expect(html).toContain('It is not a bill.');
     expect(html).not.toContain('0.50');
     expect(html).not.toContain('$1.00');

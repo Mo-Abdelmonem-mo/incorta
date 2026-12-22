@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCount, formatDuration, formatUsd, MISSING, parseUsd, usdInputValue } from './format';
+import { formatCompact, formatCount, formatDuration, formatDurationShort, formatUsd, MISSING, parseUsd, usdInputValue } from './format';
 
 describe('amounts in millionths of a dollar', () => {
   it('shows cents from a dollar up and four decimals below it', () => {
@@ -57,5 +57,17 @@ describe('counts', () => {
     expect(formatCount(1234567)).toBe('1,234,567');
     expect(formatCount(0)).toBe('0');
     expect(formatCount(null)).toBe(MISSING);
+  });
+});
+
+describe('figures inside a line of text', () => {
+  it('keeps the number and its unit together', () => {
+    expect([850, 4200, 72_000, 3_720_000].map(formatDurationShort)).toEqual(['850ms', '4.2s', '1m 12s', '1h 02m']);
+    expect(formatDurationShort(null)).toBe(MISSING);
+  });
+
+  it('shortens a large count', () => {
+    expect([0, 950, 48_200, 1_250_000].map(formatCompact)).toEqual(['0', '950', '48.2k', '1.3M']);
+    expect(formatCompact(null)).toBe(MISSING);
   });
 });

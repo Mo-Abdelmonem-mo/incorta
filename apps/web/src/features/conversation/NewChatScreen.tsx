@@ -73,7 +73,7 @@ export function NewChatScreen({ agents, onOpenSidebar, onCreated }: NewChatScree
   return (
     <section aria-label="New chat" className="flex h-full min-w-0 flex-1 flex-col bg-paper">
       <ScreenHeader onOpenSidebar={onOpenSidebar} title="New chat" />
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto p-6">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-5 overflow-y-auto p-6">
         <div className="max-w-xl text-center">
           <h2 className="font-bold text-2xl text-heading">What should the agent build?</h2>
           <p className="mt-2 text-muted-foreground text-sm">

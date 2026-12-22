@@ -30,12 +30,23 @@ export function formatDuration(ms: number | null | undefined): string {
   return `${Math.floor(seconds / 3600)} h ${pad(Math.floor((seconds % 3600) / 60))} m`;
 }
 
+/** The same without the space before a unit, for a line of text: "4.2s", "1m 12s". */
+export const formatDurationShort = (ms: number | null | undefined): string => formatDuration(ms).replace(/(\d) (?=[a-z])/g, '$1');
+
 /** A whole number of seconds as a duration, for limits. */
 export const formatSeconds = (seconds: number): string => formatDuration(seconds * 1000);
 
 export function formatCount(count: number | null | undefined): string {
   if (count === null || count === undefined || !Number.isFinite(count)) return MISSING;
   return WHOLE.format(count);
+}
+
+const COMPACT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** A count short enough for a line of text: "950", "48.2k", "1.3M". */
+export function formatCompact(count: number | null | undefined): string {
+  if (count === null || count === undefined || !Number.isFinite(count)) return MISSING;
+  return COMPACT.format(count).replace('K', 'k');
 }
 
 const DATE_TIME = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });

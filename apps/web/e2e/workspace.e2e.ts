@@ -151,6 +151,9 @@ test('shows an agent question inline and continues with the answer', async ({ pa
   await startChat(page, `${ASK} Pick a colour.`);
   const question = page.getByRole('form', { name: 'Agent question' });
   await expect(question).toContainText('Which colour should the button be?');
+  // A question came out of the sandbox, so it is not said to be starting any more.
+  await expect(page.getByRole('status').filter({ hasText: 'Sandbox ready' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Workspace' })).not.toContainText('Sandbox is starting');
   await shot(page, '06-agent-question');
   await expectNoAccessibilityViolations(page);
 
@@ -229,12 +232,31 @@ test('renames and deletes chats, and keeps them from another user', async ({ pag
   await page.getByRole('button', { name: 'Actions for Say hello.' }).first().click();
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   await page.getByRole('textbox', { name: 'Name' }).fill('Greeting');
+  await page.keyboard.press('Escape');
+  // The dialog has no button of its own on the page: focus goes back to the menu that opened it.
+  await expect(page.getByRole('button', { name: 'Actions for Say hello.' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Greeting');
   await page.getByRole('button', { name: 'Rename' }).click();
   await expect(page.getByRole('navigation', { name: 'Chats' }).getByRole('link', { name: /Greeting/ })).toBeVisible();
   await shot(page, '09-sidebar');
 
   await deleteFirstChat(page);
   await expect(sidebarChats(page)).toHaveCount(0);
+});
+
+test('hands a message back when the network fails before the server has it', async ({ page }) => {
+  await startChat(page, 'Say hello.');
+  await expect(conversation(page).getByText(REPLY)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+  await page.route('**/api/chats/*/turns', (route) => (route.request().method() === 'POST' ? route.abort('internetdisconnected') : route.fallback()));
+  await composer(page).fill('Do not lose this.');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.getByRole('alert')).toContainText('The server could not be reached.');
+  await expect(composer(page)).toHaveValue('Do not lose this.');
+  await expect(conversation(page).getByText('Do not lose this.')).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('shows an attached image with the message and in the workspace', async ({ page }) => {
@@ -369,9 +391,29 @@ test('runs a turn with OpenCode (scripted Anthropic stand-in) and shows what it 
 
   // The usage line under the finished answer: measured time, reported tokens, an estimate.
   const usage = usageLine(page);
-  await expect(usage).toContainText(/Active \d/);
-  await expect(usage).toContainText('(as reported)');
-  await expect(usage.getByRole('button', { name: /^est\. / })).toHaveAccessibleDescription(/It is not a bill\.$/);
+  await expect(usage).toContainText(/Worked for \d/);
+  const button = usage.getByRole('button', { name: /^Usage for this reply:\s*\S+ tokens \u00b7 est\. / });
+  await expect(button).toHaveAccessibleDescription(/Tokens as reported: input \d.*It is not a bill\.$/);
+  // Its breakdown opens under the pointer, on keyboard focus and on a click, and closes with Escape.
+  const card = page.getByRole('dialog', { name: 'Usage for this reply' });
+  await button.hover();
+  await expect(card.getByRole('columnheader')).toHaveText(['Model', 'In', 'Cache R/W', 'Out', '$']);
+  await expect(card.getByRole('row', { name: /^Claude Sonnet 5\.5 / })).toBeVisible();
+  await expect(card).toContainText('It is not a bill.');
+  await composer(page).hover();
+  await expect(card).toHaveCount(0);
+  await button.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await expect(card).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+  await expect(button).toBeFocused();
+  // Opened by a click it stays when the pointer leaves.
+  await button.click();
+  await composer(page).hover();
+  await expect(card).toBeVisible();
   await shot(page, '22-opencode-turn-with-usage');
   await expectNoAccessibilityViolations(page);
 });

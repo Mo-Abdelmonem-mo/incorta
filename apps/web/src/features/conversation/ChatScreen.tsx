@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { type TurnState, TurnStateLabel } from '@/features/chats/turn-state';
 import { discardSavedWorkspace } from '@/api/workspace';
 import { sandboxLifecycleNote, SandboxStatusPill, savedFilesUnusable } from '@/features/workspace/SandboxStatusPill';
-import { useSandbox } from '@/features/workspace/use-sandbox';
+import { shownSandbox, useSandbox } from '@/features/workspace/use-sandbox';
 import { WorkspacePanel } from '@/features/workspace/WorkspacePanel';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useResource } from '@/lib/use-resource';
@@ -69,7 +69,8 @@ export function ChatScreen({ chatId, listedTitle, agents, takeInitialDraft, onOp
   const [turnKey, setTurnKey] = useState(0);
   const [turnRan, setTurnRan] = useState(false);
   const isActive = turnState === 'starting' || turnState === 'running' || turnState === 'needs_answer';
-  const sandbox = useSandbox(chatId, isActive);
+  const polled = useSandbox(chatId, isActive);
+  const sandbox = { ...polled, view: shownSandbox(polled.view, turnState === 'needs_answer') };
   const { refresh: refreshSandbox } = sandbox;
 
   const reportTurnState = useCallback(

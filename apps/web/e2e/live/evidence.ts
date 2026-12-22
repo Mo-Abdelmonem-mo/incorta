@@ -55,6 +55,8 @@ export interface DisplayedUsage {
   active: string | null;
   firstOutput: string | null;
   tokensIn: string | null;
+  tokensCacheRead: string | null;
+  tokensCacheWrite: string | null;
   tokensOut: string | null;
   estimatedCost: string | null;
 }
@@ -132,9 +134,9 @@ export function describeFailure(error: unknown): string {
   return clean(waited === undefined ? said : `${said.trim()} (${waited})`);
 }
 
-const DURATION = String.raw`(\d+(?:\.\d+)? (?:ms|s)|\d+ m \d+ s|\d+ h \d+ m)`;
+const DURATION = String.raw`(\d+(?:\.\d+)?(?:ms|s)|\d+m \d+s|\d+h \d+m)`;
 
-/** Reads the parts of a usage line from its text. The line has no cache tokens and one money figure. */
+/** Reads the parts of a usage line from its text, the description of its button included. It has one money figure. */
 export function parseUsageLine(text: string): DisplayedUsage {
   const find = (pattern: RegExp): string | null => pattern.exec(text)?.[1] ?? null;
   return {
@@ -142,11 +144,13 @@ export function parseUsageLine(text: string): DisplayedUsage {
     ending: find(/(Stopped|Failed|Interrupted)/),
     answeredBy: find(/(Answered by .*? could not be used(?: \([^)]*\))?)/),
     effort: find(/Effort (\w+)/),
-    skills: find(/(Skills provisioned: .*?)(?= Active | First output | Tokens | est\. |$)/),
-    active: find(new RegExp(`Active ${DURATION}`)),
-    firstOutput: find(new RegExp(`First output ${DURATION}`)),
-    tokensIn: find(/([\d,]+) in\b/),
-    tokensOut: find(/([\d,]+) out\b/),
+    skills: find(/(Skills provisioned: .*?)(?=\. (?:First output|Waited|Worked|Working|Stopped|Failed|Interrupted)|$)/),
+    active: find(new RegExp(`(?:Worked for|Stopped after|Failed after|Interrupted after) ${DURATION}`)),
+    firstOutput: find(new RegExp(`First output after ${DURATION}`)),
+    tokensIn: find(/ input (\d+(?:,\d{3})*)/),
+    tokensCacheRead: find(/ cache read (\d+(?:,\d{3})*)/),
+    tokensCacheWrite: find(/ cache write (\d+(?:,\d{3})*)/),
+    tokensOut: find(/ output (\d+(?:,\d{3})*)/),
     estimatedCost: find(/est\. ((?:< )?\$[\d.,]*\d)/),
   };
 }

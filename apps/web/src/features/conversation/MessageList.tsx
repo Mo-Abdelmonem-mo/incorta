@@ -25,9 +25,9 @@ function FilePart({ part, chatId }: { part: FileUIPart; chatId: string }) {
   const name = part.filename ?? 'Attachment';
   if (!isOwnAttachment(part, chatId)) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-md border bg-paper px-2 py-1 text-muted-foreground text-xs">
-        <FileIcon aria-hidden className="size-3.5" />
-        {name}
+      <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-paper px-2 py-1 text-muted-foreground text-xs">
+        <FileIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 wrap-anywhere">{name}</span>
       </span>
     );
   }
@@ -35,9 +35,9 @@ function FilePart({ part, chatId }: { part: FileUIPart; chatId: string }) {
     return <img alt={name} className="max-h-48 max-w-full rounded-md border bg-paper object-contain" loading="lazy" src={part.url} />;
   }
   return (
-    <a className="inline-flex items-center gap-1.5 rounded-md border bg-paper px-2 py-1 font-semibold text-heading text-xs underline" download={name} href={part.url}>
-      <FileIcon aria-hidden className="size-3.5" />
-      {name}
+    <a className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-paper px-2 py-1 font-semibold text-heading text-xs underline" download={name} href={part.url}>
+      <FileIcon aria-hidden className="size-3.5 shrink-0" />
+      <span className="min-w-0 wrap-anywhere">{name}</span>
     </a>
   );
 }
@@ -127,7 +127,7 @@ function ChatMessage({ chatId, message, turnIsLive, usage, agents, namesAgents, 
   return (
     <Message className={isUser ? 'max-w-[85%]' : 'max-w-full'} from={message.role}>
       <span className="sr-only">{isUser ? 'You' : 'Agent'}</span>
-      <MessageContent className="text-[15px] leading-6 group-[.is-assistant]:w-full">
+      <MessageContent className="overflow-clip text-[15px] leading-6 [overflow-clip-margin:6px] group-[.is-assistant]:w-full">
         {message.parts.map((part, index) => {
           const key = `${message.id}-${index}`;
           if (part.type === 'text') {
@@ -145,7 +145,7 @@ function ChatMessage({ chatId, message, turnIsLive, usage, agents, namesAgents, 
             if (part.text.trim() === '') return null;
             return (
               <Reasoning className="mb-0" isStreaming={turnIsLive && part.state === 'streaming'} key={key}>
-                <ReasoningTrigger />
+                <ReasoningTrigger className="min-h-6" />
                 <ReasoningContent>{part.text}</ReasoningContent>
               </Reasoning>
             );
