@@ -81,10 +81,6 @@ const envSchema = z.object({
     .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/)
     .max(180)
     .default('preview.localhost'),
-  // Previews must be on another registrable domain than the app, judged by the last two labels
-  // of the two names. Set to `true` only when those two labels are a public suffix (`co.uk`),
-  // under which the app and the previews each have a name of their own.
-  PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX: z.enum(['true', 'false']).default('false'),
   // The address sandbox ports are published on (the same variable the sandbox server reads).
   // The gateway connects to nothing else, and only a loopback or private address is accepted.
   OPENSANDBOX_ENDPOINT_HOST: z
@@ -191,8 +187,8 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('Invalid or missing configuration: PACKAGE_REGISTRY_SECRET. Run `pnpm setup:env`.');
   }
   const webOrigins = [values.WEB_ORIGIN ?? `http://localhost:${values.WEB_PORT}`];
-  // Pages an agent wrote must not be on the app's site: see `previewDomainProblem`.
-  const previewProblem = previewDomainProblem(values.PREVIEW_BASE_DOMAIN, webOrigins, values.PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX === 'true');
+  // Where pages an agent wrote may live: see `previewDomainProblem`.
+  const previewProblem = previewDomainProblem(values.PREVIEW_BASE_DOMAIN, webOrigins);
   if (previewProblem !== undefined) throw new Error(`Invalid configuration: PREVIEW_BASE_DOMAIN: ${previewProblem}.`);
   return {
     apiPort: values.API_PORT,

@@ -4,7 +4,6 @@ import {
   downstreamResponseHeaders,
   hostOnlyCookie,
   isOriginFormTarget,
-  looksLikePublicSuffix,
   newCapability,
   previewDomainProblem,
   rewriteLocation,
@@ -133,6 +132,8 @@ describe('headers passed to the browser', () => {
           'transfer-encoding': 'chunked',
           'strict-transport-security': 'max-age=1; includeSubDomains',
           'alt-svc': 'h3=":443"',
+          'clear-site-data': '"cookies"',
+          'origin-agent-cluster': '?0',
           'set-cookie': ['a=b; Domain=localhost'],
           location: 'http://127.0.0.1:40123/x',
           'referrer-policy': 'unsafe-url',
@@ -147,6 +148,7 @@ describe('headers passed to the browser', () => {
       location: `${origin}/x`,
       'content-security-policy': [FRAMED_BY_APP],
       'cross-origin-resource-policy': 'same-origin',
+      'origin-agent-cluster': '?1',
       'referrer-policy': 'no-referrer',
     });
   });
@@ -219,41 +221,20 @@ describe('the domain previews are served under', () => {
     expect(previewDomainProblem('example.com', ['https://app.example.com'])).toMatch(/is under it/);
     expect(previewDomainProblem('localhost', ['https://app.localhost'])).toMatch(/is under it/);
     // Any one of several application origins is enough.
-    expect(previewDomainProblem('previews.example.net', ['https://app.example.com', 'https://app.example.net'])).toMatch(/same registrable domain/);
-    // The override is for a shared public suffix only: it does not excuse any of these.
-    for (const [base, app] of [['app.example.co.uk', 'https://app.example.co.uk'], ['p.app.example.co.uk', 'https://app.example.co.uk'], ['example.co.uk', 'https://app.example.co.uk']] as const) {
-      expect([base, previewDomainProblem(base, [app], true)]).not.toEqual([base, undefined]);
-    }
+    expect(previewDomainProblem('previews.example.net', ['https://app.example.com', 'https://previews.example.net'])).toMatch(/own host name/);
   });
 
-  it('is refused on the same registrable domain as the application: a page there could plant a cookie for it', () => {
-    expect(previewDomainProblem('preview.example.com', ['https://app.example.com'])).toMatch(/same registrable domain .*last two labels/);
-    expect(previewDomainProblem('a.b.preview.example.com', ['https://x.y.example.com:8443'])).toMatch(/same registrable domain/);
-    // Not the same domain: only the same top-level one.
-    expect(previewDomainProblem('example-previews.com', ['https://app.example.com'])).toBeUndefined();
-  });
-
-  it('says when the shared ending looks like a public suffix, and then compares one label more', () => {
-    expect(looksLikePublicSuffix('co', 'uk')).toBe(true);
-    expect(looksLikePublicSuffix('github', 'io')).toBe(true);
-    expect(looksLikePublicSuffix('example', 'com')).toBe(false);
-    expect(looksLikePublicSuffix('co', 'com')).toBe(false);
-    // Refused until the operator says that the ending is a public suffix: it is never assumed.
-    expect(previewDomainProblem('acme-previews.co.uk', ['https://app.acme.co.uk'])).toMatch(/public suffix.*separate registrable domain.*PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX/);
-    expect(previewDomainProblem('acme-previews.co.uk', ['https://app.acme.co.uk'], true)).toBeUndefined();
-    expect(previewDomainProblem('acme-previews.github.io', ['https://acme.github.io'], true)).toBeUndefined();
-    // The setting cannot be used to put previews beside the application on an ordinary domain.
-    expect(previewDomainProblem('preview.example.com', ['https://app.example.com'], true)).toMatch(/does not apply/);
-    expect(previewDomainProblem('a.preview.example.com', ['https://b.app.example.com'], true)).toMatch(/does not apply/);
-    // Still one registrable domain, with or without the override.
-    expect(previewDomainProblem('preview.acme.co.uk', ['https://app.acme.co.uk'])).toMatch(/separate registrable domain/);
-    expect(previewDomainProblem('preview.acme.co.uk', ['https://app.acme.co.uk'], true)).toMatch(/last three labels/);
-    expect(previewDomainProblem('co.uk', ['https://app.acme.co.uk'], true)).not.toBeUndefined();
+  it('may be beside the application on one registrable domain over HTTPS, where the session cookie is tied to its host, and not without', () => {
+    expect(previewDomainProblem('preview.example.com', ['https://app.example.com'])).toBeUndefined();
+    expect(previewDomainProblem('a.b.preview.example.com', ['https://x.y.example.com:8443'])).toBeUndefined();
+    expect(previewDomainProblem('preview.acme.co.uk', ['https://app.acme.co.uk'])).toBeUndefined();
+    expect(previewDomainProblem('preview.example.com', ['http://app.example.com'])).toMatch(/same registrable domain .*needs HTTPS/);
+    expect(previewDomainProblem('previews.example.net', ['http://app.example.com'])).toBeUndefined();
   });
 
   it('is a name, and its problem is told without repeating a configured value', () => {
     expect(previewDomainProblem('10.0.0.5', LOCAL)).toMatch(/DNS name/);
-    const problem = previewDomainProblem('preview.secret-name.example', ['https://app.secret-name.example']) ?? '';
+    const problem = previewDomainProblem('preview.app.secret-name.example', ['https://app.secret-name.example']) ?? '';
     expect(problem).not.toBe('');
     expect(problem).not.toContain('secret-name');
   });

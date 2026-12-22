@@ -121,7 +121,7 @@ describe('the API process is killed and started again', () => {
     await provider.start();
     await resetTestData(config);
     await redis.connect();
-    await new Sessions(database).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+    await new Sessions(database, config).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
     port = await freePort();
     await startProcess();
     const signedIn = await TestUser.signInAs(url, ADMIN_EMAIL, ADMIN_PASSWORD);

@@ -249,8 +249,9 @@ describe('sign-in from a browser the account is known on', () => {
   it('marks the cookie for HTTPS only when the app is served over HTTPS', async () => {
     await startWithAdmin(1, { WEB_ORIGIN: 'https://workspace.example.test' });
     const reply = await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD);
-    expect(reply.cookies[1]).toMatch(/^incorta_device=/);
-    expect(reply.cookies[1]?.split('; ')).toContain('Secure');
+    expect(reply.cookies[0]).toMatch(/^__Host-incorta_session=/);
+    expect(reply.cookies[1]).toMatch(/^__Host-incorta_device=/);
+    for (const cookie of reply.cookies) for (const attribute of ['Secure', 'Path=/', 'HttpOnly', 'SameSite=Strict']) expect(cookie.split('; ')).toContain(attribute);
   });
 
   it('holds what a known browser gets wrong against that browser alone, and refuses it past its own limit', async () => {
@@ -418,7 +419,7 @@ describe('sign-in from a browser the account is known on', () => {
     // As `scripts/create-admin.ts` does it: its own connection, and nothing of the running API.
     const host = new Database(config);
     try {
-      await new Sessions(host).createAdmin(ADMIN_EMAIL, 'another synthetic test password');
+      await new Sessions(host, config).createAdmin(ADMIN_EMAIL, 'another synthetic test password');
     } finally {
       await host.close();
     }
@@ -760,7 +761,7 @@ describe('requests a page of another origin could cause', () => {
     expect((await user.request('GET', '/chats')).status).toBe(401);
   });
 
-  it('refuses a state-changing request a browser marks as coming from elsewhere, with or without an Origin', async () => {
+  it('refuses a request, reading included, that a browser marks as coming from elsewhere, with or without an Origin', async () => {
     const config = await start();
     const user = await TestUser.signIn(api.url);
     const body = { agentId: 'claude-code', modelId: 'claude-sonnet-5-5' };
@@ -782,8 +783,31 @@ describe('requests a page of another origin could cause', () => {
     expect(await outcome(await create({ origin: own, 'sec-fetch-site': 'same-site' }))).toBe('201');
     expect(await outcome(await create({ 'sec-fetch-site': 'same-origin' }))).toBe('201');
     expect(await outcome(await create({}))).toBe('201');
-    // Reading is not refused on these grounds: a link from elsewhere may open the app.
-    expect((await user.request('GET', '/chats', undefined, { 'sec-fetch-site': 'cross-site' })).status).toBe(200);
+    // Reading as well: a preview can be on the application's site, where the cookie goes along.
+    for (const headers of [{ 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'cross-site' }, { origin: 'https://elsewhere.example' }] as Array<Record<string, string>>) {
+      expect(await outcome(await user.request('GET', '/chats', undefined, headers))).toBe('403 origin_not_allowed');
+    }
+    // An address the user typed or opened from a bookmark.
+    expect((await user.request('GET', '/chats', undefined, { 'sec-fetch-site': 'none' })).status).toBe(200);
     expect(await user.json<unknown[]>('GET', '/chats')).toHaveLength(4);
+  });
+
+  it('takes a session only from the one cookie of that exact name, under its protected name over HTTPS', async () => {
+    for (const [overrides, name, other] of [[{}, 'incorta_session', '__Host-incorta_session'], [{ WEB_ORIGIN: 'https://app.example.test' }, '__Host-incorta_session', 'incorta_session']] as const) {
+      await start(overrides);
+      await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+      const signedIn = await fetch(`${api.url}/api/session/sign-in`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+      });
+      const token = /=([\w-]{43});/.exec(signedIn.headers.getSetCookie()[0] ?? '')?.[1] ?? '';
+      const status = async (cookie: string): Promise<number> => (await fetch(`${api.url}/api/chats`, { headers: { cookie } })).status;
+      expect(await status(`theme=dark; ${name}=${token}; last=1`), name).toBe(200);
+      // Twice: one of the two was planted, and nothing says which. Another name, or one that only looks the same: not it.
+      for (const cookie of [`${name}=${token}; ${name}=planted`, `${name}=planted; ${name}=${token}`, `${other}=${token}`, `${name.toUpperCase()}=${token}`, `\u00a0${name}=${token}`, `=${name}=${token}`, `${name}=`, name]) {
+        expect([cookie.replace(token, 'token'), await status(cookie)]).toEqual([cookie.replace(token, 'token'), 401]);
+      }
+    }
   });
 });

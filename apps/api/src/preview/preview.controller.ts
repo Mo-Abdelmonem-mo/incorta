@@ -1,23 +1,11 @@
-import { createHash } from 'node:crypto';
 import { Controller, Header, HttpCode, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { CurrentPrincipal, type Principal, PrincipalGuard, SESSION_COOKIE } from '../auth/principal.js';
+import { CurrentPrincipal, type Principal, PrincipalGuard, sessionHash } from '../auth/principal.js';
 import { ChatsService } from '../chats/chats.service.js';
 import { ApiError } from '../common/api-error.js';
 import { RateLimiter } from '../common/rate-limiter.js';
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { PreviewGateway, type PreviewSession } from './preview-gateway.js';
-
-/**
- * The stored form of the session the request carries: the same hash `auth_sessions` keeps.
- * The preview is tied to this one session, so signing out ends it.
- */
-function sessionHash(request: Request): Buffer | undefined {
-  for (const pair of (request.headers.cookie ?? '').split(';')) {
-    const [key, ...value] = pair.trim().split('=');
-    if (key === SESSION_COOKIE && value.join('=') !== '') return createHash('sha256').update(value.join('=')).digest();
-  }
-  return undefined;
-}
 
 @Controller('chats/:chatId')
 @UseGuards(PrincipalGuard)
@@ -26,6 +14,7 @@ export class PreviewController {
     @Inject(ChatsService) private readonly chats: ChatsService,
     @Inject(PreviewGateway) private readonly gateway: PreviewGateway,
     @Inject(RateLimiter) private readonly limiter: RateLimiter,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   /**
@@ -39,7 +28,8 @@ export class PreviewController {
   async open(@CurrentPrincipal() principal: Principal, @Param('chatId') chatId: string, @Req() request: Request): Promise<PreviewSession> {
     this.limiter.take(`preview-session:${principal.userId}`, 120, 60);
     const chat = await this.chats.get(principal, chatId);
-    const hash = sessionHash(request);
+    // The preview is tied to this one session, so signing out ends it.
+    const hash = sessionHash(request, this.config);
     if (hash === undefined) throw new ApiError(401, 'not_signed_in', 'A session is required.');
     return this.gateway.issue({ chatId: chat.id, userId: principal.userId, sessionHash: hash });
   }

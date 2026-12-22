@@ -51,7 +51,7 @@ await resetTestData(config);
 // Before the API listens, so the account exists by the time a browser can ask for it.
 const accounts = new Database(config);
 try {
-  await new Sessions(accounts).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+  await new Sessions(accounts, config).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
 } finally {
   await accounts.close();
 }

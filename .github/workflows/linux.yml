@@ -25,13 +25,13 @@ jobs:
           - lane: sandboxes
             run: pnpm --filter @incorta/api test:integration command-output preview-hmr sandbox-access sandbox-contract sandbox-isolation workspace.integration package-mirror
           - lane: agents
-            run: pnpm --filter @incorta/api test:integration agent-turn agent-tools codex credential-containment image-input routing-skills sandbox-pool
+            run: pnpm --filter @incorta/api test:integration agent-turn agent-tools agent-session codex credential-containment image-input routing-skills sandbox-pool
           - lane: continuity
             run: pnpm --filter @incorta/api test:integration continuity acceptance-
           - lane: tls
             run: pnpm test:tls
           - lane: browser
-            run: pnpm --filter @incorta/web exec playwright install --with-deps chromium && pnpm test:browser
+            run: pnpm --filter @incorta/web exec playwright install --with-deps chromium && pnpm test:browser && pnpm test:https
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

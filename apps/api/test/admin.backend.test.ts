@@ -427,7 +427,8 @@ describe('the session cookie', () => {
 
     const hosted = testConfig({ WEB_ORIGIN: 'https://workspace.example.test' });
     const secure = await cookieOf(hosted, 'https://workspace.example.test');
-    expect(secure.cookie).toMatch(/; HttpOnly; Secure; SameSite=Strict$/);
+    // The prefix makes a browser take the cookie from this host alone. It needs `Path=/` and no Domain.
+    expect(secure.cookie).toMatch(/^__Host-incorta_session=[\w-]{43}; Max-Age=\d+; Path=\/; Expires=[^;]+; HttpOnly; Secure; SameSite=Strict$/);
     // A hosted deployment accepts its HTTPS origin only: not the local one, and not plain HTTP.
     for (const origin of ['http://localhost:5173', 'http://workspace.example.test']) {
       expect(await cookieOf(hosted, origin)).toEqual({ status: 403, cookie: '' });

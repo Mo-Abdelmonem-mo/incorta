@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:browser": "playwright test",
+    "test:https": "playwright test --config playwright.https.config.ts",
     "test:live": "playwright test --config playwright.live.config.ts"
   },
   "dependencies": {

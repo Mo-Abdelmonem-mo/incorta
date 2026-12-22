@@ -54,12 +54,13 @@ if (email === undefined) {
   process.exit(1);
 }
 
-const database = new Database(loadAppConfig());
+const config = loadAppConfig();
+const database = new Database(config);
 try {
   const password = await readHidden('Password (at least 12 characters): ');
   if ((await readHidden('Repeat the password: ')) !== password) throw new Error('The two passwords differ.');
   await database.migrate();
-  await new Sessions(database).createAdmin(email, password);
+  await new Sessions(database, config).createAdmin(email, password);
   console.log(`Administrator ${email.trim().toLowerCase()} is ready. Sign in at /admin.`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'The account was not created.');

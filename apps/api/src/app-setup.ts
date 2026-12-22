@@ -117,6 +117,9 @@ export function configureHttp(app: INestApplication): void {
     response.setHeader('X-Frame-Options', 'DENY');
     response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     response.setHeader('Referrer-Policy', 'no-referrer');
+    // Nor loaded by a page of another origin, even one on the same site, as a preview can be.
+    response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    response.setHeader('Origin-Agent-Cluster', '?1');
     next();
   });
   // Registered before the framework's JSON parser, which leaves an already-read body alone.

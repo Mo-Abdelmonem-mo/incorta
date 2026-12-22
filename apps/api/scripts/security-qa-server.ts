@@ -67,7 +67,7 @@ const database = new Database(config);
 try {
   await database.migrate();
   const password = randomBytes(24).toString('base64url');
-  await new Sessions(database).createAdmin(ADMIN_EMAIL, password);
+  await new Sessions(database, config).createAdmin(ADMIN_EMAIL, password);
   const directory = fileURLToPath(new URL('../../../_incorta-local/', import.meta.url));
   mkdirSync(directory, { recursive: true });
   writeFileSync(`${directory}security-qa-admin.txt`, `${ADMIN_EMAIL}\n${password}\n`, { mode: 0o600 });

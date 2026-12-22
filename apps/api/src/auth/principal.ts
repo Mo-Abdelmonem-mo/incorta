@@ -30,7 +30,6 @@ const principalOf = (account: { id: string; role: Principal['role']; email: stri
   ...(account.mustChangePassword ? { mustChangePassword: true } : {}),
 });
 
-export const SESSION_COOKIE = 'incorta_session';
 /** How long a session lasts. There is no renewal: after this the browser signs in again. */
 const SESSION_HOURS = 12;
 
@@ -41,11 +40,20 @@ export interface IssuedSession {
 }
 
 /**
+ * The names of the two cookies. Over HTTPS they carry the `__Host-` prefix: a browser accepts such
+ * a cookie only from this very host, over HTTPS, without a Domain and for the whole host. A page of
+ * a sibling host, which is what a preview can be, can then neither plant one nor replace it. Plain
+ * HTTP is local development only, where a browser would refuse the prefix.
+ */
+const cookieName = (config: Pick<AppConfig, 'secureCookies'>, name: string): string => `${config.secureCookies ? '__Host-' : ''}${name}`;
+export const sessionCookie = (config: Pick<AppConfig, 'secureCookies'>): string => cookieName(config, 'incorta_session');
+
+/**
  * Marks a browser that has signed in with the right password before. It is not a session and
  * opens nothing: all it changes is which counter that browser's failed sign-ins are held against.
  * A browser may be used for more than one account, so the cookie carries one token for each.
  */
-export const DEVICE_COOKIE = 'incorta_device';
+export const deviceCookie = (config: Pick<AppConfig, 'secureCookies'>): string => cookieName(config, 'incorta_device');
 /** How long a browser stays known after the sign-in that made it so. */
 const DEVICE_DAYS = 90;
 /**
@@ -66,17 +74,30 @@ type AuthenticatedRequest = Request & { principal?: Principal };
 
 const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 
+/**
+ * The value of a cookie, by its exact name. Only what separates cookies is trimmed, spaces and tabs:
+ * a name that merely looks the same once other white space is gone is another cookie, which a browser
+ * lets any page of the domain set. A name that appears twice has no value: one of the two was not set
+ * here, and nothing says which.
+ */
 function readCookie(request: Request, name: string): string | undefined {
-  for (const pair of (request.headers.cookie ?? '').split(';')) {
-    const [key, ...value] = pair.trim().split('=');
-    if (key === name) return value.join('=');
-  }
-  return undefined;
+  const values = (request.headers.cookie ?? '')
+    .split(';')
+    .map((pair) => pair.replace(/^[ \t]+|[ \t]+$/g, ''))
+    .filter((pair) => pair.startsWith(`${name}=`))
+    .map((pair) => pair.slice(name.length + 1));
+  return values.length === 1 ? values[0] : undefined;
+}
+
+/** The stored form of the session a request carries: the hash `auth_sessions` keeps. Undefined without one. */
+export function sessionHash(request: Request, config: Pick<AppConfig, 'secureCookies'>): Buffer | undefined {
+  const token = readCookie(request, sessionCookie(config));
+  return token === undefined || token === '' ? undefined : hashToken(token);
 }
 
 /** The device tokens a request carries, newest first. Anything that is not shaped like one is dropped. */
-function deviceTokens(request: Request): string[] {
-  return (readCookie(request, DEVICE_COOKIE) ?? '').split('.').filter((token) => DEVICE_TOKEN.test(token)).slice(0, MAX_DEVICE_TOKENS);
+function deviceTokens(request: Request, config: AppConfig): string[] {
+  return (readCookie(request, deviceCookie(config)) ?? '').split('.').filter((token) => DEVICE_TOKEN.test(token)).slice(0, MAX_DEVICE_TOKENS);
 }
 
 /** The one route whose body is a file of any type. The path is matched as routes are: whatever its case. */
@@ -85,13 +106,15 @@ const ATTACHMENT_UPLOAD = /^\/api\/chats\/[^/]+\/attachments\/?$/i;
 const EXPIRED_SESSIONS_PER_SWEEP = 1000;
 
 /**
- * Refuses a state-changing request that a page of another origin could have caused. The session
- * cookie is SameSite=Strict, which already keeps it off such requests; these are second checks.
+ * Refuses a request that a page of another origin could have caused, reading included. The session
+ * cookie is SameSite=Strict, but a preview of agent-written pages can be on the application's own
+ * site (`app.example.com` beside `*.preview.example.com`), and there the browser sends the cookie
+ * along. What tells the two apart is the origin, which a page cannot choose:
  *
  * - An `Origin` header must name the web app's own origin.
  * - Without one, a browser still says where the request came from in `Sec-Fetch-Site`. Only
- *   `same-origin` and `none` (typed or opened by the user) pass. `same-site` does not: a preview
- *   of agent-written pages can share the app's site. A request with neither header comes from
+ *   `same-origin` and `none` (typed or opened by the user) pass; `same-site` does not. A request
+ *   with neither header comes from
  *   something that is not a browser (the host scripts, a health probe) and holds no cookie that
  *   a page could ride on.
  * - A body must be JSON. The types an HTML form can send (`application/x-www-form-urlencoded`,
@@ -100,12 +123,12 @@ const EXPIRED_SESSIONS_PER_SWEEP = 1000;
  *   whose body is the file itself. A request without a body names no type and passes.
  */
 export function requireOwnRequest(request: Request, config: AppConfig): void {
-  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return;
   const origin = request.headers.origin;
   const site = request.headers['sec-fetch-site'];
   if (origin === undefined ? site !== undefined && site !== 'same-origin' && site !== 'none' : !config.webOrigins.includes(origin)) {
     throw new ApiError(403, 'origin_not_allowed', 'This origin may not call the API.');
   }
+  if (request.method === 'GET' || request.method === 'HEAD') return;
   const declared = request.headers['content-type'];
   if (declared === undefined) return;
   const mediaType = declared.split(';')[0]?.trim().toLowerCase();
@@ -123,7 +146,10 @@ export function requireOwnRequest(request: Request, config: AppConfig): void {
  */
 @Injectable()
 export class Sessions {
-  constructor(@Inject(Database) private readonly database: Database) {}
+  constructor(
+    @Inject(Database) private readonly database: Database,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   /**
    * Stores a session, unless the account was disabled or given another password since the one
@@ -206,7 +232,7 @@ export class Sessions {
    * is the same whether or not the address has an account, and is skipped without a cookie.
    */
   async knownDevice(request: Request, email: string): Promise<string | undefined> {
-    const tokens = deviceTokens(request);
+    const tokens = deviceTokens(request, this.config);
     if (tokens.length === 0) return undefined;
     const { rows } = await this.database.query<{ device: string }>(
       `select encode(sign_in_devices.token_hash, 'hex') as device from sign_in_devices
@@ -246,7 +272,7 @@ export class Sessions {
       return undefined;
     }
     // Tokens the browser holds for other accounts are kept; this account's is the newest.
-    return { cookie: [token, ...deviceTokens(request)].slice(0, MAX_DEVICE_TOKENS).join('.'), maxAgeSeconds: DEVICE_DAYS * 24 * 60 * 60 };
+    return { cookie: [token, ...deviceTokens(request, this.config)].slice(0, MAX_DEVICE_TOKENS).join('.'), maxAgeSeconds: DEVICE_DAYS * 24 * 60 * 60 };
   }
 
   /**
@@ -269,9 +295,9 @@ export class Sessions {
 
   /** Ends the session the request carries. */
   async signOut(request: Request): Promise<void> {
-    const token = readCookie(request, SESSION_COOKIE);
-    if (token !== undefined && token !== '') {
-      await this.database.query('delete from auth_sessions where token_hash = $1', [hashToken(token)]);
+    const hash = sessionHash(request, this.config);
+    if (hash !== undefined) {
+      await this.database.query('delete from auth_sessions where token_hash = $1', [hash]);
     }
   }
 
@@ -315,7 +341,7 @@ export class Sessions {
       return false;
     }
     const passwordHash = await hashPassword(next);
-    const token = readCookie(request, SESSION_COOKIE) ?? '';
+    const session = sessionHash(request, this.config) ?? null;
     const changed = await this.database.transaction(async (client) => {
       // Only in place of the password that was checked: an administrator may have set another meanwhile.
       const saved = await client.query('update users set password_hash = $2, password_change_required = false where id = $1 and password_hash = $3', [
@@ -324,7 +350,7 @@ export class Sessions {
         stored,
       ]);
       if (saved.rowCount !== 1) return false;
-      await client.query('delete from auth_sessions where user_id = $1 and token_hash <> $2', [principal.userId, hashToken(token)]);
+      await client.query('delete from auth_sessions where user_id = $1 and token_hash is distinct from $2::bytea', [principal.userId, session]);
       await recordAudit(client, { actorId: principal.userId, action: 'password_changed', detail: { signInCountCleared: true } });
       return true;
     });
@@ -333,8 +359,8 @@ export class Sessions {
   }
 
   async resolve(request: Request): Promise<Principal | undefined> {
-    const token = readCookie(request, SESSION_COOKIE);
-    if (token === undefined || token === '') return undefined;
+    const hash = sessionHash(request, this.config);
+    if (hash === undefined) return undefined;
     // The one place a session becomes an identity. An account without an e-mail address (from
     // before sign-in was required) and a disabled account have none, whatever cookie is sent.
     const { rows } = await this.database.query<Parameters<typeof principalOf>[0]>(
@@ -342,7 +368,7 @@ export class Sessions {
        join users on users.id = auth_sessions.user_id
        where auth_sessions.token_hash = $1 and auth_sessions.expires_at > now()
          and users.email is not null and users.disabled_at is null`,
-      [hashToken(token)],
+      [hash],
     );
     const [row] = rows;
     return row === undefined ? undefined : principalOf(row);
@@ -353,8 +379,8 @@ export class Sessions {
  * Requires a signed-in, enabled account, and nothing more: for the one route with which an
  * account replaces a password it was handed. Every other route takes `PrincipalGuard`.
  *
- * The cookie is SameSite=Strict; as second checks, a state-changing request must not come from
- * another origin and must not be something an HTML form can send: see `requireOwnRequest`.
+ * No request may come from a page of another origin, and a state-changing one must not be something
+ * an HTML form can send: see `requireOwnRequest`.
  */
 @Injectable()
 export class SignedInGuard implements CanActivate {

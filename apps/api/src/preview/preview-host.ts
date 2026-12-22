@@ -127,7 +127,8 @@ export function downstreamResponseHeaders(
   for (const [name, value] of Object.entries(headers)) {
     if (value === undefined || HOP_BY_HOP.has(name) || perConnection.has(name)) continue;
     // Statements about the whole host or domain are not for agent-written code to make.
-    if (name === 'strict-transport-security' || name === 'alt-svc') continue;
+    // `Clear-Site-Data` empties the cookies of the whole registrable domain, the application's included.
+    if (name === 'strict-transport-security' || name === 'alt-svc' || name === 'clear-site-data') continue;
     // Who may frame the preview is said below, once, by the gateway.
     if (name === 'x-frame-options') continue;
     if (name === 'set-cookie') {
@@ -153,67 +154,55 @@ export function downstreamResponseHeaders(
   // The page's own files are fetched from its own origin. No other origin may pull them into
   // its process as an image, a script or a style sheet, even one that learnt the address.
   out['cross-origin-resource-policy'] = 'same-origin';
+  // The page keeps to its own origin: `document.domain` cannot widen it to the site.
+  out['origin-agent-cluster'] = '?1';
   // The capability is in the host name: it must not travel on to whatever the page links to.
   out['referrer-policy'] = 'no-referrer';
   return out;
 }
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
-/** Second-level labels registries commonly sell names under (`co.uk`, `com.au`), and hosting suffixes where each customer has a label. */
-const SUFFIX_SECOND_LABELS = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'nom', 'mil']);
-const HOSTING_SUFFIXES = new Set(['github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'pages.dev', 'workers.dev', 'web.app', 'herokuapp.com', 'azurewebsites.net', 'cloudfront.net', 'fly.dev', 'onrender.com']);
-
-/** Whether two trailing labels are probably a public suffix and not somebody's own domain. A guess for wording an error, never a permission. */
-export const looksLikePublicSuffix = (secondLevel: string, topLevel: string): boolean =>
-  (topLevel.length === 2 && SUFFIX_SECOND_LABELS.has(secondLevel)) || HOSTING_SUFFIXES.has(`${secondLevel}.${topLevel}`);
 
 /**
  * Why previews must not be served under `baseDomain` next to an application at `webOrigins`,
  * or undefined when they may.
  *
- * A preview is a page an agent wrote. If its host name is on the same site as the application
- * (the same registrable domain), its script can set a cookie for the whole domain, which the
- * browser then sends to the application (a planted session), and the browser no longer treats
- * its requests to the application as cross-site, so `SameSite=Strict` stops holding the session
- * cookie back. The two must therefore be different registrable domains.
+ * A preview is a page an agent wrote, so it always has an origin of its own. It may still be on the
+ * application's site: `app.example.com` beside `*.preview.example.com`. There a page can set cookies
+ * for all of `example.com`, and `SameSite=Strict` no longer keeps the session cookie off its requests.
+ * Three things stand in for both, and the first needs HTTPS, so without HTTPS such a pair is refused:
  *
- * Which names are registrable is said by the Public Suffix List, which is not consulted here.
- * The rule is the list's own default instead: a name is taken to be registrable at its last
- * two labels. That is right for `example.com`, too strict for `a.co.uk` beside `b.co.uk`
- * (`sharesPublicSuffix` says so, and the last three labels are then compared), and it is why a
- * single-label application host such as `localhost` may have previews under it:
- * `localhost` has no rule on the list, so it is itself a public suffix, the registrable domain
- * of `<capability>.preview.localhost` is `preview.localhost`, and no page there can set a
- * cookie for `localhost`.
+ *  - the application's cookies are `__Host-` cookies, which only its own host can set (`sessionCookie`);
+ *  - the API refuses every request a page of another origin caused, reads included (`requireOwnRequest`);
+ *  - neither side lets the other frame it (but the application the preview), load its files or join its
+ *    origin through `document.domain`.
+ *
+ * What they do not cover is in docs/SECURITY.md. Neither name may be, or be under, the other's.
+ *
+ * Which names are registrable is said by the Public Suffix List, which is not consulted here. A name
+ * is taken to be registrable at its last two labels, the list's own default. It is why `localhost` may
+ * have previews under it over HTTP: it is itself a public suffix, so `preview.localhost` is a site of
+ * its own, and no page there can set a cookie for `localhost`.
  *
  * The answer names the setting and the reason, never a value.
  */
-export function previewDomainProblem(baseDomain: string, webOrigins: ReadonlyArray<string>, sharesPublicSuffix = false): string | undefined {
+export function previewDomainProblem(baseDomain: string, webOrigins: ReadonlyArray<string>): string | undefined {
   const base = baseDomain.toLowerCase();
   const baseLabels = base.split('.');
   if (/^\d+$/.test(baseLabels.at(-1) ?? '')) return 'it must be a DNS name, not an address';
   for (const origin of webOrigins) {
-    const host = new URL(origin).hostname.toLowerCase().replace(/\.$/, '');
+    const { protocol, hostname } = new URL(origin);
+    const host = hostname.toLowerCase().replace(/\.$/, '');
     // An application reached by address has no domain a preview could share.
     if (IPV4.test(host) || host.startsWith('[')) continue;
     const hostLabels = host.split('.');
-    if (base === host) return "it is the application's own host name; previews need a domain of their own";
-    if (host.endsWith(`.${base}`)) return "the application's host name is under it; previews need a domain of their own";
+    if (base === host) return "it is the application's own host name; previews need a name of their own";
+    if (host.endsWith(`.${base}`)) return "the application's host name is under it; previews need a name beside it";
     if (hostLabels.length < 2) continue;
-    if (base.endsWith(`.${host}`)) return "it is under the application's host name; previews need a separate registrable domain";
-    if (baseLabels.length < 2 || baseLabels.slice(-2).join('.') !== hostLabels.slice(-2).join('.')) continue;
-    const suffix = looksLikePublicSuffix(hostLabels.at(-2) ?? '', hostLabels.at(-1) ?? '');
-    if (!sharesPublicSuffix) {
-      return suffix
-        ? "it ends in the same two labels as the application's host name. Those look like a public suffix (such as co.uk): previews need a separate registrable domain, and PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX=true must then say that the shared ending is a public suffix"
-        : "it is on the same registrable domain as the application (the same last two labels); previews need a separate registrable domain";
+    if (base.endsWith(`.${host}`)) return "it is under the application's host name; previews need a name beside it";
+    if (protocol !== 'https:' && baseLabels.slice(-2).join('.') === hostLabels.slice(-2).join('.')) {
+      return 'it is on the same registrable domain as the application (the same last two labels), which needs HTTPS: without it the session cookie cannot be tied to one host';
     }
-    // The setting is believed only for an ending this build knows as a public suffix. For any
-    // other ending it would put previews on the application's own site.
-    if (!suffix) return 'it is on the same registrable domain as the application (the same last two labels), and PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX does not apply: that ending is not a public suffix this build knows; previews need a separate registrable domain';
-    // The shared ending is a public suffix: the registrable domains are then one label longer.
-    if (baseLabels.length < 3 || hostLabels.length < 3) return 'with a shared public suffix, both it and the application need a name of their own under that suffix';
-    if (baseLabels.slice(-3).join('.') === hostLabels.slice(-3).join('.')) return 'it is on the same registrable domain as the application (the same last three labels); previews need a separate registrable domain';
   }
   return undefined;
 }

@@ -9,12 +9,12 @@ import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { MIN_PASSWORD_LENGTH } from './passwords.js';
 import {
   CurrentPrincipal,
-  DEVICE_COOKIE,
+  deviceCookie,
   type IssuedDevice,
   type IssuedSession,
   type Principal,
   requireOwnRequest,
-  SESSION_COOKIE,
+  sessionCookie,
   Sessions,
   SignedInGuard,
 } from './principal.js';
@@ -136,7 +136,7 @@ export class SessionController implements OnModuleInit {
   async signOut(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
     this.requireOwnOrigin(request);
     await this.sessions.signOut(request);
-    response.clearCookie(SESSION_COOKIE, this.cookieOptions());
+    response.clearCookie(sessionCookie(this.config), this.cookieOptions());
   }
 
   /**
@@ -171,13 +171,13 @@ export class SessionController implements OnModuleInit {
     requireOwnRequest(request, this.config);
   }
 
-  /** `Secure` whenever the app is served over HTTPS; local development is plain HTTP on loopback. */
+  /** `Secure`, and for the whole host as its name then requires, whenever the app is served over HTTPS. Local development is plain HTTP on loopback. */
   private cookieOptions(): CookieOptions {
-    return { httpOnly: true, sameSite: 'strict', path: '/api', secure: this.config.secureCookies };
+    return { httpOnly: true, sameSite: 'strict', path: this.config.secureCookies ? '/' : '/api', secure: this.config.secureCookies };
   }
 
   private setCookie(response: Response, session: IssuedSession): Principal {
-    response.cookie(SESSION_COOKIE, session.token, { ...this.cookieOptions(), maxAge: session.maxAgeSeconds * 1000 });
+    response.cookie(sessionCookie(this.config), session.token, { ...this.cookieOptions(), maxAge: session.maxAgeSeconds * 1000 });
     return session.principal;
   }
 
@@ -187,6 +187,6 @@ export class SessionController implements OnModuleInit {
    */
   private setDeviceCookie(response: Response, device: IssuedDevice | undefined): void {
     if (device === undefined) return;
-    response.cookie(DEVICE_COOKIE, device.cookie, { ...this.cookieOptions(), path: '/api/session', maxAge: device.maxAgeSeconds * 1000 });
+    response.cookie(deviceCookie(this.config), device.cookie, { ...this.cookieOptions(), ...(this.config.secureCookies ? {} : { path: '/api/session' }), maxAge: device.maxAgeSeconds * 1000 });
   }
 }

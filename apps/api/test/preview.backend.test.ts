@@ -313,13 +313,15 @@ describe('the preview gateway', () => {
     expect(((await response.json()) as PreviewSession).url).toMatch(/^http:\/\/[0-9a-f]{40}\./);
   });
 
-  it('refuses to start with previews on the site of the application', () => {
-    expect(() => testConfig({ PREVIEW_BASE_DOMAIN: 'localhost' })).toThrow(/PREVIEW_BASE_DOMAIN/);
-    expect(() => testConfig({ WEB_ORIGIN: 'https://app.example.com', PREVIEW_BASE_DOMAIN: 'preview.example.com' })).toThrow(/PREVIEW_BASE_DOMAIN.*separate registrable domain/);
-    expect(() => testConfig({ WEB_ORIGIN: 'https://app.example.com', PREVIEW_BASE_DOMAIN: 'app.example.com' })).toThrow(/PREVIEW_BASE_DOMAIN/);
-    expect(() => testConfig({ WEB_ORIGIN: 'https://app.acme.co.uk', PREVIEW_BASE_DOMAIN: 'acme-previews.co.uk' })).toThrow(/public suffix/);
-    expect(testConfig({ WEB_ORIGIN: 'https://app.acme.co.uk', PREVIEW_BASE_DOMAIN: 'acme-previews.co.uk', PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX: 'true' }).preview.baseDomain).toBe('acme-previews.co.uk');
-    expect(testConfig({ WEB_ORIGIN: 'https://app.example.com', PREVIEW_BASE_DOMAIN: 'previews.example.net' }).preview.baseDomain).toBe('previews.example.net');
+  it('starts with previews beside the application only, never on its host name, under it or above it', () => {
+    for (const [app, base] of [[undefined, 'localhost'], ['https://app.example.com', 'app.example.com'], ['https://app.example.com', 'preview.app.example.com'], ['https://app.example.com', 'example.com']] as const) {
+      expect(() => testConfig({ WEB_ORIGIN: app, PREVIEW_BASE_DOMAIN: base }), base).toThrow(/PREVIEW_BASE_DOMAIN/);
+    }
+    // One site is allowed, because an application with a configured origin is always on HTTPS.
+    for (const base of ['preview.example.com', 'previews.example.net']) {
+      expect(testConfig({ WEB_ORIGIN: 'https://app.example.com', PREVIEW_BASE_DOMAIN: base })).toMatchObject({ secureCookies: true, preview: { baseDomain: base } });
+    }
+    expect(() => testConfig({ WEB_ORIGIN: 'http://app.example.com', PREVIEW_BASE_DOMAIN: 'preview.example.com' })).toThrow();
     // The local default: `localhost` and `preview.localhost` are different sites.
     expect(testConfig().preview.baseDomain).toBe(BASE_DOMAIN);
   });
