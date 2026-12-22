@@ -286,7 +286,7 @@ describe('limits', () => {
       // Two running turns reserve 1.00 of 1.20; a third reservation would reach 1.50.
       const first = await user.send(a.id, 'hold');
       const second = await user.send(b.id, 'hold');
-      await until(() => runner.runs.length === 2);
+      await until(() => runner.holding === 2);
       const third = await user.send(c.id, 'hello');
       expect(third.status).toBe(403);
       expect(await third.json()).toMatchObject({ code: 'spend_limit_reached' });
@@ -338,7 +338,7 @@ describe('limits', () => {
       const chats = await Promise.all(Array.from({ length: 6 }, () => user.createChat()));
       const responses = await Promise.all(chats.map((chat) => user.send(chat.id, 'hold')));
       expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 403, 403, 403, 403]);
-      await until(() => runner.runs.length === 2);
+      await until(() => runner.holding === 2);
       expect(runner.runs).toHaveLength(2);
       const reserved = await api.database.query<{ total: string }>('select sum(reserved_microusd) as total from turns');
       expect(reserved.rows[0]?.total).toBe('1000000');
