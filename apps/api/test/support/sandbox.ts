@@ -117,9 +117,32 @@ export function tcpProbeCommand(host: string, ports: ReadonlyArray<number>): str
  */
 export async function runUnrestricted(command: string): Promise<string> {
   const { stdout } = await promisify(execFile)('docker', [
-    'run', '--rm', '--entrypoint', 'sh', config.sandbox.image, '-c', command,
+    'run', '--rm', '--add-host', 'host.docker.internal:host-gateway', '--entrypoint', 'sh', config.sandbox.image, '-c', command,
   ]);
   return stdout.trim();
+}
+
+/**
+ * Asks a web server on port 80 of another container from inside the egress sidecar's port filter,
+ * with that server or some other address as the DNS server the sidecar was given.
+ */
+export async function webThroughPortFilter(asResolver: boolean): Promise<string> {
+  const docker = async (...args: string[]): Promise<string> => (await promisify(execFile)('docker', args)).stdout.trim();
+  const web = await docker('run', '--detach', '--rm', '--entrypoint', 'node', config.sandbox.image, '-e', `require('http').createServer((q,r)=>r.end('ok')).listen(80,'0.0.0.0')`);
+  try {
+    const address = await docker('inspect', '--format', '{{.NetworkSettings.Networks.bridge.IPAddress}}', web);
+    const probe =
+      `import time,urllib.request\nfor attempt in range(5):\n try:\n  print('REACHED',urllib.request.urlopen('http://${address}/',timeout=2).status);break\n` +
+      ` except Exception: time.sleep(0.5)\nelse: print('BLOCKED')`;
+    const output = await docker(
+      'run', '--rm', '--cap-add', 'NET_ADMIN', '--dns', asResolver ? address : '192.0.2.53',
+      '--env', 'OPENSANDBOX_EGRESS_RULES={"defaultAction":"deny","egress":[]}', '--entrypoint', 'python3',
+      process.env['OPENSANDBOX_EGRESS_IMAGE'] ?? 'incorta-egress:local', '/opt/incorta_ports.py', '/usr/bin/env', 'python3', '-c', probe,
+    );
+    return output.split('\n').find((line) => /^(REACHED|BLOCKED)/.test(line)) ?? output;
+  } finally {
+    await docker('rm', '--force', web);
+  }
 }
 
 /** The container's settings as the Docker daemon holds them, which the workload cannot alter or misreport. */

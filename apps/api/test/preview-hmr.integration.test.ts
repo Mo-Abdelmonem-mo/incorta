@@ -134,7 +134,7 @@ describe('a development server with hot reload, through the preview gateway', ()
 
     // Vite refuses a Host it does not know. The gateway sends the sandbox its own address as the
     // Host, and an address is always allowed: nothing has to be set in `server.allowedHosts`.
-    expect(published).toMatch(/^127\.0\.0\.1:\d+$/);
+    expect(published.split(':')[0]).toBe(config.preview.upstreamHost);
     for (const answer of [page, client, module]) {
       expect(JSON.stringify(answer.headers)).not.toContain(published);
       expect(answer.body).not.toContain(published);
@@ -150,7 +150,8 @@ describe('a development server with hot reload, through the preview gateway', ()
     expect([plain.status, plain.headers['access-control-allow-origin']]).toEqual([200, undefined]);
     const own = await ask('/src/main.js', { origin: `http://${host}` });
     // Vite's default allows origins on localhost and loopback, and the gateway showed it its own address; the browser gets its own origin back.
-    expect([own.status, own.headers['access-control-allow-origin']]).toEqual([200, `http://${host}`]);
+    // With Docker on native Linux that address is the docker0 one, which Vite does not name; nor does it have to for the page's own origin.
+    expect([own.status, own.headers['access-control-allow-origin']]).toEqual([200, config.preview.upstreamHost.startsWith('127.') ? `http://${host}` : undefined]);
     expect(JSON.stringify(own.headers)).not.toContain(published);
 
     // A frame without `allow-same-origin`: every request for the page's own files is a cross-origin

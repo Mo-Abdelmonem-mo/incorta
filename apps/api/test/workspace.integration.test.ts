@@ -168,12 +168,13 @@ describe('workspace files and preview of a real sandbox', () => {
     const idle = await alice.json<SandboxView>('GET', `/chats/${chatId}/sandbox`);
     expect(idle).toMatchObject({ status: 'ready', previewLive: false });
     // The answer no longer says where the sandbox's port is published.
-    expect(JSON.stringify(idle)).not.toContain('127.0.0.1');
-    // The port is published on loopback only. That, and not the gateway, is what keeps other
-    // machines from it: the sandbox server has no access token for a published port.
+    expect(JSON.stringify(idle)).not.toContain(config.preview.upstreamHost);
+    // The port is published on loopback, or with Docker on native Linux on the docker0 address.
+    // That, and not the gateway, is what keeps other machines from it: the sandbox server has no
+    // access token for a published port.
     const published = new URL((await sandboxes.inspect(sandbox.id))?.previewUrl ?? '');
     expect(published.hostname).toBe(config.preview.upstreamHost);
-    expect(published.hostname).toMatch(/^127\./);
+    expect(published.hostname).toMatch(process.platform === 'linux' ? /^(127|172)\./ : /^127\./);
     expect(Number(published.port)).toBeGreaterThanOrEqual(40000);
     expect(Number(published.port)).toBeLessThanOrEqual(40999);
 

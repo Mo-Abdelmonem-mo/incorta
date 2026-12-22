@@ -13,6 +13,7 @@ import {
   sandboxes,
   sh,
   tcpProbeCommand,
+  webThroughPortFilter,
 } from './support/sandbox.js';
 
 describe('sandbox isolation', () => {
@@ -103,15 +104,21 @@ describe('sandbox isolation', () => {
 
   it('cannot open the host services that an unrestricted container can', async () => {
     // Control: a container without an egress policy reaches the OpenSandbox API, PostgreSQL, Redis and the object store.
-    const hostIp = await runUnrestricted("getent hosts host.docker.internal | awk '{print $1}'");
+    const hostIp = await runUnrestricted("getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}'");
     expect(hostIp).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
-    const open = HOST_SERVICE_PORTS.map((port) => `${port} OPEN`);
-    expect((await runUnrestricted(tcpProbeCommand(hostIp, HOST_SERVICE_PORTS))).split('\n')).toEqual(open);
+    // Not on native Linux: there a port published on loopback is out of reach of every container.
+    const control = (await runUnrestricted(tcpProbeCommand(hostIp, HOST_SERVICE_PORTS))).split('\n').map((line) => line.split(' ').slice(0, 2).join(' '));
+    expect(control).toEqual(HOST_SERVICE_PORTS.map((port) => `${port} ${process.platform === 'linux' ? 'CLOSED' : 'OPEN'}`));
 
     // The same address and ports from inside a sandbox, by IP so that DNS blocking plays no part.
     const fromSandbox = (await sh(first, tcpProbeCommand(hostIp, HOST_SERVICE_PORTS))).split('\n');
     expect(fromSandbox).toHaveLength(HOST_SERVICE_PORTS.length);
     for (const line of fromSandbox) expect(line).toMatch(/^\d+ CLOSED /);
+  });
+
+  it('closes the web ports of the DNS server, which OpenSandbox leaves open: often a router', async () => {
+    expect(await webThroughPortFilter(false)).toBe('REACHED 200');
+    expect(await webThroughPortFilter(true)).toBe('BLOCKED');
   });
 
   it('does not let the workload change its own egress policy or read the credential vault', async () => {

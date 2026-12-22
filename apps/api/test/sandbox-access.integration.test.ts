@@ -291,7 +291,7 @@ describe('access to a sandbox preview port', () => {
     [session, other] = await Promise.all([sandboxes.create(ACCESS), sandboxes.create(ACCESS)]);
     await Promise.all([serve(session), serve(other)]);
     const [found, foundOther] = await Promise.all([describePreview(session.id), describePreview(other.id)]);
-    expect(found.published).toMatch(/^127\.0\.0\.1:\d+$/);
+    expect(found.published.split(':')[0]).toBe(config.preview.upstreamHost);
     expect(found.nonce).toMatch(/^[0-9a-f]{32}$/);
     expect(foundOther.nonce).not.toBe(found.nonce);
     published = found.published;

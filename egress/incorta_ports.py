@@ -11,6 +11,8 @@ would reach the provider with nothing in between. The table below lets a packet 
 it is loopback, an answer on a connection that already exists, the sidecar's own DNS query
 (mark 1, as OpenSandbox sets it), TCP to port 80 or 443, or goes to an address the policy
 allows by number, on the ports given there (the package mirror). Everything else is dropped.
+Ports 80 and 443 of the machine's DNS server are dropped too: OpenSandbox allows that address
+on every port, and on many networks it is the router, with its administration page.
 
 Inbound. The preview port (8080) is published on the host and the sandbox server forwards to it,
 so any program on the machine could read what a chat serves there. Every connection for that
@@ -54,6 +56,21 @@ CARRIER_NAME = "incorta_preview_key"
 VERIFIER_ENV = "INCORTA_PREVIEW_VERIFIER"
 
 
+def resolvers(text: str) -> list[str]:
+    """One drop rule for the web ports of each DNS server this sidecar was given."""
+    rules = []
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) < 2 or words[0] != "nameserver":
+            continue
+        address = ipaddress.ip_address(words[1].split("%", 1)[0])
+        if address.is_loopback:
+            continue
+        family = "ip" if address.version == 4 else "ip6"
+        rules.append(f"{family} daddr {address} meta l4proto {{ tcp, udp }} th dport {{ {PROXIED_PORTS} }} drop")
+    return rules
+
+
 def numbered_targets(policy: dict) -> list[str]:
     """One accept rule for each allowed target that is an address or a network."""
     if policy.get("defaultAction") != "deny":
@@ -79,7 +96,7 @@ def chain(name: str, header: str, lines: list[str]) -> str:
     return f"\tchain {name} {{\n\t\t{header}\n{body}\n\t}}\n"
 
 
-def ruleset(policy: dict) -> str:
+def ruleset(policy: dict, resolver_config: str) -> str:
     output = [
         'oifname "lo" accept',
         "ip daddr 127.0.0.0/8 accept",
@@ -87,6 +104,7 @@ def ruleset(policy: dict) -> str:
         "ct state established,related accept",
         "meta mark 0x00000001 accept",
         "icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept",
+        *resolvers(resolver_config),
         f"tcp dport {{ {PROXIED_PORTS} }} accept",
         *numbered_targets(policy),
         "drop",
@@ -143,7 +161,8 @@ def main() -> None:
     if len(sys.argv) < 2:
         raise SystemExit("incorta_ports: no command to run")
     try:
-        rules = ruleset(json.loads(os.environ["OPENSANDBOX_EGRESS_RULES"]))
+        with open("/etc/resolv.conf", encoding="utf-8") as resolver_config:
+            rules = ruleset(json.loads(os.environ["OPENSANDBOX_EGRESS_RULES"]), resolver_config.read())
         subprocess.run(["nft", "-f", "-"], input=rules, text=True, check=True, timeout=20)
     except Exception as error:  # noqa: BLE001 - whatever it is, the sidecar must not start
         raise SystemExit(f"incorta_ports: the port filter was not installed ({type(error).__name__}); not starting") from None
