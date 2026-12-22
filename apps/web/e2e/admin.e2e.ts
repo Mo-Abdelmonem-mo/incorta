@@ -153,6 +153,9 @@ test('scrolls the content of a long screen, never the page around it', async ({ 
     const extra = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
     expect.soft(extra, `${name}: pixels the page itself can scroll`).toBeLessThanOrEqual(0);
   }
+  // The row of screens may scroll sideways on a narrow window, but never up and down.
+  const row = page.locator('[data-slot="admin-nav"]');
+  expect(await row.evaluate((nav) => getComputedStyle(nav).overflowY)).toBe('hidden');
   // The content is longer than the window, so there was something to scroll.
   expect(await page.getByRole('main').evaluate((main) => main.scrollHeight > main.clientHeight)).toBe(true);
 });
