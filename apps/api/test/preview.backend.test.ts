@@ -32,7 +32,9 @@ const BASE_DOMAIN = 'preview.localhost';
  * capability, the session, the account, the chat and the address check are the real ones.
  */
 describe('the preview gateway', () => {
-  const config = testConfig();
+  // The stand-in sandbox listens on the loopback address. On native Linux the host's own setting is
+  // Docker's bridge address, and the gateway rightly refuses every other one.
+  const config = testConfig({ OPENSANDBOX_ENDPOINT_HOST: '127.0.0.1' });
   let api: TestApi;
   let gateway: PreviewGateway;
   let sandbox: Server;
@@ -619,7 +621,8 @@ describe('the preview gateway', () => {
     // The configuration refuses a public address for it outright.
     expect(() => testConfig({ OPENSANDBOX_ENDPOINT_HOST: '8.8.8.8' })).toThrow();
     expect(() => testConfig({ OPENSANDBOX_ENDPOINT_HOST: 'example.com' })).toThrow();
-    expect(testConfig().preview.upstreamHost).toBe('127.0.0.1');
+    // Left empty, it is the loopback address.
+    expect(testConfig({ OPENSANDBOX_ENDPOINT_HOST: '' }).preview.upstreamHost).toBe('127.0.0.1');
   });
 
   it('shows the owner a plain page when the chat has no sandbox or nothing is listening', async () => {
