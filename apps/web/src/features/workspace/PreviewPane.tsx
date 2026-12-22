@@ -1,9 +1,11 @@
 import { ExternalLinkIcon, MonitorIcon, RotateCwIcon } from 'lucide-react';
 import { useState } from 'react';
 import { describeError } from '@/api/errors';
+import type { SandboxView } from '@/api/types';
 import { EmptyState, ErrorState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { formatDateTime } from '@/lib/format';
 import { isSafePreviewUrl, PREVIEW_FRAME_SANDBOX } from './preview-url';
 import { usePreviewSession } from './use-preview-session';
 import type { SandboxState } from './use-sandbox';
@@ -30,6 +32,19 @@ const EXPIRED_COPY = {
   title: 'The sandbox has expired',
   body: 'A sandbox is removed 60 minutes after its last turn began. Your next message starts a new, empty workspace, so the earlier preview and files are not carried over.',
 } as const;
+
+/** The sandbox is gone, but a copy of its files is kept: the next message starts from that copy. */
+const lostCopy = (savedAt: string) => ({
+  title: 'The sandbox is gone',
+  body: `Its files were last saved ${formatDateTime(savedAt)}. Your next message starts a sandbox with those files in it; ask the agent to run the app again to see the preview. Anything changed after that is lost.`,
+});
+
+function emptyCopy(view: SandboxView, hasHistory: boolean): { title: string; body: string } {
+  if (view.status !== 'none') return EMPTY_COPY[view.status];
+  if (view.lifecycle?.state === 'stopped') return STOPPED_COPY;
+  if (!hasHistory) return EMPTY_COPY.none;
+  return view.lifecycle?.savedAt == null ? EXPIRED_COPY : lostCopy(view.lifecycle.savedAt);
+}
 
 /**
  * The live application the agent is serving, in an isolated frame.
@@ -58,7 +73,7 @@ export function PreviewPane({ chatId, sandbox, hasHistory }: { chatId: string; s
   }
 
   if (!view.previewLive) {
-    const copy = view.status === 'none' && view.lifecycle?.state === 'stopped' ? STOPPED_COPY : view.status === 'none' && hasHistory ? EXPIRED_COPY : EMPTY_COPY[view.status];
+    const copy = emptyCopy(view, hasHistory);
     return (
       <EmptyState icon={<MonitorIcon aria-hidden />} title={copy.title}>
         {copy.body}

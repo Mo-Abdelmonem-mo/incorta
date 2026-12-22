@@ -4,6 +4,7 @@ import { describeError } from '@/api/errors';
 import { EmptyState, ErrorState } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { formatDateTime } from '@/lib/format';
 import { DirectoryListing } from './FileTree';
 import { FileViewer } from './FileViewer';
 import type { SandboxState } from './use-sandbox';
@@ -39,6 +40,14 @@ export function FilesPane({ chatId, sandbox, hasHistory, turnKey }: FilesPanePro
       return (
         <EmptyState icon={<FolderTreeIcon aria-hidden />} title="The sandbox is stopped">
           It was stopped after a while without use, and its files were saved. Your next message starts a sandbox with those files in it.
+        </EmptyState>
+      );
+    }
+    if (hasHistory && view.lifecycle?.savedAt != null) {
+      return (
+        <EmptyState icon={<FolderTreeIcon aria-hidden />} title="The sandbox is gone">
+          Its files were last saved {formatDateTime(view.lifecycle.savedAt)}. Your next message starts a sandbox with those files in it; anything
+          changed after that is lost.
         </EmptyState>
       );
     }
