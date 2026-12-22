@@ -564,7 +564,7 @@ describe('skills', () => {
     const large = JSON.stringify({ email: 'nobody@example.test', password: 'p'.repeat(300 * 1024) });
     for (const path of ['/session/sign-in', '/admin/skills/resolve', '/admin/skills/import/extra']) {
       const response = await fetch(`${api.url}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: large });
-      expect(`${path} ${response.status} ${await response.text()}`).toBe(`${path} 413 {"statusCode":413,"message":"request entity too large"}`);
+      expect(`${path} ${response.status} ${await response.text()}`).toBe(`${path} 413 {"code":"request_too_large","message":"The request is larger than is allowed."}`);
     }
   });
 

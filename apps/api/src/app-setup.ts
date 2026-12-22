@@ -2,6 +2,7 @@ import { type ExecutionContext, HttpException, type INestApplication } from '@ne
 import type { NextFunction, Request, Response } from 'express';
 import { type Principal, PrincipalGuard, Sessions } from './auth/principal.js';
 import { ApiError } from './common/api-error.js';
+import { ErrorFilter } from './common/error-filter.js';
 import { APP_CONFIG, type AppConfig } from './config/app-config.js';
 import { MAX_SKILL_BYTES } from './skills/skill-package.js';
 import { MAX_ATTACHMENT_BYTES } from './workspace/attachments.service.js';
@@ -107,6 +108,7 @@ export function configureHttp(app: INestApplication): void {
     );
   };
   app.setGlobalPrefix('api');
+  app.useGlobalFilters(new ErrorFilter());
   app.enableCors({ origin: config.webOrigins, credentials: true });
   // Nothing the API answers is a page: it is never shown in a frame, never read as another type
   // than it declares, and a route that serves a user's own bytes sets a stricter policy itself.
@@ -135,9 +137,11 @@ export function configureHttp(app: INestApplication): void {
     // The framework's parser repeats the start of a body it cannot parse in its error. This body
     // holds a provider credential, so it is parsed here, where a failure says nothing about it.
     else if (request.method === 'PUT' && PROVIDER_CREDENTIAL.test(request.path)) {
-      readUpload(request, response, next, PROVIDER_CREDENTIAL_BODY_BYTES, { code: 'invalid_input', message: 'The request is larger than is allowed.' }, (body) =>
-        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as unknown,
-      );
+      checkedFirst(administratorOnly(request), request, response, next, () => {
+        readUpload(request, response, next, PROVIDER_CREDENTIAL_BODY_BYTES, { code: 'invalid_input', message: 'The request is larger than is allowed.' }, (body) =>
+          JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as unknown,
+        );
+      });
     } else next();
   });
 }
