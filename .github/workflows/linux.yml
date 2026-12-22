@@ -16,13 +16,19 @@ jobs:
         run: |
           set +e
           journalctl --user -u docker --no-pager | tail -30
-          I=alpine:3
-          echo "--- published on loopback, seen from the machine and from a container"
-          docker run -d --name web -p 127.0.0.1:40000:80 caddy:2.11-alpine 2>&1 | tail -1; sleep 2
-          curl -s -o /dev/null -w 'machine %{http_code}\n' -m 5 http://127.0.0.1:40000/
-          docker run --rm --add-host host.docker.internal:host-gateway $I sh -c 'cat /etc/hosts | grep internal; wget -q -T 5 -O /dev/null http://host.docker.internal:40000/ && echo "container reaches it" || echo "container does not reach it"; cat /etc/resolv.conf; ip route'
-          ss -Hltnp | grep 40000
-          docker logs web 2>&1 | tail -1
+          I=alpine:3; export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          rootlesskit --version; slirp4netns --version | head -1; docker pull -q caddy:2.11-alpine; docker pull -q $I
+          for variant in "slirp4netns true" "slirp4netns false" "builtin true" "builtin false"; do
+            set -- $variant; echo "=== port driver $1, userland proxy $2"
+            printf '[Service]\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=%s\n' $1 >~/.config/systemd/user/docker.service.d/network.conf
+            printf '{ "host-gateway-ips": ["10.0.2.100"], "userland-proxy": %s }\n' $2 >~/.config/docker/daemon.json
+            systemctl --user daemon-reload; docker rm -f web >/dev/null 2>&1; systemctl --user restart docker || journalctl --user -u docker --no-pager | tail -8
+            docker run -d --name web -p 127.0.0.1:40000:80 caddy:2.11-alpine 2>&1 | tail -1 | cut -c1-200; sleep 2
+            curl -s -o /dev/null -w 'machine %{http_code}\n' -m 5 http://127.0.0.1:40000/
+            docker run --rm $I sh -c 'for h in 10.0.2.100 172.17.0.1 10.0.2.2; do wget -q -T 3 -O /dev/null http://$h:40000/ && echo "container reaches it on $h" || echo "not on $h"; done'
+            ss -Hltn | grep 40000
+          done
+          docker run --rm --add-host host.docker.internal:host-gateway $I sh -c 'grep internal /etc/hosts; cat /etc/resolv.conf; ip route'
           echo "--- another project's port on this machine's loopback"
           O="sudo -u other env DOCKER_HOST=unix:///run/user/$(id -u other)/docker.sock"
           $O docker run -d --name neighbour -p 127.0.0.1:8088:80 caddy:2.11-alpine 2>&1 | tail -1; sleep 2

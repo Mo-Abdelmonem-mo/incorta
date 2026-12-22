@@ -31,8 +31,8 @@ own_docker() {
   grep -q "^$name:" /etc/subuid || sudo usermod --add-subuids "$((id * 65536 + 100000))-$((id * 65536 + 165535))" --add-subgids "$((id * 65536 + 100000))-$((id * 65536 + 165535))" "$name"
   sudo loginctl enable-linger "$name"
   for _ in $(seq 1 30); do [ -S "/run/user/$id/bus" ] && break; sleep 1; done
-  sudo -u "$name" -H env XDG_RUNTIME_DIR="/run/user/$id" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$id/bus" PATH=/usr/bin:/usr/sbin:/bin:/sbin \
-    dockerd-rootless-setuptool.sh install --skip-iptables 2>&1 | tail -2
+  (cd / && sudo -u "$name" env -i HOME="$(getent passwd "$name" | cut -d: -f6)" USER="$name" XDG_RUNTIME_DIR="/run/user/$id" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$id/bus" PATH=/usr/bin:/usr/sbin:/bin:/sbin dockerd-rootless-setuptool.sh install --skip-iptables 2>&1 | tail -2)
 }
 
 step "The account of another project"
