@@ -5,17 +5,23 @@ name: Linux
 # Started by hand: it takes about half an hour of runner time.
 on:
   workflow_dispatch:
+    inputs:
+      stack:
+        description: Run the test lanes as well as the deployment rehearsal
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: linux-${{ github.ref }}
+  group: linux-${{ github.ref }}-${{ inputs.stack }}
   cancel-in-progress: true
 
 jobs:
   stack:
     name: ${{ matrix.lane }}
+    if: inputs.stack
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -58,4 +64,22 @@ jobs:
       - run: pnpm infra:up
       - run: ${{ matrix.run }}
       - if: failure()
-        run: docker compose ps && docker compose logs --tail 60 opensandbox registry
+        run: |
+          sudo ss -tanp '( sport = :80 or sport = :443 )'
+          docker compose ps && docker compose logs --tail 60 opensandbox registry
+
+  # The production set-up of docs/DEPLOYMENT.md, behind another web server and beside another project.
+  deployment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: DISPOSABLE_MACHINE=yes bash deploy/test/rehearsal.sh
