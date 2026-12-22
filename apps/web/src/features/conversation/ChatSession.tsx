@@ -104,9 +104,13 @@ export function ChatSession({ chatId, opened, agents, takeInitialDraft, onTurnSt
   }, [state, onTurnState]);
 
   // The newest turn, if it failed or was stopped before it wrote anything: it has no message.
+  // A turn without an end is still running: after a reload, its stream joins a moment later.
   const newest = usage.at(-1);
   const unanswered =
-    newest !== undefined && turn.messages.at(-1)?.role === 'user' && !turn.messages.some((message) => message.id === newest.assistantMessageId)
+    newest !== undefined &&
+    newest.finishedAt !== null &&
+    turn.messages.at(-1)?.role === 'user' &&
+    !turn.messages.some((message) => message.id === newest.assistantMessageId)
       ? newest
       : undefined;
 

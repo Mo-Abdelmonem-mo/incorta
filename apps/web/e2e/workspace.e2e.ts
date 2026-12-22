@@ -147,6 +147,29 @@ test('resumes a running turn after a refresh, without repeating text', async ({ 
   expect(answer.split(REPLY).length - 1).toBe(40);
 });
 
+test('does not call a running turn ended while its stream is still being joined', async ({ page }) => {
+  await startChat(page, `${SLOW} Take your time.`);
+  await expect(conversation(page).getByText(REPLY).first()).toBeVisible();
+
+  // The stream is held back, so the page has only what is stored: the message, and a turn without an end.
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/chats/*/stream', async (route) => {
+    await held;
+    await route.continue();
+  });
+  const asked = page.waitForRequest('**/api/chats/*/stream');
+  await page.reload();
+  await asked;
+  await expect(conversation(page).getByText(`${SLOW} Take your time.`)).toBeVisible();
+  await expect(conversation(page)).not.toContainText('This turn ended before the agent wrote an answer.');
+
+  release();
+  await expect(conversation(page).getByText(REPLY).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Stop the turn' }).click();
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+});
+
 test('shows an agent question inline and continues with the answer', async ({ page }) => {
   await startChat(page, `${ASK} Pick a colour.`);
   const question = page.getByRole('form', { name: 'Agent question' });
