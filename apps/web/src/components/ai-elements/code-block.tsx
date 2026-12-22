@@ -156,7 +156,7 @@ const getHighlighter = (
 
   const highlighterPromise = createHighlighter({
     langs: [language],
-    themes: ["github-light", "github-dark"],
+    themes: ["github-light-high-contrast", "github-dark"],
   });
 
   highlighterCache.set(language, highlighterPromise);
@@ -213,7 +213,7 @@ export const highlightCode = (
         lang: langToUse,
         themes: {
           dark: "github-dark",
-          light: "github-light",
+          light: "github-light-high-contrast",
         },
       });
 
@@ -423,7 +423,7 @@ export const CodeBlockContent = ({
   const tokenized = asyncTokens ?? syncTokens;
 
   return (
-    <div className="relative overflow-auto">
+    <div className="relative overflow-auto" tabIndex={0}>
       <CodeBlockBody showLineNumbers={showLineNumbers} tokenized={tokenized} />
     </div>
   );

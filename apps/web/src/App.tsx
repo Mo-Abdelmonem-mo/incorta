@@ -85,7 +85,7 @@ export function App({ principal, onSignedOut }: AppProps) {
   return (
     <>
       <a
-        className="sr-only rounded-lg bg-paper px-3 py-2 font-semibold text-heading focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
+        className="sr-only rounded-lg bg-paper font-semibold text-heading focus:not-sr-only focus:fixed focus:px-3 focus:py-2 focus:top-2 focus:left-2 focus:z-50"
         href="#main"
       >
         Skip to the conversation

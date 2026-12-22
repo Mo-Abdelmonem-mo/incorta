@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/tooltip";
 import { safeRehypePlugins } from "@/lib/markdown-safety";
 import { cn } from "@/lib/utils";
-import { code } from "@streamdown/code";
+import { createCodePlugin } from "@streamdown/code";
 import type { UIMessage } from "ai";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
@@ -319,13 +319,14 @@ export const MessageBranchPage = ({
 
 export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 
-const streamdownPlugins = { code };
+// The high-contrast theme: the default one has colours below 4.5:1 on this surface.
+const streamdownPlugins = { code: createCodePlugin({ themes: ["github-light-high-contrast", "github-dark"] }) };
 
 export const MessageResponse = memo(
   ({ className, ...props }: MessageResponseProps) => (
     <Streamdown
       className={cn(
-        "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+        "size-full wrap-break-word [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
         className
       )}
       plugins={streamdownPlugins}
