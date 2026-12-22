@@ -7,7 +7,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { type Queryable, recordAudit } from '../admin/audit.js';
+import { recordAudit } from '../admin/audit.js';
 import { ApiError } from '../common/api-error.js';
 import { RateLimiter } from '../common/rate-limiter.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
@@ -115,14 +115,20 @@ export function requireOwnRequest(request: Request, config: AppConfig): void {
 export class Sessions {
   constructor(@Inject(Database) private readonly database: Database) {}
 
-  private async issue(queryable: Queryable, principal: Principal, maxAgeSeconds: number): Promise<IssuedSession> {
+  /**
+   * Stores a session, unless the account was disabled or given another password since the one
+   * with this hash was checked: checking takes a moment, and what ends every session of the
+   * account in that moment must end this one too.
+   */
+  private async issue(principal: Principal, passwordHash: string, maxAgeSeconds: number): Promise<IssuedSession | undefined> {
     const token = randomBytes(32).toString('base64url');
-    await queryable.query(
+    const stored = await this.database.query(
       `insert into auth_sessions (token_hash, user_id, expires_at)
-       values ($1, $2, now() + make_interval(secs => $3))`,
-      [hashToken(token), principal.userId, maxAgeSeconds],
+       select $1::bytea, id, now() + make_interval(secs => $3) from users
+       where id = $2 and password_hash = $4 and disabled_at is null for share`,
+      [hashToken(token), principal.userId, maxAgeSeconds, passwordHash],
     );
-    return { token, maxAgeSeconds, principal };
+    return stored.rowCount === 1 ? { token, maxAgeSeconds, principal } : undefined;
   }
 
   /**
@@ -140,7 +146,11 @@ export class Sessions {
     const matches = await verifyPassword(password, account?.passwordHash ?? (await this.decoyHash));
     // A disabled account is refused only after its password was checked, and with the same
     // answer as a wrong password: the reply never says whether an address has an account.
-    if (account === undefined || !matches || account.disabled) {
+    const session =
+      account === undefined || !matches || account.disabled
+        ? undefined
+        : await this.issue({ userId: account.id, role: account.role, email: address }, account.passwordHash, SESSION_HOURS * 60 * 60);
+    if (account === undefined || session === undefined) {
       await recordAudit(this.database, {
         actorId: null,
         action: 'sign_in_failed',
@@ -149,13 +159,25 @@ export class Sessions {
       });
       return undefined;
     }
-    const session = await this.issue(this.database, { userId: account.id, role: account.role, email: address }, SESSION_HOURS * 60 * 60);
     await this.removeExpired();
     await recordAudit(this.database, { actorId: account.id, action: 'sign_in' });
     return session;
   }
 
   private decoyHash: Promise<string> | undefined;
+
+  /**
+   * Stands for the password an account has now, without telling anything about it. It names the
+   * count of what everyone together got wrong on the account, so that count starts afresh with
+   * every new password, whoever set it and in whichever process. Empty for an unknown address.
+   */
+  async passwordMark(email: string): Promise<string> {
+    const { rows } = await this.database.query<{ mark: string }>(
+      `select encode(sha256(convert_to(password_hash, 'UTF8')), 'hex') as mark from users where email = $1`,
+      [email.trim().toLowerCase()],
+    );
+    return rows[0]?.mark ?? '';
+  }
 
   /**
    * Whether the request comes from a browser that signed in to this account before, and which
@@ -252,7 +274,7 @@ export class Sessions {
       const id = saved.rows[0]?.id;
       if (id === undefined) throw new Error('The account was not saved.');
       await client.query('delete from auth_sessions where user_id = $1', [id]);
-      await recordAudit(client, { actorId: id, action: 'admin_account_set', target: address });
+      await recordAudit(client, { actorId: id, action: 'admin_account_set', target: address, detail: { signInCountCleared: true } });
     });
   }
 
@@ -273,12 +295,16 @@ export class Sessions {
     }
     const passwordHash = await hashPassword(next);
     const token = readCookie(request, SESSION_COOKIE) ?? '';
-    await this.database.transaction(async (client) => {
-      await client.query('update users set password_hash = $2 where id = $1', [principal.userId, passwordHash]);
+    const changed = await this.database.transaction(async (client) => {
+      // Only in place of the password that was checked: an administrator may have set another meanwhile.
+      const saved = await client.query('update users set password_hash = $2 where id = $1 and password_hash = $3', [principal.userId, passwordHash, stored]);
+      if (saved.rowCount !== 1) return false;
       await client.query('delete from auth_sessions where user_id = $1 and token_hash <> $2', [principal.userId, hashToken(token)]);
-      await recordAudit(client, { actorId: principal.userId, action: 'password_changed' });
+      await recordAudit(client, { actorId: principal.userId, action: 'password_changed', detail: { signInCountCleared: true } });
+      return true;
     });
-    return true;
+    if (!changed) await recordAudit(this.database, { actorId: principal.userId, action: 'password_change_failed' });
+    return changed;
   }
 
   async resolve(request: Request): Promise<Principal | undefined> {

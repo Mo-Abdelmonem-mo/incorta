@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Sessions } from '../src/auth/principal.js';
 import { clientAddress } from '../src/common/client-address.js';
 import type { AppConfig } from '../src/config/app-config.js';
+import { Database } from '../src/database/database.js';
 import { HealthService } from '../src/health/health.service.js';
 import { readStream, resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
 import { ScriptedRunner } from './support/scripted-runner.js';
@@ -370,6 +371,101 @@ describe('sign-in from a browser the account is known on', () => {
     expect((await attempt('198.51.100.10', ADMIN_EMAIL, 'another synthetic test password', adminKnown.device)).status).toBe(429);
   });
 
+  /** Runs `meanwhile` once, at the moment an account's stored password has been read and not yet compared. */
+  const whilePasswordIsChecked = (meanwhile: () => Promise<void>): (() => number) => {
+    const query = api.database.query.bind(api.database);
+    let times = 0;
+    vi.spyOn(api.database, 'query').mockImplementation(async (text: string, values?: unknown[]) => {
+      const result = await query(text, values);
+      if (times === 0 && text.includes('password_hash as "passwordHash"')) {
+        times += 1;
+        await meanwhile();
+      }
+      return result;
+    });
+    return () => times;
+  };
+
+  it('ends an account\'s lockout when an administrator resets its password, and gives the attacking addresses nothing back', async () => {
+    const { admin, id, password } = await startWithUser('uma@example.test');
+    const owner = '198.51.100.7';
+    expect(await strangers('203.0.113', 10, 'uma@example.test')).toEqual(Array<number>(10).fill(401));
+    // Refused before the password is looked at, so these are no mistakes of the owner's either.
+    for (let time = 0; time < 3; time += 1) expect((await attempt(owner, 'uma@example.test', password)).status).toBe(429);
+
+    // Nobody who is not an administrator can bring that about.
+    expect((await fetch(`${api.url}/api/admin/users/${id}/password-reset`, { method: 'POST' })).status).toBe(401);
+    expect((await attempt('198.51.100.8', 'uma@example.test', password)).status).toBe(429);
+
+    const reset = await admin.json<{ password: string }>('POST', `/admin/users/${id}/password-reset`);
+    // Each attacking address has had its guess at this account and gets no other.
+    const looked = await failures();
+    expect(await strangers('203.0.113', 10, 'uma@example.test')).toEqual(Array<number>(10).fill(429));
+    expect(await failures()).toBe(looked);
+    expect((await attempt(owner, 'uma@example.test', reset.password)).status).toBe(200);
+    // The new password has a full bound of its own, no more.
+    expect(await strangers('192.0.2', 11, 'uma@example.test')).toEqual([...Array<number>(10).fill(401), 429]);
+    const audit = await api.database.query(`select detail from audit_log where action = 'user_password_reset'`);
+    expect(audit.rows).toEqual([{ detail: { signInCountCleared: true } }]);
+  });
+
+  it('ends an administrator\'s lockout when the host command sets the password, although it is another process', async () => {
+    const config = await start({ RATE_LIMIT_SIGN_INS_PER_QUARTER_HOUR: '1', TRUSTED_PROXY_HOPS: '1' });
+    await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+    expect(await strangers('203.0.113', 10, ADMIN_EMAIL)).toEqual(Array<number>(10).fill(401));
+    expect((await attempt('198.51.100.7', ADMIN_EMAIL, ADMIN_PASSWORD)).status).toBe(429);
+
+    // As `scripts/create-admin.ts` does it: its own connection, and nothing of the running API.
+    const host = new Database(config);
+    try {
+      await new Sessions(host).createAdmin(ADMIN_EMAIL, 'another synthetic test password');
+    } finally {
+      await host.close();
+    }
+    expect(await strangers('203.0.113', 10, ADMIN_EMAIL)).toEqual(Array<number>(10).fill(429));
+    expect((await attempt('198.51.100.7', ADMIN_EMAIL, 'another synthetic test password')).status).toBe(200);
+  });
+
+  it('gives no session to a sign-in whose password was replaced, or its account disabled, while it was being checked', async () => {
+    const { admin, id, password } = await startWithUser('vera@example.test');
+    const sessions = async (): Promise<number> => (await api.database.query('select 1 from auth_sessions where user_id = $1', [id])).rowCount ?? 0;
+
+    const disabled = whilePasswordIsChecked(async () => {
+      expect((await admin.request('PUT', `/admin/users/${id}/status`, { enabled: false })).status).toBe(204);
+    });
+    expect((await attempt('198.51.100.7', 'vera@example.test', password)).status).toBe(401);
+    expect([disabled(), await sessions()]).toEqual([1, 0]);
+    vi.restoreAllMocks();
+    expect((await admin.request('PUT', `/admin/users/${id}/status`, { enabled: true })).status).toBe(204);
+
+    const reset = whilePasswordIsChecked(async () => {
+      await admin.json('POST', `/admin/users/${id}/password-reset`);
+    });
+    expect((await attempt('198.51.100.8', 'vera@example.test', password)).status).toBe(401);
+    expect([reset(), await sessions()]).toEqual([1, 0]);
+    vi.restoreAllMocks();
+  });
+
+  it('does not let a password change that was under way replace the password an administrator just set', async () => {
+    const { admin, id, password } = await startWithUser('wael@example.test');
+    const thief = await attempt('198.51.100.7', 'wael@example.test', password);
+    let fresh = '';
+    whilePasswordIsChecked(async () => {
+      fresh = (await admin.json<{ password: string }>('POST', `/admin/users/${id}/password-reset`)).password;
+    });
+    const changed = await read(
+      await fetch(`${api.url}/api/session/password`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', cookie: thief.session },
+        body: JSON.stringify({ currentPassword: password, newPassword: 'a password the thief chose' }),
+      }),
+    );
+    vi.restoreAllMocks();
+    expect(changed.status).toBe(403);
+    expect((await attempt('198.51.100.8', 'wael@example.test', 'a password the thief chose')).status).toBe(401);
+    expect((await attempt('198.51.100.9', 'wael@example.test', fresh)).status).toBe(200);
+  });
+
   it('forgets every browser of an account when it is disabled, and does not bring them back when it is enabled', async () => {
     const { admin, id, password } = await startWithUser('sami@example.test');
     const known = await attempt('198.51.100.7', 'sami@example.test', password);
@@ -565,6 +661,60 @@ describe('per-account limits', () => {
     const again = await user.send(chat.id, 'hello again');
     expect(again.status).toBe(200);
     await readStream(again);
+  });
+});
+
+describe('turns at the edge', () => {
+  it('starts no turn for an account that was disabled while the turn waited to be admitted', async () => {
+    await start();
+    await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+    const admin = await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD);
+    if (admin === undefined) throw new Error('The administrator could not sign in.');
+    const created = await admin.json<{ id: string; password: string }>('POST', '/admin/users', { email: 'yara@example.test' });
+    const yara = await TestUser.signInAs(api.url, 'yara@example.test', created.password);
+    if (yara === undefined) throw new Error('The user could not sign in.');
+    const chat = await yara.createChat();
+
+    // Another admission is going on, so this one waits behind it with its session already checked.
+    let sending: Promise<Response> | undefined;
+    let disabling: Promise<Response> | undefined;
+    await api.database.transaction(async (client) => {
+      await client.query(`select pg_advisory_xact_lock(hashtext('turn-admission'))`);
+      sending = yara.send(chat.id, 'hold');
+      await until(async () => ((await api.database.query(`select 1 from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())`)).rowCount ?? 0) > 0);
+      disabling = admin.request('PUT', `/admin/users/${created.id}/status`, { enabled: false });
+      await until(async () => (await api.database.query('select 1 from users where id = $1 and disabled_at is not null', [created.id])).rowCount === 1);
+      // Time enough for the disabling to have looked for running turns, if it does not wait for this one.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    const [sent, disabled] = await Promise.all([sending, disabling]);
+    const turns = await api.database.query('select status from turns where owner_id = $1', [created.id]);
+    expect([disabled?.status, sent?.status, turns.rows]).toEqual([204, 401, []]);
+  });
+
+  it('keeps a conversation whose text the database cannot hold as it is', async () => {
+    await start();
+    await api.app.get(Sessions).createAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
+    const user = await TestUser.signInAs(api.url, ADMIN_EMAIL, ADMIN_PASSWORD);
+    if (user === undefined) throw new Error('The user could not sign in.');
+    const chat = await user.createChat();
+    const running = await user.send(chat.id, 'ask');
+    const open = (): Promise<{ messages: Array<{ role: string; parts: unknown[] }>; activeTurn: { id: string; pendingQuestion: { toolCallId: string } | null } | null }> =>
+      user.json('GET', `/chats/${chat.id}`);
+    await until(async () => (await open()).activeTurn?.pendingQuestion != null);
+    const turn = (await open()).activeTurn;
+    // A NUL and half a surrogate pair: what a program's raw output, or a cut one, can hold.
+    const answered = await user.request('POST', `/chats/${chat.id}/turns/${turn?.id ?? ''}/answer`, {
+      toolCallId: turn?.pendingQuestion?.toolCallId,
+      output: 'before\u0000after\ud83d',
+    });
+    expect(answered.status).toBe(204);
+    await readStream(running);
+    const reply = (await open()).messages.find((message) => message.role === 'assistant');
+    expect(JSON.stringify(reply?.parts)).toContain('before\ufffdafter\ufffd');
+    expect(JSON.stringify(reply?.parts)).toContain('answer=');
+
+    expect((await user.send(chat.id, 'a\u0000b')).status).toBe(200);
   });
 });
 

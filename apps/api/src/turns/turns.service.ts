@@ -225,6 +225,13 @@ interface TurnTiming {
   phases?: Record<string, number>;
 }
 
+/**
+ * JSON for a `jsonb` column. PostgreSQL refuses a NUL and half a surrogate pair there, and text
+ * from a sandbox or a request can hold either: they are replaced, so the rest is not lost.
+ */
+const storable = (value: unknown): string =>
+  JSON.stringify(value, (_key, part: unknown) => (typeof part === 'string' ? part.toWellFormed().replaceAll('\0', '\uFFFD') : part));
+
 async function assembleMessage(chunks: ReadonlyArray<UIMessageChunk>): Promise<UIMessage | undefined> {
   if (chunks.length === 0) return undefined;
   const stream = new ReadableStream<UIMessageChunk>({
@@ -376,6 +383,15 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         // Settings cannot change while this turn is being admitted: writers hold this lock
         // exclusively. A pause or a lowered limit therefore applies to every turn admitted after it.
         await client.query(`select pg_advisory_xact_lock_shared(hashtext('settings'))`);
+        // The session was checked before the wait for the first lock. Whoever ended the account's
+        // sessions since then takes that lock before looking for turns to stop, so a turn is
+        // either seen there or refused here.
+        const signedIn = await client.query(
+          `select 1 from users join auth_sessions on auth_sessions.user_id = users.id
+           where users.id = $1 and users.disabled_at is null and auth_sessions.expires_at > now() limit 1`,
+          [principal.userId],
+        );
+        if (signedIn.rowCount !== 1) throw new ApiError(401, 'not_signed_in', 'A session is required.');
         // The chat's row is locked for the length of the admission. Saving a workspace takes the
         // same lock, so a turn is never started in a sandbox that is being packed and removed.
         const workspace = await client.query<{ state: string; agentId: string; modelId: string; profileId: string | null }>(
@@ -483,7 +499,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
         await client.query(`insert into messages (chat_id, id, role, parts) values ($1, $2, 'user', $3)`, [
           chatId,
           message.id,
-          JSON.stringify(parts),
+          storable(parts),
         ]);
         // Decided by the administrator's rules from the message itself; no model is asked.
         const resolved = await this.skills.resolveForTurn({ agentId: selection.agent.id, prompt: message.text, chatId }, client);
@@ -1077,7 +1093,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
       `insert into messages (chat_id, id, role, parts, metadata)
        select $1, $2, 'assistant', $3, $4 where exists (select 1 from chats where id = $1)
        on conflict (chat_id, id) do update set parts = excluded.parts`,
-      [chatId, turn.assistantMessageId, JSON.stringify(message.parts), JSON.stringify({ turnId: turn.id })],
+      [chatId, turn.assistantMessageId, storable(message.parts), JSON.stringify({ turnId: turn.id })],
     );
   }
 
@@ -1099,7 +1115,7 @@ export class TurnsService implements OnApplicationBootstrap, OnModuleDestroy {
   private async askUser(turnId: string, entry: ActiveTurn, question: PendingQuestion): Promise<unknown> {
     await this.database.query(
       `update turns set status = 'awaiting_answer', pending_question = $2 where id = $1 and status = 'running'`,
-      [turnId, JSON.stringify(question)],
+      [turnId, storable(question)],
     );
     entry.abort.signal.throwIfAborted();
     // Registered only once the question is stored, so an answer is never accepted before it.

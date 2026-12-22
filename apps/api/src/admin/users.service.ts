@@ -138,7 +138,7 @@ export class UsersService {
     await this.database.transaction(async (client) => {
       await client.query('update users set password_hash = $2 where id = $1', [userId, passwordHash]);
       await client.query('delete from auth_sessions where user_id = $1', [userId]);
-      await recordAudit(client, { actorId: actor.userId, action: 'user_password_reset', target: account.email });
+      await recordAudit(client, { actorId: actor.userId, action: 'user_password_reset', target: account.email, detail: { signInCountCleared: true } });
     });
     await this.stopTurns(userId);
     return { password };
@@ -205,10 +205,11 @@ export class UsersService {
 
   /** Stops every turn the account is running. Returns how many were stopped. */
   private async stopTurns(userId: string): Promise<number> {
-    const running = await this.database.query<{ id: string }>(
-      `select id from turns where owner_id = $1 and status in ('running', 'awaiting_answer')`,
-      [userId],
-    );
+    const running = await this.database.transaction(async (client) => {
+      // Waits for a turn that is being admitted right now, which would otherwise not be seen here.
+      await client.query(`select pg_advisory_xact_lock(hashtext('turn-admission'))`);
+      return client.query<{ id: string }>(`select id from turns where owner_id = $1 and status in ('running', 'awaiting_answer')`, [userId]);
+    });
     const stopped = await Promise.all(running.rows.map(({ id }) => this.turns.stopAny(id)));
     return stopped.filter(Boolean).length;
   }

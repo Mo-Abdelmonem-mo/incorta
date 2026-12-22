@@ -93,20 +93,29 @@ export class SessionController implements OnModuleInit {
     //  - what one address got wrong, on any account;
     //  - what one address got wrong on this account: the limit that refuses a guesser. It is kept
     //    per address so that someone who only knows an e-mail address cannot lock its owner out;
-    //  - what all addresses together got wrong on this account, much higher: the bound on a guess
-    //    spread over many addresses. Its price: someone with that many addresses can keep the
+    //  - what all addresses together got wrong on this account since its password was set, much
+    //    higher: the bound on a guess spread over many addresses. Its price: someone with that many addresses can keep the
     //    owner out of every browser the account is not known on, a new one included, for the
-    //    length of the window. Bounding the guess was judged the worse to lose.
+    //    length of the window. Bounding the guess was judged the worse to lose. A new password,
+    //    from an administrator or the host command, ends it: the count is of guesses at the old one.
     // In this order: an attempt refused by an earlier counter does not reach a later one, so one
     // address can add no more than its own limit to the account's total. Together with the known
-    // browsers, the guesses at one account in one window are at most `limit` times
+    // browsers, the guesses at one password of an account in one window are at most `limit` times
     // `ACCOUNT_FACTOR`, plus `limit` for each stolen cookie, of which there are at most `MAX_DEVICES`.
     const byAddress = `sign-in:address:${address}`;
     const byAccountAndAddress = `sign-in:account-address:${account}|${address}`;
-    const byAccount = `sign-in:account:${account}`;
     this.limiter.take(byAddress, limit * ADDRESS_FACTOR, QUARTER_HOUR);
     this.limiter.take(byAccountAndAddress, limit, QUARTER_HOUR);
-    this.limiter.take(byAccount, limit * ACCOUNT_FACTOR, QUARTER_HOUR);
+    const byAccount = `sign-in:account:${account}|${await this.sessions.passwordMark(account)}`;
+    try {
+      this.limiter.take(byAccount, limit * ACCOUNT_FACTOR, QUARTER_HOUR);
+    } catch (error) {
+      // No password was looked at, so this address got nothing wrong: an owner who kept trying
+      // while strangers held the account is not refused for that once the account is free again.
+      this.limiter.giveBack(byAddress);
+      this.limiter.giveBack(byAccountAndAddress);
+      throw error;
+    }
     const session = await this.sessions.signIn(email, password);
     if (session === undefined) throw new ApiError(401, 'sign_in_failed', 'The e-mail address or password is not right.');
     // A sign-in that worked uses up nothing: someone who signs in often is not locked out. Their
