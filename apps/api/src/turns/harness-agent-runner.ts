@@ -109,6 +109,8 @@ export function workspaceInstructions(packageMirror: boolean): string {
   return [
     'You are working in an isolated sandbox. Keep the project in /workspace, which is your working directory.',
     `The user sees a live preview of whatever listens on port ${PREVIEW_PORT}. To show an app, serve it on 0.0.0.0:${PREVIEW_PORT} and leave it running in the background.`,
+    // Codex counts a command that is still running as part of its turn: a server left in the foreground keeps the turn open until its time limit.
+    'Start every server detached from the command that starts it, for example `setsid nohup <command> >/tmp/server.log 2>&1 </dev/null &`, so that the command returns at once. A server that stays attached keeps your turn from ending.',
     packageMirror
       ? 'There is no internet access. npm and pnpm can install published packages through a read-only mirror that is already configured; git, URL and GitHub dependencies, downloads and publishing do not work. Say so when a request needs something you cannot fetch.'
       : 'There is no internet access and no package registry: npm install and similar commands fail. Build with Node.js and what is already installed, and say so when a request needs a package you cannot install.',
