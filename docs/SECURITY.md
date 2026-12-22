@@ -53,8 +53,10 @@ Tests are in [apps/api/test](../apps/api/test) or beside the code in `apps/api/s
 | Administrator actions are recorded, without secrets | `audit.backend.test.ts` |
 | Errors answer with fixed text and quote nothing of the request; the log names class, code and place | `error-answers.backend.test.ts` |
 | Sign-in attempts are limited by address, by account and by known browser | `hardening.backend.test.ts` |
-| Requests that change something need the right origin, fetch metadata and a JSON body. Uploads are refused unread without a session | `hardening.backend.test.ts`, `workspace.backend.test.ts`, `skills.backend.test.ts` |
+| Every request, reading included, is refused when a browser says it comes from another origin. One that changes something also needs a JSON body. Uploads are refused unread without a session | `hardening.backend.test.ts`, `workspace.backend.test.ts`, `skills.backend.test.ts` |
 | Previews have their own origin and never receive the application's cookie. Each request re-checks session, account and chat owner | `preview.backend.test.ts`, `workspace.e2e.ts` |
+| Over HTTPS the session cookie has the `__Host-` prefix: no other host can set, replace or shadow it. The proxy passes on only the application's two cookies | `hardening.backend.test.ts`, `same-site-preview.https.ts` |
+| A hostile preview on the application's own domain cannot read from it, change anything in it, sign the user out, frame it or join its origin | `same-site-preview.https.ts`, in Chromium over HTTPS |
 | Turns, chats, attachments, streams and spending are limited per account | `turns.backend.test.ts`, `hardening.backend.test.ts`, `account-limits.backend.test.ts` |
 | Skills are validated text, versioned and hashed, imported by administrators only; a version whose content changed is held back | `skill-package.test.ts`, `skills.backend.test.ts` |
 | Fallback never repeats work that may have been done | `routing.backend.test.ts`, `continuity.integration.test.ts` |
@@ -168,7 +170,10 @@ None of these is accepted here on behalf of whoever runs the system.
 14. **Access to a preview ends up to about 3 s after sign-out, not at once.** A preview address is a credential
     while it lasts: 10 minutes, renewed while the pane is open.
 15. **A preview can show anything,** a false sign-in page included. It has its own origin, but the user has to
-    notice.
+    notice. On the application's own domain more remains: a password manager may offer the saved password there;
+    enough cookies set for the domain push the session cookie out, which signs the user out, or stop previews
+    from opening until they are deleted; and every other site on that domain shares it with pages an agent wrote.
+    A separate domain for previews closes all three.
 
 **Operation**
 

@@ -33,8 +33,9 @@ skill files, saved workspaces and the browser.
    never returns. The agent is not started ahead, because that would put a credential in an idle sandbox.
    *Cost:* about 75 MB per waiting sandbox.
 8. **Previews are served by an authenticated gateway on their own origin.** Each request and WebSocket
-   re-checks the capability, session, account and chat owner. Hot reload needs a real origin, which is safe
-   only on another site than the application; start-up enforces that. *Cost:* hosting needs a second domain.
+   re-checks the capability, session, account and chat owner. Hot reload needs a real origin. On the
+   application's domain that is safe only with host-bound cookies and with cross-origin reads refused too.
+   *Cost:* a wildcard certificate; [some risks remain](docs/SECURITY.md#open-risks) without a second domain.
 9. **The server owns a turn.** It outlives the browser; events go to a bounded Redis stream; PostgreSQL is
    the record. *Cost:* running turns live in one API process.
 10. **The spending limit is accounting, not a cap.** A fixed amount is reserved before each attempt, and no

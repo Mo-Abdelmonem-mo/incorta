@@ -68,15 +68,20 @@ Steps marked *untested* below have not been run in any form.
 
 A hosts file cannot stand in for DNS: it has no wildcard for the preview names.
 
-Two **registrable domains** are needed (example names):
+Two **names** are needed. They may be on one domain (example names):
 
 | Name | Record | Certificate |
 |---|---|---|
 | `app.example.org` | Address record, as in the table above. No AAAA record | Supplied as files |
-| `*.preview-example.net` | Wildcard address record for the same address | A wildcard certificate, supplied as files |
+| `*.app-preview.example.org` | Wildcard address record for the same address | A wildcard certificate, supplied as files |
 
-Previews are pages an agent wrote. On the application's own site they could set cookies for it, so the
-API refuses to start when both names share their registrable domain.
+Previews are pages an agent wrote. On one domain a browser counts them as the application's site: it sends the session
+cookie along with their requests, and lets them set cookies for the whole domain. The API therefore refuses every request
+that comes from another origin, reading included, and accepts only `__Host-` cookies, which no other host can set. It does
+not start when the preview name equals the application's host or is above or under it, or when both share a domain without
+HTTPS. A second domain separates them further:
+[what remains on one domain](SECURITY.md#open-risks). Do not put a site you would not expose to agent-written pages on
+the same domain.
 
 **Certificates.** The certificate authority cannot connect to a private server, so Caddy cannot obtain or renew
 certificates here. Obtain both with a separate ACME client through the DNS-01 challenge, on the server or on
@@ -89,7 +94,7 @@ Add to `.env`:
 | Setting | Value |
 |---|---|
 | `APP_HOST` | `app.example.org` |
-| `PREVIEW_BASE_DOMAIN` | `preview-example.net`. Replace the template's `localhost` value: the API does not report it as an error |
+| `PREVIEW_BASE_DOMAIN` | `app-preview.example.org`. Replace the template's `localhost` value: the API does not report it as an error |
 | `PUBLISH_ADDRESS` | From the first table. Never `0.0.0.0` |
 | `APP_TLS` | `/certs/<app chain>.pem /certs/<app key>.pem`. An e-mail address instead lets Caddy obtain this certificate, but only while ports 80 and 443 are open to everyone |
 | `PREVIEW_TLS` | `/certs/<preview chain>.pem /certs/<preview key>.pem` |
@@ -119,7 +124,7 @@ app.example.org {
 	tls /path/app.pem /path/app.key
 	import incorta
 }
-*.preview-example.net {
+*.app-preview.example.org {
 	tls /path/preview.pem /path/preview.key
 	import incorta
 }
@@ -134,9 +139,8 @@ app.example.org {
 - **Sharing the server is a risk of its own:** whoever takes over the sandbox server's container controls everything
   else on the machine too.
 
-**Without a second domain,** register an inexpensive one. `app.example.org` with `preview.example.org` is refused, and
-`PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX` does not change that. Two forms pass the API's check and need no second domain;
-neither has been run, and both use Caddy's own certificate authority, whose root each visitor's device must trust:
+**Without a domain** two forms pass the API's check. Neither has been run, and both use Caddy's own certificate authority,
+whose root each visitor's device must trust:
 
 - **Tunnel, no domain at all:** `APP_HOST=localhost`, `PREVIEW_BASE_DOMAIN=preview.localhost`, and `internal` for
   both `APP_TLS` and `PREVIEW_TLS`. The browser then remembers HTTPS for `localhost` on every port, which can
@@ -387,7 +391,7 @@ Close each one, or accept it explicitly, before a deployment.
 | Blocker | What closes it |
 |---|---|
 | **No Linux rehearsal of this packaging** | This runbook on a disposable VM: sandbox ports and mirror reachable from containers only, a turn, a preview, a reboot |
-| **Server, access and preview domain** | A confirmed dedicated VM, the list of addresses or another way in, and a second registrable domain with both certificates |
+| **Server, access and preview domain** | A confirmed dedicated VM, the list of addresses or another way in, and both names with their certificates |
 | **The sandbox server holds the Docker socket** | Whoever controls that container controls the server. Its capabilities, memory and processes are limited, which does not change that. Accept it on a dedicated VM, or do not deploy |
 | **Sandbox ports are published on the host** (40000-40999) | The `docker0` address, the firewall and the outside scan. The command and preview ports also demand a per-sandbox secret. This is mitigation on a single-tenant host, not isolation |
 | **Image findings** | Before the last rebuild, on the same base images: `incorta-api` 2 Critical and 60 High scanner matches, all in the Debian base; `incorta-web` 1 Critical and 41 High, nearly all fixed upstream but not yet in the official Caddy image. `incorta-web` faces the internet: take the newest base first. Other images: [Image scans](SECURITY.md#image-scans) |

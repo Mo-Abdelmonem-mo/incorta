@@ -1,7 +1,7 @@
 # The only public entrance. Values come from the environment (deploy/compose.yml):
 #   APP_HOST             the application, e.g. app.example.org
-#   PREVIEW_BASE_DOMAIN  previews, e.g. preview-example.net: ANOTHER registrable domain. The API
-#                        refuses to start when it shares its last two labels with APP_HOST.
+#   PREVIEW_BASE_DOMAIN  previews, e.g. app-preview.example.org: a name beside APP_HOST, never the
+#                        same, above or under it (the API refuses to start), or on another domain.
 #   APP_TLS              an e-mail address: certificate from Let's Encrypt; or `internal`; or
 #                        two file names under /certs
 #   PREVIEW_TLS          `/certs/<chain>.pem /certs/<key>.pem`, a wildcard certificate. The stock
@@ -18,6 +18,8 @@
 	https_port 8443
 	servers {
 		protocols h1 h2
+		# As much as a browser keeps in cookies for one domain, so that they reach the filter below.
+		max_header_size 1MB
 		# Another web server in front, if there is one (deploy/behind-proxy.yml). Its X-Forwarded-For
 		# is kept; everybody else's is replaced. Without it, only this container's own loopback.
 		trusted_proxies static {$FRONT_PROXY:127.0.0.1/32}
@@ -40,15 +42,29 @@
 		Strict-Transport-Security "max-age=31536000"
 		-Server
 		-X-Powered-By
+		# Beside previews on one domain: keep this origin in a process of its own.
+		Origin-Agent-Cluster "?1"
 	}
 
 	# The API sets its own security headers. Answers are passed on as they arrive: turns stream.
 	handle /api/* {
+		# Only the application's own two cookies are passed on. A page on a preview can set cookies for
+		# the domain both share: enough of them would make every request too large, and lock the user
+		# out. Patterns, because Caddy's own cookie placeholders ignore upper and lower case.
+		map {http.request.header.Cookie} {incorta_session} {
+			"~(?:^|;[ \t]*)__Host-incorta_session=([\w.-]+)[ \t]*(?:;|$)" "${1}"
+			default ""
+		}
+		map {http.request.header.Cookie} {incorta_device} {
+			"~(?:^|;[ \t]*)__Host-incorta_device=([\w.-]+)[ \t]*(?:;|$)" "${1}"
+			default ""
+		}
 		request_body {
 			max_size 10MB
 		}
 		reverse_proxy 127.0.0.1:3001 {
 			flush_interval -1
+			header_up Cookie "__Host-incorta_session={incorta_session}; __Host-incorta_device={incorta_device}"
 		}
 	}
 

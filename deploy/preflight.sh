@@ -115,16 +115,15 @@ fi
 
 # --- Names ---
 app=$(setting APP_HOST) preview=$(setting PREVIEW_BASE_DOMAIN)
-labels() { awk -F. -v n="$2" '{ s = $NF; for (i = 1; i < n && NF > i; i++) s = $(NF - i) "." s; print tolower(s) }' <<<"$1"; }
 if [ -z "$app" ] || [ -z "$preview" ]; then
   fail "APP_HOST and PREVIEW_BASE_DOMAIN must both be set."
 else
   if [ "$preview" = preview.localhost ] && [ "$app" != localhost ]; then
     fail "PREVIEW_BASE_DOMAIN still holds the template's value: previews would open on the visitor's own machine."
-  elif [ "$(labels "$app" 2)" = "$(labels "$preview" 2)" ] && [ "$(setting PREVIEW_BASE_DOMAIN_SHARES_PUBLIC_SUFFIX)" != true ]; then
-    fail "PREVIEW_BASE_DOMAIN is on the application's registrable domain: the API will refuse to start."
+  elif [[ ".${app,,}" == *".${preview,,}" || ".${preview,,}" == *".${app,,}" ]]; then
+    fail "PREVIEW_BASE_DOMAIN is the application's host, or above or under it: the API will refuse to start."
   else
-    ok "The application and the previews are on different domains."
+    ok "The previews have a name of their own beside the application."
   fi
   expected=${dns:-$publish}
   for name in "$app" "preflight.$preview"; do

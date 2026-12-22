@@ -53,7 +53,7 @@ services:
     image: ${WEB_IMAGE:-incorta-web:candidate}
     environment:
       APP_HOST: ${APP_HOST:?The application host name}
-      PREVIEW_BASE_DOMAIN: ${PREVIEW_BASE_DOMAIN:?A registrable domain that is not the application's}
+      PREVIEW_BASE_DOMAIN: ${PREVIEW_BASE_DOMAIN:?The domain of the previews, beside the application's host}
       APP_TLS: ${APP_TLS:?Certificate and key files under /certs, or an e-mail address for the certificate authority}
       PREVIEW_TLS: ${PREVIEW_TLS:?Certificate and key files under /certs}
     volumes:
