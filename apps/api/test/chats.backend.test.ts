@@ -66,18 +66,18 @@ describe('sessions, agent selection and chats', () => {
     // The test configuration has an Anthropic credential and no OpenAI credential.
     expect(models('opencode').filter((model) => model.id.startsWith('gpt-')).every((model) => !model.available)).toBe(true);
     expect(models('opencode').some((model) => model.id.startsWith('claude-'))).toBe(true);
-    expect(models('codex').map((model) => model.id)).toEqual(['gpt-5.6', 'gpt-5.4-mini']);
+    expect(models('codex').map((model) => model.id)).toEqual(['gpt-5.6-sol', 'gpt-5.4-mini']);
   });
 
   it('creates a chat only for a combination the catalog allows', async () => {
-    const created = await alice.json<ChatView>('POST', '/chats', { agentId: 'opencode', modelId: 'gpt-5.6', title: '  Sales report  ' });
-    expect(created).toMatchObject({ title: 'Sales report', agentId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6' });
+    const created = await alice.json<ChatView>('POST', '/chats', { agentId: 'opencode', modelId: 'gpt-5.6-sol', title: '  Sales report  ' });
+    expect(created).toMatchObject({ title: 'Sales report', agentId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6-sol' });
 
     const rejected = [
-      { agentId: 'claude-code', modelId: 'gpt-5.6' },
+      { agentId: 'claude-code', modelId: 'gpt-5.6-sol' },
       { agentId: 'claude-code', modelId: 'made-up-model' },
       { agentId: 'codex', modelId: 'claude-sonnet-5-5' },
-      { agentId: 'made-up-agent', modelId: 'gpt-5.6' },
+      { agentId: 'made-up-agent', modelId: 'gpt-5.6-sol' },
     ];
     for (const body of rejected) {
       const response = await alice.request('POST', '/chats', body);
@@ -101,7 +101,7 @@ describe('sessions, agent selection and chats', () => {
     expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: '   ' })).status).toBe(400);
     expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: 'x'.repeat(201) })).status).toBe(400);
     // A request renames or changes the selection, never half of each: this one changes nothing.
-    expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: 'Still renamed', modelId: 'gpt-5.6' })).status).toBe(400);
+    expect((await alice.request('PATCH', `/chats/${chat.id}`, { title: 'Still renamed', modelId: 'gpt-5.6-sol' })).status).toBe(400);
     expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toMatchObject({ title: 'Renamed', modelId: 'claude-sonnet-5-5' });
 
     expect((await alice.request('DELETE', `/chats/${chat.id}`)).status).toBe(204);
@@ -129,27 +129,27 @@ describe('sessions, agent selection and chats', () => {
     expect(same.profileId).toBe(profile.id);
 
     // Another agent on another provider. The provider follows from the model, never from the request.
-    const switched = await alice.json<ChatView>('PATCH', `/chats/${chat.id}`, { agentId: 'codex', modelId: 'gpt-5.6' });
-    expect(switched).toMatchObject({ id: chat.id, agentId: 'codex', providerId: 'openai', modelId: 'gpt-5.6', profileId: null });
+    const switched = await alice.json<ChatView>('PATCH', `/chats/${chat.id}`, { agentId: 'codex', modelId: 'gpt-5.6-sol' });
+    expect(switched).toMatchObject({ id: chat.id, agentId: 'codex', providerId: 'openai', modelId: 'gpt-5.6-sol', profileId: null });
     expect(Object.keys(switched).sort()).toEqual(Object.keys(chat).sort());
     expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toEqual(switched);
     // The sandbox and the session are the turn lifecycle's to move on the next turn.
     expect((await api.database.query(kept, [chat.id])).rows[0]).toEqual(before);
 
-    for (const body of [{ agentId: 'claude-code', modelId: 'gpt-5.6' }, { agentId: 'codex', modelId: 'made-up-model' }, { agentId: 'made-up-agent', modelId: 'gpt-5.6' }]) {
+    for (const body of [{ agentId: 'claude-code', modelId: 'gpt-5.6-sol' }, { agentId: 'codex', modelId: 'made-up-model' }, { agentId: 'made-up-agent', modelId: 'gpt-5.6-sol' }]) {
       const response = await alice.request('PATCH', `/chats/${chat.id}`, body);
       expect([body, response.status]).toEqual([body, 422]);
       expect(await response.json()).toMatchObject({ code: 'unsupported_selection' });
     }
-    for (const body of [{ agentId: 'codex' }, { modelId: 'gpt-5.6' }, { agentId: 'codex', modelId: 7 }, { agentId: 'codex', modelId: 'gpt-5.6', providerId: 'anthropic' }, {}]) {
+    for (const body of [{ agentId: 'codex' }, { modelId: 'gpt-5.6-sol' }, { agentId: 'codex', modelId: 7 }, { agentId: 'codex', modelId: 'gpt-5.6-sol', providerId: 'anthropic' }, {}]) {
       expect([body, (await alice.request('PATCH', `/chats/${chat.id}`, body)).status]).toEqual([body, 400]);
     }
     expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toEqual(switched);
 
     // Somebody else's chat does not exist for them, whatever they ask of it.
-    const foreign = await bob.request('PATCH', `/chats/${chat.id}`, { agentId: 'opencode', modelId: 'gpt-5.6' });
+    const foreign = await bob.request('PATCH', `/chats/${chat.id}`, { agentId: 'opencode', modelId: 'gpt-5.6-sol' });
     expect(foreign.status).toBe(404);
-    expect((await alice.request('PATCH', '/chats/not-a-uuid', { agentId: 'opencode', modelId: 'gpt-5.6' })).status).toBe(404);
+    expect((await alice.request('PATCH', '/chats/not-a-uuid', { agentId: 'opencode', modelId: 'gpt-5.6-sol' })).status).toBe(404);
     expect((await alice.json<{ chat: ChatView }>('GET', `/chats/${chat.id}`)).chat).toEqual(switched);
   });
 
@@ -176,7 +176,7 @@ describe('sessions, agent selection and chats', () => {
     const routing = await admin.json<{ routes: { chat: { allowedAgents: string[] } } }>('GET', '/admin/routing');
     await admin.json('PUT', '/admin/routing/routes/chat', { ...routing.routes.chat, allowedAgents: ['claude-code'] });
     try {
-      await refused({ agentId: 'codex', modelId: 'gpt-5.6' });
+      await refused({ agentId: 'codex', modelId: 'gpt-5.6-sol' });
     } finally {
       await admin.json('PUT', '/admin/routing/routes/chat', routing.routes.chat);
     }
@@ -185,7 +185,7 @@ describe('sessions, agent selection and chats', () => {
 
   it('does not change the agent or model while the chat is running a turn or waiting for an answer', async () => {
     const chat = await alice.createChat();
-    const codex = { agentId: 'codex', modelId: 'gpt-5.6' };
+    const codex = { agentId: 'codex', modelId: 'gpt-5.6-sol' };
     const held = runner.holding;
     const turn = await alice.send(chat.id, 'hold');
     try {

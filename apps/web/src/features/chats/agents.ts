@@ -42,7 +42,7 @@ export function modelLabel(agents: ReadonlyArray<AgentOption> | undefined, model
   return modelId;
 }
 
-/** "Codex with GPT-5.6". Not through `describeChatAgent`: a fallback may have used a model the agent no longer offers. */
+/** "Codex with GPT-5.6 Sol". Not through `describeChatAgent`: a fallback may have used a model the agent no longer offers. */
 export function pairInWords(pair: Selection, agents: ReadonlyArray<AgentOption> | undefined): string {
   return `${agents?.find((candidate) => candidate.id === pair.agentId)?.label ?? pair.agentId} with ${modelLabel(agents, pair.modelId)}`;
 }

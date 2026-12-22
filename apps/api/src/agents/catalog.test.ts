@@ -7,12 +7,12 @@ describe('agent and model catalog', () => {
       agent: { id: 'claude-code' },
       provider: { id: 'anthropic', credentialEnv: 'ANTHROPIC_API_KEY' },
     });
-    expect(resolveSelection('opencode', 'gpt-5.6')?.provider.id).toBe('openai');
+    expect(resolveSelection('opencode', 'gpt-5.6-sol')?.provider.id).toBe('openai');
     expect(resolveSelection('opencode', 'claude-haiku-5-5')?.provider.id).toBe('anthropic');
     // Claude Code runs Anthropic models only.
-    expect(resolveSelection('claude-code', 'gpt-5.6')).toBeUndefined();
+    expect(resolveSelection('claude-code', 'gpt-5.6-sol')).toBeUndefined();
     // Codex runs OpenAI models only.
-    expect(resolveSelection('codex', 'gpt-5.6')?.provider.id).toBe('openai');
+    expect(resolveSelection('codex', 'gpt-5.6-sol')?.provider.id).toBe('openai');
     expect(resolveSelection('codex', 'claude-haiku-5-5')).toBeUndefined();
     expect(resolveSelection('opencode', 'unknown-model')).toBeUndefined();
     expect(resolveSelection('__proto__', 'claude-sonnet-5-5')).toBeUndefined();

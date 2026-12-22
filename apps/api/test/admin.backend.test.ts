@@ -146,7 +146,7 @@ describe('control center', () => {
 
     await admin.json('PUT', '/admin/access', { agentId: 'claude-code', modelId: 'claude-haiku-5-5', enabled: true });
     expect(await status(user, chat.id, 'again')).toBe(200);
-    expect((await admin.request('PUT', '/admin/access', { agentId: 'claude-code', modelId: 'gpt-5.6', enabled: true })).status).toBe(422);
+    expect((await admin.request('PUT', '/admin/access', { agentId: 'claude-code', modelId: 'gpt-5.6-sol', enabled: true })).status).toBe(422);
   });
 
   it('lets an administrator tighten limits but never loosen them past the host configuration', async () => {

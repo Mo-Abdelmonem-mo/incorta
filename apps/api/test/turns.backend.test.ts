@@ -378,7 +378,7 @@ describe('limits', () => {
       expect([limited.status, ((await limited.json()) as { code: string }).code]).toEqual([403, 'spend_limit_reached']);
 
       // OpenAI has no credential here. The Anthropic credential is not used in its place.
-      const openai = await user.createChat('opencode', 'gpt-5.6');
+      const openai = await user.createChat('opencode', 'gpt-5.6-sol');
       const unconfigured = await user.send(openai.id, 'hello');
       expect([unconfigured.status, ((await unconfigured.json()) as { code: string }).code]).toEqual([409, 'provider_not_configured']);
       expect(runner.runs).toHaveLength(0);

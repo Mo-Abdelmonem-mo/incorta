@@ -17,7 +17,7 @@ const agents: AgentOption[] = [
   {
     id: 'codex',
     label: 'Codex',
-    models: [{ id: 'gpt-5.6', label: 'GPT-5.6', provider: 'OpenAI', available: true }],
+    models: [{ id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol', provider: 'OpenAI', available: true }],
   },
 ];
 
@@ -64,7 +64,7 @@ const runtime: NonNullable<TurnUsage['runtime']> = {
 describe('the agent and model pickers of an existing chat', () => {
   const render = (disabledReason: string | null): string =>
     renderToStaticMarkup(
-      <AgentPicker agents={agents} disabledReason={disabledReason} onChange={() => undefined} selection={{ agentId: 'codex', modelId: 'gpt-5.6' }} />,
+      <AgentPicker agents={agents} disabledReason={disabledReason} onChange={() => undefined} selection={{ agentId: 'codex', modelId: 'gpt-5.6-sol' }} />,
     );
   const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>/g)].map((match) => match[0]);
 
@@ -89,11 +89,11 @@ describe('the agent and model pickers of an existing chat', () => {
   });
 
   it('does not call a chat fixed where it can be changed', () => {
-    const chat = { agentId: 'codex', modelId: 'gpt-5.6' };
+    const chat = { agentId: 'codex', modelId: 'gpt-5.6-sol' };
     expect(renderToStaticMarkup(<AgentLabel agents={agents} chat={chat} />)).toContain('fixed for this chat');
     const changeable = renderToStaticMarkup(<AgentLabel agents={agents} chat={chat} fixed={false} />);
     expect(changeable).not.toContain('fixed');
-    expect(changeable).toContain('Codex · GPT-5.6');
+    expect(changeable).toContain('Codex · GPT-5.6 Sol');
   });
 });
 
@@ -114,7 +114,7 @@ describe('who answered a turn', () => {
     const crossed: TurnUsage = {
       ...turn,
       agentId: 'codex',
-      modelId: 'gpt-5.6',
+      modelId: 'gpt-5.6-sol',
       requestedAgentId: 'claude-code',
       requestedModelId: 'claude-sonnet-5-5',
       runtime: {
@@ -123,15 +123,15 @@ describe('who answered a turn', () => {
         skillsOutcome: 'none',
         attempts: [
           { agentId: 'claude-code', modelId: 'claude-sonnet-5-5', result: 'failed', reason: 'provider_unavailable', providerStatus: 503 },
-          { agentId: 'codex', modelId: 'gpt-5.6', result: 'used', reason: null },
+          { agentId: 'codex', modelId: 'gpt-5.6-sol', result: 'used', reason: null },
         ],
       },
     };
-    const expected = 'Answered by Codex with GPT-5.6 because Claude Code with Claude Sonnet 5.5 could not be used (provider answered with an outage)';
+    const expected = 'Answered by Codex with GPT-5.6 Sol because Claude Code with Claude Sonnet 5.5 could not be used (provider answered with an outage)';
     expect(answeredBy(crossed, agents)).toBe(expected);
     expect(usageParts(crossed, agents)[0]).toBe(expected);
     // Without the catalog the ids stand in for the labels.
-    expect(answeredBy(crossed)).toBe('Answered by codex with gpt-5.6 because claude-code with claude-sonnet-5-5 could not be used (provider answered with an outage)');
+    expect(answeredBy(crossed)).toBe('Answered by codex with gpt-5.6-sol because claude-code with claude-sonnet-5-5 could not be used (provider answered with an outage)');
   });
 
   it('handles another agent on the same model, and a record whose attempts name no agent', () => {
@@ -150,18 +150,18 @@ describe('who answered a turn', () => {
   });
 
   it('names the answering pair on every line once a chat has been answered by more than one', () => {
-    const second = { ...turn, id: 't2', agentId: 'codex', modelId: 'gpt-5.6' };
+    const second = { ...turn, id: 't2', agentId: 'codex', modelId: 'gpt-5.6-sol' };
     expect(answeredByMany([turn])).toBe(false);
     expect(answeredByMany([turn, { ...turn, id: 't2' }])).toBe(false);
     expect(answeredByMany([turn, second])).toBe(true);
-    expect(usageParts(second, agents, true)[0]).toBe('Codex · GPT-5.6');
+    expect(usageParts(second, agents, true)[0]).toBe('Codex · GPT-5.6 Sol');
     expect(usageParts(second, agents, false)[0]).toBe('Active 4.0 s');
     const html = renderToStaticMarkup(
       <TooltipProvider>
         <TurnUsageLine agents={agents} named usage={second} />
       </TooltipProvider>,
     );
-    expect(html).toContain('Codex · GPT-5.6');
+    expect(html).toContain('Codex · GPT-5.6 Sol');
   });
 });
 

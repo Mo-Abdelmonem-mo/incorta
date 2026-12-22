@@ -14,7 +14,7 @@ const ENDINGS: Readonly<Partial<Record<TurnUsage['status'], string>>> = {
 };
 
 /**
- * Who answered, when it was not who the chat names: "Answered by Codex with GPT-5.6 because
+ * Who answered, when it was not who the chat names: "Answered by Codex with GPT-5.6 Sol because
  * Claude Code with Claude Sonnet 5.5 could not be used (provider answered with an outage)".
  * Undefined when the turn ran on what was asked for.
  */

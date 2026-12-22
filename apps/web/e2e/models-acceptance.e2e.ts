@@ -56,11 +56,11 @@ test('OpenAI models say why they cannot run while OpenAI has no key; with a key,
     // 1. No key. Codex only runs OpenAI models, and each says it is not configured, in the list and when chosen.
     await page.goto('/');
     await pick(page, agentPicker(page), 'Codex');
-    await expect(modelPicker(page)).toContainText('GPT-5.6');
+    await expect(modelPicker(page)).toContainText('GPT-5.6 Sol');
     await expect(modelPicker(page)).toContainText(NOT_CONFIGURED);
     await modelPicker(page).click();
     await expect(page.getByRole('option')).toHaveCount(2);
-    for (const label of ['GPT-5.6', 'GPT-5.4 mini']) await expect(page.getByRole('option', { name: label })).toContainText(NOT_CONFIGURED);
+    for (const label of ['GPT-5.6 Sol', 'GPT-5.4 mini']) await expect(page.getByRole('option', { name: label })).toContainText(NOT_CONFIGURED);
     await page.keyboard.press('Escape');
     const note = page.locator('#composer-note');
     await expect(note).toHaveText('OpenAI is not configured on the server, so this model cannot run until its API key is set.');
@@ -68,7 +68,7 @@ test('OpenAI models say why they cannot run while OpenAI has no key; with a key,
     await pick(page, agentPicker(page), 'OpenCode');
     await modelPicker(page).click();
     await expect(page.getByRole('option')).toHaveCount(4);
-    for (const label of ['GPT-5.6', 'GPT-5.4 mini']) await expect(page.getByRole('option', { name: label })).toContainText(NOT_CONFIGURED);
+    for (const label of ['GPT-5.6 Sol', 'GPT-5.4 mini']) await expect(page.getByRole('option', { name: label })).toContainText(NOT_CONFIGURED);
     for (const label of ['Claude Sonnet 5.5', 'Claude Haiku 5.5']) await expect(page.getByRole('option', { name: label })).not.toContainText('not configured');
     await page.keyboard.press('Escape');
     await pick(page, agentPicker(page), 'Codex');
@@ -99,15 +99,15 @@ test('OpenAI models say why they cannot run while OpenAI has no key; with a key,
     expect((await admin.request.put('/api/admin/providers/openai/credential', { data: { apiKey: KEY } })).status()).toBe(200);
     await page.reload();
     await expect(agentPicker(page)).toContainText('Codex');
-    await expect(modelPicker(page)).toContainText('GPT-5.6');
+    await expect(modelPicker(page)).toContainText('GPT-5.6 Sol');
     await expect(modelPicker(page)).not.toContainText('not configured');
     await expect(page.getByRole('alert')).toHaveCount(0);
 
-    // Codex with GPT-5.6, the pair chosen on the new-chat screen: the answer names the model the provider was asked for.
+    // Codex with GPT-5.6 Sol, the pair chosen on the new-chat screen: the answer names the model the provider was asked for.
     const log = conversation(page);
     await composer(page).fill(PROMPT);
     await sendButton(page).click();
-    await expect(log.getByText(answerOf('gpt-5.6'))).toHaveCount(1);
+    await expect(log.getByText(answerOf('gpt-5.6-sol'))).toHaveCount(1);
     await expect(sendButton(page)).toBeVisible();
 
     // Each further pair is chosen in the chat's own pickers, and the line under each answer says who gave it.
@@ -115,7 +115,7 @@ test('OpenAI models say why they cannot run while OpenAI has no key; with a key,
     const steps = [
       { picker: modelPicker(page), option: 'GPT-5.4 mini', pair: 'Codex with GPT-5.4 mini', line: 'Codex \u00b7 GPT-5.4 mini', modelId: 'gpt-5.4-mini', answers: 1 },
       { picker: agentPicker(page), option: 'OpenCode', pair: 'OpenCode with GPT-5.4 mini', line: 'OpenCode \u00b7 GPT-5.4 mini', modelId: 'gpt-5.4-mini', answers: 2 },
-      { picker: modelPicker(page), option: 'GPT-5.6', pair: 'OpenCode with GPT-5.6', line: 'OpenCode \u00b7 GPT-5.6', modelId: 'gpt-5.6', answers: 2 },
+      { picker: modelPicker(page), option: 'GPT-5.6 Sol', pair: 'OpenCode with GPT-5.6 Sol', line: 'OpenCode \u00b7 GPT-5.6 Sol', modelId: 'gpt-5.6-sol', answers: 2 },
     ];
     for (const [index, step] of steps.entries()) {
       await pick(page, step.picker, step.option);
@@ -127,17 +127,17 @@ test('OpenAI models say why they cannot run while OpenAI has no key; with a key,
       await expect(usageLine(page)).toHaveCount(index + 2);
       await expect(usageLine(page).last()).toContainText(step.line);
     }
-    await expect(usageLine(page).first()).toContainText('Codex \u00b7 GPT-5.6');
+    await expect(usageLine(page).first()).toContainText('Codex \u00b7 GPT-5.6 Sol');
     await expect(usageLine(page).last()).toContainText('(as reported)');
     await expect(page.getByRole('alert')).toHaveCount(0);
 
     // The stored turns agree: each ran on the pair that was asked for, at the first attempt, and reported tokens.
     const turns = await turnsOf(page, chatId);
     expect(turns.map((turn) => `${turn.agentId}/${turn.modelId} ${turn.status}`)).toEqual([
-      'codex/gpt-5.6 completed',
+      'codex/gpt-5.6-sol completed',
       'codex/gpt-5.4-mini completed',
       'opencode/gpt-5.4-mini completed',
-      'opencode/gpt-5.6 completed',
+      'opencode/gpt-5.6-sol completed',
     ]);
     for (const turn of turns) {
       expect(turn.requestedModelId).toBeNull();

@@ -24,7 +24,7 @@ export const OPENCODE_MINI: Pair = { agent: 'OpenCode', model: 'GPT-5.4 mini', a
 export const CODEX_MINI: Pair = { agent: 'Codex', model: 'GPT-5.4 mini', agentId: 'codex', modelId: 'gpt-5.4-mini', provider: 'openai' };
 /** Asked for and never run: the fallback scenarios switch these off, or script an outage for them, so that another pair answers. */
 export const CLAUDE_CODE_SONNET: Pair = { agent: 'Claude Code', model: 'Claude Sonnet 5.5', agentId: 'claude-code', modelId: 'claude-sonnet-5-5', provider: 'anthropic' };
-export const OPENCODE_GPT: Pair = { agent: 'OpenCode', model: 'GPT-5.6', agentId: 'opencode', modelId: 'gpt-5.6', provider: 'openai' };
+export const OPENCODE_GPT: Pair = { agent: 'OpenCode', model: 'GPT-5.6 Sol', agentId: 'opencode', modelId: 'gpt-5.6-sol', provider: 'openai' };
 /** Switched off and on again by the administrator in an extra. No turn uses it. */
 export const OPENCODE_SONNET: Pair = { agent: 'OpenCode', model: 'Claude Sonnet 5.5', agentId: 'opencode', modelId: 'claude-sonnet-5-5', provider: 'anthropic' };
 

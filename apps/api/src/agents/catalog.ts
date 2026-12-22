@@ -104,8 +104,8 @@ export const MODELS: ReadonlyArray<ModelDefinition> = [
     pricing: { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 },
   },
   {
-    id: 'gpt-5.6',
-    label: 'GPT-5.6',
+    id: 'gpt-5.6-sol',
+    label: 'GPT-5.6 Sol',
     provider: 'openai',
     agents: ['opencode', 'codex'],
     pricing: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },

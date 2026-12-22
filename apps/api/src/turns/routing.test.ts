@@ -44,7 +44,7 @@ describe('routing rules', () => {
   });
 
   it('refuses fallbacks and a first choice that no chat of the operation could use', () => {
-    expect(routeProblem(route({ fallbacks: [{ agentId: 'claude-code', modelId: 'gpt-5.6' }] }))?.code).toBe('unsupported_selection');
+    expect(routeProblem(route({ fallbacks: [{ agentId: 'claude-code', modelId: 'gpt-5.6-sol' }] }))?.code).toBe('unsupported_selection');
     expect(routeProblem(route({ fallbacks: [HAIKU], allowedProviders: ['openai'] }))?.code).toBe('not_allowed_by_route');
     expect(routeProblem(route({ primary: HAIKU, allowedAgents: ['opencode'] }))?.code).toBe('not_allowed_by_route');
     expect(routeProblem(route({ fallbacks: [HAIKU, HAIKU] }))?.code).toBe('invalid_input');
@@ -65,7 +65,7 @@ describe('routing rules', () => {
   it('allows a pair only when both its agent and its provider are allowed', () => {
     const anthropicOnly = route({ allowedProviders: ['anthropic'] });
     expect(routeAllows(anthropicOnly, selection('opencode', 'claude-sonnet-5-5'))).toBe(true);
-    expect(routeAllows(anthropicOnly, selection('opencode', 'gpt-5.6'))).toBe(false);
+    expect(routeAllows(anthropicOnly, selection('opencode', 'gpt-5.6-sol'))).toBe(false);
     expect(pairsAllowed(route({ allowedAgents: ['claude-code'] })).map((each) => each.model.id)).toEqual(['claude-sonnet-5-5', 'claude-haiku-5-5']);
   });
 });

@@ -185,12 +185,12 @@ describe('model health', () => {
       { agentId: 'claude-code', agentLabel: 'Claude Code', modelId: 'claude-sonnet-5-5', modelLabel: 'Claude Sonnet 5.5', providerId: 'anthropic', enabled: true, configured: true },
       { agentId: 'opencode', agentLabel: 'OpenCode', modelId: 'claude-sonnet-5-5', modelLabel: 'Claude Sonnet 5.5', providerId: 'anthropic', enabled: true, configured: true },
       { agentId: 'opencode', agentLabel: 'OpenCode', modelId: 'gpt-5.4-mini', modelLabel: 'GPT-5.4 mini', providerId: 'openai', enabled: false, configured: true },
-      { agentId: 'opencode', agentLabel: 'OpenCode', modelId: 'gpt-5.6', modelLabel: 'GPT-5.6', providerId: 'openai', enabled: true, configured: false },
+      { agentId: 'opencode', agentLabel: 'OpenCode', modelId: 'gpt-5.6-sol', modelLabel: 'GPT-5.6 Sol', providerId: 'openai', enabled: true, configured: false },
     ],
     availability: [
       { key: 'anthropic/claude-sonnet-5-5', state: 'closed', failures: 0, retryAt: null },
       { key: 'openai/gpt-5.4-mini', state: 'open', failures: 3, retryAt: null },
-      { key: 'openai/gpt-5.6', state: 'closed', failures: 0, retryAt: null },
+      { key: 'openai/gpt-5.6-sol', state: 'closed', failures: 0, retryAt: null },
       { key: 'openai/unlisted', state: 'half_open', failures: 1, retryAt: null },
     ],
   };
@@ -200,7 +200,7 @@ describe('model health', () => {
       { key: 'anthropic/claude-sonnet-5-5', modelLabel: 'Claude Sonnet 5.5', providerId: 'anthropic', breaker: 'Closed: Available', usable: true, failures: 0, offered: 'Offered with Claude Code and OpenCode' },
       { key: 'openai/gpt-5.4-mini', modelLabel: 'GPT-5.4 mini', providerId: 'openai', breaker: 'Open: Not tried for now', usable: true, failures: 3, offered: 'Switched off' },
       // A closed breaker says nothing when the provider has no credential or is disabled.
-      { key: 'openai/gpt-5.6', modelLabel: 'GPT-5.6', providerId: 'openai', breaker: 'Closed: no outage seen', usable: false, failures: 0, offered: 'Not usable: its provider is disabled or has no credential' },
+      { key: 'openai/gpt-5.6-sol', modelLabel: 'GPT-5.6 Sol', providerId: 'openai', breaker: 'Closed: no outage seen', usable: false, failures: 0, offered: 'Not usable: its provider is disabled or has no credential' },
       { key: 'openai/unlisted', modelLabel: 'unlisted', providerId: 'openai', breaker: 'Half-open: Trying one request', usable: false, failures: 1, offered: 'Not usable: its provider is disabled or has no credential' },
     ]);
   });

@@ -196,7 +196,7 @@ describe('skills, effort and fallback through the harness, with a scripted provi
 
     it('reach the provider through OpenCode for both providers, as far as OpenCode can pass them on', async () => {
       await setRoute({ effort: 'high' });
-      const openai = await createChat('opencode', 'gpt-5.6');
+      const openai = await createChat('opencode', 'gpt-5.6-sol');
       expect((await run(openai, 'Say hello.')).bodies.at(-1)?.reasoning?.effort).toBe('high');
       const anthropic = await createChat('opencode', SONNET);
       expect((await run(anthropic, 'Say hello.')).bodies.at(-1)?.output_config?.effort).toBe('high');

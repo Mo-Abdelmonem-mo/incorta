@@ -36,7 +36,7 @@ const openai: ProviderStatus = {
   credential: { source: 'none', environmentPresent: false, stored: null, problem: null },
   lastTest: null,
   discovery: null,
-  models: [{ id: 'gpt-5.6', label: 'GPT-5.6' }],
+  models: [{ id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' }],
   destination: { host: 'api.openai.com', methods: ['POST'], paths: ['/v1/responses'] },
 };
 
@@ -84,7 +84,7 @@ describe('providers in words', () => {
   });
 
   it('says what discovery found for a catalog model, and nothing more than it knows', () => {
-    expect(modelVisibilityText(null, 'gpt-5.6')).toBe('Not checked yet');
+    expect(modelVisibilityText(null, 'gpt-5.6-sol')).toBe('Not checked yet');
     expect(modelVisibilityText(anthropic.discovery, 'claude-sonnet-5-5')).toBe('Listed for this key');
     expect(modelVisibilityText(anthropic.discovery, 'claude-haiku-5-5')).toBe('Not listed for this key');
     expect(modelVisibilityText({ at: '', visible: [], unknown: [], truncated: true }, 'claude-haiku-5-5')).toBe('Not in the part of the list that was read');
@@ -127,7 +127,7 @@ describe('a provider on the screen', () => {
     const shown = text(markup);
     expect(shown).toContain('None. Turns for this provider do not start.');
     expect(shown).toContain('Not tested yet');
-    expect(shown).toContain('GPT-5.6 Not checked yet');
+    expect(shown).toContain('GPT-5.6 Sol Not checked yet');
     expect(shown).toContain('Testing and discovery need a credential.');
     expect(shown).toContain('Store credential');
     expect(shown).not.toContain('Revoke stored credential');

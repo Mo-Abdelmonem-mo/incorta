@@ -191,7 +191,7 @@ describe('model routing and fallback', () => {
     expect(await refusal(await put({ effort: 'extreme' }))).toEqual([422, 'unsupported_parameter']);
     expect(await refusal(await put({ timeoutSeconds: 601 }))).toEqual([422, 'outside_host_limits']);
     expect(await refusal(await put({ fallbacks: [CLAUDE_HAIKU], allowedProviders: ['openai'] }))).toEqual([422, 'not_allowed_by_route']);
-    expect(await refusal(await put({ fallbacks: [{ agentId: 'claude-code', modelId: 'gpt-5.6' }] }))).toEqual([422, 'unsupported_selection']);
+    expect(await refusal(await put({ fallbacks: [{ agentId: 'claude-code', modelId: 'gpt-5.6-sol' }] }))).toEqual([422, 'unsupported_selection']);
     expect((await put({ promptVersion: 987_654 })).ok).toBe(false);
     expect(await refusal(await put({ maxRetries: 3 }))).toEqual([400, 'invalid_input']);
     expect(await refusal(await put({ maxFallbacks: 4 }))).toEqual([400, 'invalid_input']);
@@ -382,7 +382,7 @@ describe('model routing and fallback', () => {
     expect(back.turn.requestedModelId).toBeNull();
 
     // A requested provider without a credential gets no turn at all.
-    const openai = await user.createChat('opencode', 'gpt-5.6');
+    const openai = await user.createChat('opencode', 'gpt-5.6-sol');
     await setRoute('chat', {});
     expect(await refusal(await user.send(openai.id, 'hello'))).toEqual([409, 'provider_not_configured']);
   });

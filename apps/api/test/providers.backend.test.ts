@@ -56,7 +56,7 @@ class StandIn {
           response.writeHead(200, { 'content-type': 'application/json' }).end(`<html>${PROVIDER_TEXT}</html>`);
           return;
         case 'oversize':
-          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'gpt-5.6' }], padding: 'x'.repeat(2 * 1024 * 1024) }));
+          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'gpt-5.6-sol' }], padding: 'x'.repeat(2 * 1024 * 1024) }));
           return;
       }
     });
@@ -114,7 +114,7 @@ const ROUTES: ReadonlyArray<[method: string, path: string, body?: unknown]> = [
 
 describe('providers and API keys', () => {
   const config = testConfig({ RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: '100000' });
-  const provider = new StandIn(['gpt-5.6', 'gpt-not-in-catalog', 'claude-sonnet-5-5', 'not an id <script>']);
+  const provider = new StandIn(['gpt-5.6-sol', 'gpt-not-in-catalog', 'claude-sonnet-5-5', 'not an id <script>']);
   const elsewhere = new StandIn();
   let destinations: ProviderDestinations;
   let api: TestApi;
@@ -308,8 +308,8 @@ describe('providers and API keys', () => {
   it('discovers which catalog models the key can see, lists other ids for information, and adds nothing to the catalog', async () => {
     const catalogBefore = await admin.json<{ models: Array<{ id: string }> }>('GET', '/admin/catalog');
     const openai = (await call('POST', '/admin/providers/openai/discover')).view.providers.find((entry) => entry.id === 'openai');
-    expect(openai?.discovery).toMatchObject({ visible: ['gpt-5.6'], unknown: ['gpt-not-in-catalog', 'claude-sonnet-5-5'], truncated: false });
-    expect(openai?.models.map((model) => model.id)).toEqual(['gpt-5.6', 'gpt-5.4-mini']);
+    expect(openai?.discovery).toMatchObject({ visible: ['gpt-5.6-sol'], unknown: ['gpt-not-in-catalog', 'claude-sonnet-5-5'], truncated: false });
+    expect(openai?.models.map((model) => model.id)).toEqual(['gpt-5.6-sol', 'gpt-5.4-mini']);
     expect(openai?.lastTest?.result).toBe('ok');
     const catalogAfter = await admin.json<{ models: Array<{ id: string }> }>('GET', '/admin/catalog');
     expect(catalogAfter.models.map((model) => model.id)).toEqual(catalogBefore.models.map((model) => model.id));
@@ -340,7 +340,7 @@ describe('providers and API keys', () => {
     const openai = (await call('POST', '/admin/providers/openai/discover')).view.providers.find((entry) => entry.id === 'openai');
     provider.behaviour = 'models';
     expect(openai?.lastTest?.result).toBe('unauthorized');
-    expect(openai?.discovery?.visible).toEqual(['gpt-5.6']);
+    expect(openai?.discovery?.visible).toEqual(['gpt-5.6-sol']);
     expect(responses).not.toContain(PROVIDER_TEXT);
     expect(api.logs.join('\n')).not.toContain(PROVIDER_TEXT);
   });

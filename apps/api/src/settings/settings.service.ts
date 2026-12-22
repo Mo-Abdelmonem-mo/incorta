@@ -43,7 +43,7 @@ export type Profiles = Record<ProfileId, Profile>;
 const DEFAULT_PROFILES: Profiles = {
   fast: { agentId: 'claude-code', modelId: 'claude-haiku-5-5', effort: 'low', maxOutputTokens: null },
   balanced: { agentId: 'claude-code', modelId: 'claude-sonnet-5-5', effort: 'medium', maxOutputTokens: null },
-  quality: { agentId: 'opencode', modelId: 'gpt-5.6', effort: 'high', maxOutputTokens: null },
+  quality: { agentId: 'opencode', modelId: 'gpt-5.6-sol', effort: 'high', maxOutputTokens: null },
   economy: { agentId: 'opencode', modelId: 'gpt-5.4-mini', effort: 'low', maxOutputTokens: null },
 };
 

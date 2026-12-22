@@ -93,7 +93,7 @@ describe('changing the agent and model of a chat', () => {
       'From the next message, OpenCode with GPT answers. Your files and the conversation so far are carried over; the previous agent\u2019s own session is not.',
     );
     // While the catalog is not loaded the ids stand in.
-    expect(switchedText({ agentId: 'codex', modelId: 'gpt-5.6' }, undefined)).toContain('codex with gpt-5.6 answers');
+    expect(switchedText({ agentId: 'codex', modelId: 'gpt-5.6-sol' }, undefined)).toContain('codex with gpt-5.6-sol answers');
   });
 
   it('names a model by its label whichever agent lists it, and by its id when none does', () => {

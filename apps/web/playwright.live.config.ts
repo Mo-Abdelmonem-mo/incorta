@@ -59,7 +59,7 @@ export default defineConfig({
               BROWSER_TEST_API_PORT: API_PORT,
               BROWSER_TEST_WEB_PORT: WEB_PORT,
               // What the stand-in lists as "the models this key can see": the catalog's, and one it does not have.
-              BROWSER_TEST_MODEL_IDS: 'claude-sonnet-5-5,claude-haiku-5-5,gpt-5.6,gpt-5.4-mini,scripted-only-model',
+              BROWSER_TEST_MODEL_IDS: 'claude-sonnet-5-5,claude-haiku-5-5,gpt-5.6-sol,gpt-5.4-mini,scripted-only-model',
             },
             reuseExistingServer: false,
             timeout: 120_000,
