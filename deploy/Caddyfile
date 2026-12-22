@@ -7,6 +7,8 @@
 #   PREVIEW_TLS          `/certs/<chain>.pem /certs/<key>.pem`, a wildcard certificate. The stock
 #                        Caddy image has no DNS module, so it cannot obtain one by itself.
 #                        `internal` (Caddy's own authority) is for a rehearsal only.
+#   GATE_USER, GATE_PASSWORD_HASH  one name and password for everybody, asked by the browser before
+#                        it gets anything of the application. Signing in comes after it.
 # Never use on-demand certificates for previews: every certificate is published in public logs,
 # and the host name of a preview is the credential that opens it.
 {
@@ -38,6 +40,10 @@
 
 {$APP_HOST} {
 	tls {$APP_TLS}
+	# Before every page, file and API call. Compose does not start the proxy without the two settings.
+	basic_auth bcrypt "Agent Workspace" {
+		{$GATE_USER} {$GATE_PASSWORD_HASH}
+	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
@@ -64,6 +70,8 @@
 		}
 		reverse_proxy 127.0.0.1:3001 {
 			flush_interval -1
+			# The password of the gate ends here.
+			header_up -Authorization
 			header_up Cookie "__Host-incorta_session={incorta_session}; __Host-incorta_device={incorta_device}"
 		}
 	}
@@ -95,6 +103,8 @@
 
 # Pages an agent wrote. The gateway in the API decides who may see one, by the host name, and
 # sets who may frame it: no framing or content header is added here. WebSocket passes through.
+# No password is asked here: every preview has a host name of its own, so the browser would ask again
+# for each. The name is given out behind the password and a sign-in only, and works no longer than that.
 *.{$PREVIEW_BASE_DOMAIN} {
 	tls {$PREVIEW_TLS}
 	header {
@@ -103,5 +113,6 @@
 	}
 	reverse_proxy 127.0.0.1:3002 {
 		flush_interval -1
+		header_up -Authorization
 	}
 }

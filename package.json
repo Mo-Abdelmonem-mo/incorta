@@ -25,6 +25,7 @@
     "egress:build:trixie": "docker build --file egress/trixie/Dockerfile --tag incorta-egress:trixie egress",
     "sandbox:build": "pnpm --filter @incorta/api exec tsx scripts/export-harness-bootstrap.ts && docker build --tag incorta-sandbox:local sandbox",
     "test:browser": "pnpm --filter @incorta/web test:browser",
+    "test:proxy": "node --test deploy/test/proxy.test.mjs",
     "test:https": "pnpm --filter @incorta/web test:https",
     "test:live": "pnpm --filter @incorta/web test:live"
   },

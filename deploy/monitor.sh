@@ -4,10 +4,11 @@
 #   bash deploy/monitor.sh [--env FILE] [--backups DIRECTORY]
 #
 # For cron, which mails whatever a job prints, or a systemd timer with OnFailure=. A monitor on
-# the server cannot report that the server is down: poll the health address from outside as well.
+# the server cannot report that the server is down: poll the address from outside as well.
 #
-# Limits: health not 200 for two minutes, a file system above 80 %, a served certificate with less
-# than 14 days left, the last backup older than 24 hours, a service that is missing or unhealthy.
+# Limits: no answer at the address for two minutes, or one without a password; a file system above
+# 80 %; a served certificate with less than 14 days left; the last backup older than 24 hours; a
+# service that is missing or unhealthy.
 # A certificate from a private authority: name its root in CURL_CA_BUNDLE.
 set -euo pipefail
 
@@ -30,16 +31,18 @@ app=$(setting APP_HOST) preview=$(setting PREVIEW_BASE_DOMAIN) address=$(setting
 address=${address:-127.0.0.1}
 [ -n "$app" ] || { echo "APP_HOST is not set in $env_file." >&2; exit 2; }
 
-# Asked at the published address, so that neither DNS nor a tunnel is part of the check.
+# Asked at the published address, so that neither DNS nor a tunnel is part of the check. Without the
+# password the right answer is 401. Whether the API is well is asked of its container, below.
 healthy=false status=000
 for attempt in 1 2 3 4 5 6 7 8 9; do
   status=$(curl --silent --output /dev/null --max-time 10 --resolve "$app:443:$address" --write-out '%{http_code}' "https://$app/api/health") || true
-  if [ "$status" = 200 ]; then healthy=true; break; fi
+  if [ "$status" = 401 ]; then healthy=true; break; fi
   if [ "$attempt" -lt 9 ]; then sleep "${MONITOR_RETRY_SECONDS:-15}"; fi
 done
-$healthy || problem "/api/health has not answered 200 for two minutes (last: $status)."
+if [ "$status" = 200 ]; then problem "the application answers without the password."
+elif ! $healthy; then problem "the application's address has not answered 401 for two minutes (last: $status)."; fi
 
-for service in net proxy api postgres redis objectstore opensandbox registry; do
+for service in net proxy api postgres redis objectstore docker-guard opensandbox registry; do
   state=$(docker ps --all --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$service" --filter 'label=com.docker.compose.oneoff=False' --format '{{.Status}}')
   case $state in
     '') problem "service $service does not exist." ;;

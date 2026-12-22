@@ -54,6 +54,8 @@ services:
     environment:
       APP_HOST: ${APP_HOST:?The application host name}
       PREVIEW_BASE_DOMAIN: ${PREVIEW_BASE_DOMAIN:?The domain of the previews, beside the application's host}
+      GATE_USER: ${GATE_USER:?The name the browser asks for before the application}
+      GATE_PASSWORD_HASH: ${GATE_PASSWORD_HASH:?See docs/DEPLOYMENT.md, section 3}
       APP_TLS: ${APP_TLS:?Certificate and key files under /certs, or an e-mail address for the certificate authority}
       PREVIEW_TLS: ${PREVIEW_TLS:?Certificate and key files under /certs}
     volumes:
@@ -85,6 +87,8 @@ services:
       WEB_ORIGIN: https://${APP_HOST:?The application host name}
       # Exactly one proxy is in front.
       TRUSTED_PROXY_HOPS: "1"
+      # For the proxy only.
+      GATE_PASSWORD_HASH: ""
       API_PORT: "3001"
       PREVIEW_GATEWAY_PORT: "3002"
       POSTGRES_PORT: "5432"
@@ -127,6 +131,9 @@ services:
 
   objectstore:
     <<: *in-net
+
+  docker-guard:
+    <<: *service
 
   opensandbox:
     <<: *in-net

@@ -113,6 +113,14 @@ if ! $behind && ! docker ps --quiet --filter label=com.docker.compose.project=in
   done
 fi
 
+# --- The password before the application ---
+if [ -z "$(setting GATE_USER)" ]; then fail "GATE_USER is not set: the proxy will not start."; fi
+if ! grep -qE "^GATE_PASSWORD_HASH='\\\$2[aby]\\\$1[0-9]\\\$[./A-Za-z0-9]{53}'\$" "$env_file"; then
+  fail "GATE_PASSWORD_HASH must be a bcrypt hash of cost 10 or more, in single quotes: Compose would replace parts of it otherwise."
+else
+  ok "The browser is asked for a password before the application."
+fi
+
 # --- Names ---
 app=$(setting APP_HOST) preview=$(setting PREVIEW_BASE_DOMAIN)
 if [ -z "$app" ] || [ -z "$preview" ]; then
