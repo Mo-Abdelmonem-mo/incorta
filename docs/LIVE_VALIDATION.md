@@ -1,9 +1,9 @@
 # Live provider validation
 
-Status on 21 December 2026: **RUN with Anthropic; OpenAI BLOCKED** (left out by the owner).
-Results are under "Results of 21 December 2026" below.
-This page is what has to be true before one is made, how to run the check, and where the
-results go. Everything else in the repository was tested against a scripted stand-in.
+Status on 22 December 2026: **RUN with Anthropic (twice) and with OpenAI (once).** Results are in the
+sections "Results of 22 December 2026" and "Results of 21 December 2026". This page also says
+what has to be true before a paid request is made and how to run the check. Everything else in
+the repository was tested against a scripted stand-in.
 
 ## What a run costs and what bounds it
 
@@ -155,7 +155,8 @@ prints `RESTORE FAILED` with the screen to look at.
 
 ## What is checked
 
-Live results of these scenarios are not recorded yet; the checklist of 21 December is under its results.
+Their live results are under the two "Results of 22 December 2026". The run of 21 December used an
+earlier checklist, which is under its own results.
 
 | Id | Scenario | Anthropic turns | OpenAI turns |
 |---|---|---|---|
@@ -183,6 +184,106 @@ The run writes a sanitized record (status per scenario, timings, token counts an
 money figures as the application shows them; no keys, cookies, e-mail addresses or long
 message text) to `docs/evidence/`.
 
+## Results of 22 December 2026: OpenAI
+
+Gates, read before the first paid turn: the key is in the local `.env` and no stored key takes
+its place; the dedicated project "Incorta-Test" showed "Limit enforced", USD 0.00 of 2.00, in
+OpenAI's console; the application's own limit is USD 2. Record:
+[live-validation-live-2026-12-22T09-59-48.354Z.json](evidence/live-validation-live-2026-12-22T09-59-48.354Z.json).
+
+| Scenario | Live status | What decided it |
+|---|---|---|
+| `provider-test-openai` | PASS | The key was accepted; GPT-5.4 mini is listed for it. No prompt was sent |
+| `opencode-openai` | PASS | A tool call shown as done, and its file in the tree with the value the command printed |
+| `codex-openai` | PASS on the third attempt | The follow-up gave back a value that only the first turn's tool result held, without a tool: the same agent session answered. See below for the two attempts before |
+| `image-openai` | PASS | The answer named the number and the colour in the picture (OpenCode) |
+| `playground-effort` | PASS | Codex at effort low, then high: 64 and 73 output tokens, both correct. One pair of runs |
+| `reasoning` | PASS | A reasoning part above the answer, from the run at effort high |
+| `question-opencode` | PASS | Shown as a form, answered in the page, and the turn went on |
+| `fallback-presend` | PASS, **across providers** | Claude Code with Claude Sonnet 5.5 was switched off; OpenCode with GPT-5.4 mini answered; nothing was sent to Anthropic |
+| Codex with `gpt-5.6-sol` (one turn, sent by a script through the API, not in the browser) | PASS | Wrote a random value to a file, printed it with its shell tool and answered with it. The API's log has no model-metadata warning for this turn. [Record](evidence/live-codex-gpt-5.6-sol-2026-12-22.json) |
+| `switch-provider` | NOT RUN | It needs an Anthropic turn, and the application's Anthropic count is past the line where the run stops |
+
+**The two failed attempts of `codex-openai`.** The first turn said not to repeat what the command
+prints, and the follow-up then asked for it; the model answered "I can't provide the exact value
+from the previous command." The check had not recorded the answer, so the scenario was run again
+to read it. The follow-up question now says the output may be repeated. The fault was in the
+question: the tokens of the follow-up already showed the session's history being sent.
+
+| | |
+|---|---|
+| Turns | 13: 12 with GPT-5.4 mini (4 of them in the two failed attempts), 1 with GPT-5.6 Sol |
+| Counted by the application against the limit | USD 1.30 of 2.00, the reservation of USD 0.10 a turn |
+| Estimated from token counts and list prices | USD 0.125: 0.056 for the 12 turns, 0.069 for the one with GPT-5.6 Sol |
+| Sandbox ready | 0.06 to 0.10 s from the pool; 6.6 s when none was waiting |
+| First output, Codex | GPT-5.4 mini: 2.1 to 3.6 s on a first turn, 1.0 to 1.1 s on a follow-up. GPT-5.6 Sol: 2.4 s (one turn) |
+| First output, OpenCode | GPT-5.4 mini: 4.8 to 5.0 s from the pool, 14.4 s with a sandbox made for the turn |
+| Models listed for the key | `gpt-5.6-sol` and `gpt-5.4-mini`, both in the catalog. The alias `gpt-5.6` is not listed, which is why the catalog no longer uses it |
+
+Tests ran on the same machine during these turns, so the times are not a clean measurement.
+
+### What the providers' consoles show
+
+Read on 22 December 2026 at about 12:20 local time, after the last live turn. Rounded to a cent
+by the consoles; they can lag, and neither is an invoice.
+
+| | Console, this month | The application's estimate | Counted against the limit |
+|---|---|---|---|
+| OpenAI, project Incorta-Test (13 turns) | USD 0.13 of 2.00 | USD 0.125 | USD 1.30 |
+| Anthropic, workspace Incorta-Test (26 turns, 21 and 22 December) | USD 0.02 of 3.00 | USD 0.113, an upper bound | USD 2.60 |
+
+The Anthropic estimate is about five times the console's figure. That is consistent with the
+catalog pricing Claude Haiku 5.5 at its tier for prompts above 100,000 tokens, five times the
+lower tier: a fifth of the estimate is USD 0.023. It was not checked request by request.
+
+## Results of 22 December 2026: Anthropic
+
+Anthropic only, Claude Haiku 5.5, through the web application in Chromium, in six groups. One
+record: [live-validation-live-2026-12-22T09-10-29.222Z.json](evidence/live-validation-live-2026-12-22T09-10-29.222Z.json).
+
+| Scenario | Live status | What decided it |
+|---|---|---|
+| `provider-test-anthropic` | PASS | The key was accepted; both catalog models are listed for it. No prompt was sent |
+| `opencode-anthropic` | PASS | The follow-up gave back a value that only the first turn's tool result held, so the same agent session answered |
+| `hmr` | PASS | Claude Code installed and started Vite 8.4.4. After a follow-up edit the heading changed in the same document, through the authenticated gateway, with no navigation |
+| `image-anthropic` | PASS | The answer named the number and the colour in a picture drawn for the run |
+| `question-claude-code`, `question-opencode` | PASS | Shown as a form, answered in the page, and the turn went on |
+| `question-codex` | UNSUPPORTED | The pinned Codex adapter has no question tool |
+| `skill` | PASS | UI UX Pro Max version 1 was chosen by its rule, provisioned, and seen in use in a tool call |
+| `switch-agent` | PASS | Claude Code to OpenCode: same file, and an answer only the conversation held |
+| `fallback-presend` | PASS, inside Anthropic | Claude Sonnet 5.5 was switched off; Claude Haiku 5.5 answered; nothing was sent for the first pair |
+| `playground-effort` | PASS | Effort low, then high, on the same prompt: 80 and 186 output tokens, both correct. One pair of runs, not a comparison of quality |
+| `reasoning` | BUDGET-STOP | Not started: the application's count had passed 80 % of the ceiling. Reasoning **was** seen in this run all the same: one reasoning part in each `playground-effort` run, and its text in the [screenshot of `hmr`](evidence/live-hmr-preview.png) |
+| `usage-lines`, `totals` | PASS | 13 turns, 13 usage lines |
+| `provider-test-openai`, `opencode-openai`, `codex-openai`, `image-openai`, `switch-provider` | Not in this run | OpenAI was run later the same day, above |
+| `fallback-after-outage` | NOT RUN live | An outage of a real provider cannot be staged. Shown with the stand-in |
+| `attach-text`, `refresh`, `stop`, `emergency-stop`, `model-off-on`, `restart` | NOT RUN again | They passed live on 21 December |
+
+| | |
+|---|---|
+| Turns | 13 (9 Claude Code, 4 OpenCode), all completed |
+| Tokens as the agents reported them | 54 input, 2,653 output, 353,313 cache read, 56,554 cache write |
+| Estimated cost, upper bound | USD 0.060. The price table uses the rate for prompts above 100K tokens |
+| Reported by Claude Code for its 9 turns | USD 0.010, a fifth of the estimate for them: the rate for shorter prompts, which these were |
+| Counted against the application's limit | USD 1.30, now 2.60 of 3.00. Reservations, not money |
+| Provider-reported charge | Not read after this run |
+| Sandbox ready, pooled | 0.07 to 0.10 s in 9 turns, 1.99 s in one (cause not established) |
+| First output, OpenCode | 6.0 to 6.8 s on a new session, 1.8 s on a follow-up |
+| First output, Claude Code | **20.2 to 35.5 s, follow-ups included** |
+
+### What the timings showed
+
+Claude Code took about 20 s to its first word in **every** turn. It asks
+`api.anthropic.com/api/claude_code/settings` for organisation settings each time it starts and
+waits for the answer. The sidecar dropped that request, as it drops everything but the model
+request, and Claude Code asked again five times over about 17 s. The scripted suites never
+showed this, because Claude Code asks only when it talks to Anthropic's own address.
+
+The sidecar now answers that question, and the one about policy limits, with an empty 404
+itself. Nothing more reaches the provider than before. Measured in a sandbox with a synthetic
+key: from the start of Claude Code to its model request, 18 to 21 s before and 1.0 s after. **No paid
+turn has been made since the change, so the live time to first output is not known.**
+
 ## Results of 21 December 2026
 
 Anthropic only, model Claude Haiku 5.5, through the web application in Chromium. Three
@@ -195,7 +296,7 @@ the full run, the repeat of scenario 3, and the restart scenario.
 | Tokens as the agents reported them | 30 input, 2,099 output, 220,995 cache read, 58,883 cache write |
 | Estimated cost (price table × reported tokens) | USD 0.053 in all; USD 0.001 to 0.012 a turn, USD 0.005 on average |
 | Charged against the application's limit (reservations) | USD 1.30 of 3.00. Accounting only, not money |
-| **Provider-reported charges** | **NOT AVAILABLE here.** Only the owner can read the workspace's usage page; nothing above is a bill |
+| **Provider-reported charges** | Not read at the time. Read on 22 December for both days together: see "What the providers' consoles show" |
 | Sandbox ready, new sandbox | 5.9 to 8.5 s (4 turns) |
 | Sandbox ready, existing sandbox | 0.06 to 0.08 s (7 turns) |
 | First output, first turn of a chat | 19.2 to 35.6 s Claude Code (3), 22.9 s OpenCode (1) |

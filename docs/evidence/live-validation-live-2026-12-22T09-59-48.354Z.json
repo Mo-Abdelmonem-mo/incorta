@@ -1,0 +1,1482 @@
+{
+  "mode": "live",
+  "provider": "real model providers, paid requests",
+  "precheck": {
+    "providers": {
+      "anthropic": {
+        "inThisRun": true,
+        "credential": "present",
+        "spendingLimit": "$3.00",
+        "ceilingForThisRun": "$3.00",
+        "countedSoFar": "$2.60",
+        "plannedTurns": 0,
+        "countedAfterThePlan": "$2.60",
+        "newScenariosStopAbove": "$2.40",
+        "cheapestModelInTheCatalog": "claude-haiku-5-5",
+        "modelThisRunUses": "claude-haiku-5-5",
+        "pricePerMillionTokens": {
+          "input": 0.5,
+          "output": 2.5,
+          "cacheRead": 0.05,
+          "cacheWrite": 0.625
+        }
+      },
+      "openai": {
+        "inThisRun": true,
+        "credential": "present",
+        "spendingLimit": "$2.00",
+        "ceilingForThisRun": "$2.00",
+        "countedSoFar": "$1.10",
+        "plannedTurns": 1,
+        "countedAfterThePlan": "$1.20",
+        "newScenariosStopAbove": "$1.60",
+        "cheapestModelInTheCatalog": "gpt-5.4-mini",
+        "modelThisRunUses": "gpt-5.4-mini",
+        "pricePerMillionTokens": {
+          "input": 0.75,
+          "output": 4.5,
+          "cacheRead": 0.075,
+          "cacheWrite": 0
+        }
+      }
+    },
+    "reservationPerTurn": "$0.1000",
+    "longestTurnSeconds": 300,
+    "turnsRunningAtOnce": 2,
+    "pricingVersion": "2026-12-21",
+    "scenariosSelected": [
+      "fallback-presend",
+      "usage-lines",
+      "totals"
+    ],
+    "stopsTheRun": [],
+    "remarks": []
+  },
+  "scenarios": [
+    {
+      "id": "precheck",
+      "name": "Precheck: credentials, limits within the ceilings of this run, room for the planned turns",
+      "status": "PASS",
+      "selected": true,
+      "note": "",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "provider-test-anthropic",
+      "name": "Providers screen: connection test and model discovery (anthropic)",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "provider-test-openai",
+      "name": "Providers screen: connection test and model discovery (openai)",
+      "status": "PASS",
+      "selected": true,
+      "note": "gpt-5.4-mini is listed for this key",
+      "decidedBy": "the connection test answered ok and model discovery read the list",
+      "ms": 4012,
+      "measurements": {
+        "connectionTest": "ok",
+        "credentialSource": "environment",
+        "shownOnThePage": "Accepted 22 Dec 2026, 11:59:52",
+        "discovery": {
+          "catalogModelsThisKeyCanSee": [
+            "gpt-5.4-mini"
+          ],
+          "otherModelsListed": 94,
+          "listWasLongerThanRead": false
+        },
+        "modelOfThisRunListed": true,
+        "billing": "Each of the two steps is one GET of the provider’s list-models endpoint: no prompt and no tokens. Neither provider prices that request, so it is expected to be unbilled; this run cannot read an invoice, so that is not verified here."
+      },
+      "counted": {
+        "turns": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 0,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 0
+      }
+    },
+    {
+      "id": "hmr",
+      "name": "Claude Code builds an app with a hot-reloading dev server; preview through the gateway; an edit updates the page without a navigation",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "opencode-anthropic",
+      "name": "OpenCode with an Anthropic model: a first turn with a tool call, and a follow-up on the same session",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "opencode-openai",
+      "name": "OpenCode with an OpenAI model: a first turn with a tool call, and the file in the tree",
+      "status": "PASS",
+      "selected": true,
+      "note": "OpenCode with GPT-5.4 mini",
+      "decidedBy": "the turn completed with a tool call shown as done, and token.txt is in the file tree with the value the command printed",
+      "ms": 18469,
+      "measurements": {
+        "toolCallsDone": 1,
+        "valueAlsoInTheVisibleAnswer": false
+      },
+      "counted": {
+        "turns": 1,
+        "inputTokens": 6580,
+        "outputTokens": 128,
+        "cacheReadTokens": 6144,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 5972,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 100000
+      }
+    },
+    {
+      "id": "codex-openai",
+      "name": "Codex with an OpenAI model: a first turn with a tool call, a follow-up, and the model-metadata warning",
+      "status": "PASS",
+      "selected": true,
+      "note": "the value was only in the first turn’s tool result, which the transcript given to a new session leaves out: the same agent session answered",
+      "decidedBy": "the follow-up, without a tool call, gave back the value the first turn’s command printed",
+      "ms": 7861,
+      "measurements": {
+        "toolCallsDone": 1,
+        "valueAlsoInTheVisibleAnswer": false,
+        "followUpOnTheSameSandbox": true,
+        "toolCallsInTheFollowUp": 0,
+        "followUpAnswer": "53a17505",
+        "provesTheSameAgentSession": true,
+        "modelMetadataWarning": {
+          "shownByTheApplication": false,
+          "whereToReadIt": "The application shows no agent diagnostics. The agent harness copies the warning to the stderr of the API process, so it is in the terminal that runs the API (pnpm dev), once for each Codex turn, as a line that starts with \"[harness:codex:stderr] [harness:codex:warn] Model metadata for\". No debug..."
+        }
+      },
+      "counted": {
+        "turns": 2,
+        "inputTokens": 7989,
+        "outputTokens": 107,
+        "cacheReadTokens": 14976,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 7597,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 200000
+      }
+    },
+    {
+      "id": "image-anthropic",
+      "name": "A picture drawn for this run, read by an Anthropic model",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "image-openai",
+      "name": "A picture drawn for this run, read by an OpenAI model",
+      "status": "PASS",
+      "selected": true,
+      "note": "number and colour both named",
+      "decidedBy": "the answer contains the four digits drawn for this run",
+      "ms": 7382,
+      "measurements": {
+        "picture": {
+          "bytes": 17157,
+          "number": "2140",
+          "colour": "red",
+          "madeBy": "a canvas in the test page: a filled circle and four random digits"
+        },
+        "colourNamed": true
+      },
+      "counted": {
+        "turns": 1,
+        "inputTokens": 6552,
+        "outputTokens": 40,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 5094,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 100000
+      }
+    },
+    {
+      "id": "playground-effort",
+      "name": "Playground: the same prompt at effort low and at effort high, set on the Model Routing screen",
+      "status": "PASS",
+      "selected": true,
+      "note": "Codex with GPT-5.4 mini. Output tokens 64 at low, 73 at high",
+      "decidedBy": "both runs completed as playground turns, each turn’s record and usage line carry the effort that was set (low, then high), and Compare runs lists them",
+      "ms": 9387,
+      "measurements": {
+        "requested": {
+          "operation": "playground",
+          "pair": "Codex with GPT-5.4 mini",
+          "efforts": [
+            "low",
+            "high"
+          ],
+          "prompt": "the same arithmetic question both times"
+        },
+        "runs": [
+          {
+            "requestedEffort": "low",
+            "effectiveEffort": "low",
+            "outputTokens": 64,
+            "activeMs": 3929.72,
+            "reasoningParts": 1,
+            "answerCorrect": true
+          },
+          {
+            "requestedEffort": "high",
+            "effectiveEffort": "high",
+            "outputTokens": 73,
+            "activeMs": 3586.642,
+            "reasoningParts": 1,
+            "answerCorrect": true
+          }
+        ],
+        "rowsInCompareRuns": 2
+      },
+      "counted": {
+        "turns": 2,
+        "inputTokens": 15054,
+        "outputTokens": 137,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 11908,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 200000
+      }
+    },
+    {
+      "id": "reasoning",
+      "name": "Reasoning is shown where the model sends it (a turn at effort high)",
+      "status": "PASS",
+      "selected": true,
+      "note": "Codex with GPT-5.4 mini at effort high",
+      "decidedBy": "a reasoning part is shown in the answer, above its text",
+      "ms": 13,
+      "measurements": {
+        "requested": {
+          "operation": "playground",
+          "pair": "Codex with GPT-5.4 mini",
+          "effort": "high"
+        },
+        "effective": {
+          "effort": "high"
+        },
+        "reasoningParts": 1,
+        "turn": "the run at effort high of playground-effort, in this same run: no further turn was paid for",
+        "catalog": "The catalog declares effort levels per agent (low, medium, high for all three) and has no flag for reasoning, so the cheapest model is used. Whether a model sends reasoning is its own decision."
+      },
+      "counted": {
+        "turns": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 0,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 0
+      }
+    },
+    {
+      "id": "question-claude-code",
+      "name": "Claude Code asks a question; it is answered inline and the turn continues",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "question-opencode",
+      "name": "OpenCode asks a question; it is answered inline and the turn continues",
+      "status": "PASS",
+      "selected": true,
+      "note": "OpenCode with GPT-5.4 mini",
+      "decidedBy": "the question was shown as a form, answered in the page, and the turn completed with text after the answer",
+      "ms": 8062,
+      "measurements": {
+        "adapter": "@ai-sdk/harness-opencode 1.0.214 maps OpenCode's question tool to the application's question (7 mentions of askUserQuestions)",
+        "waitedForAnswerMs": 245
+      },
+      "counted": {
+        "turns": 1,
+        "inputTokens": 6536,
+        "outputTokens": 93,
+        "cacheReadTokens": 6144,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 5782,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 100000
+      }
+    },
+    {
+      "id": "question-codex",
+      "name": "Codex asks a question",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "switch-agent",
+      "name": "Agent switch inside a chat: Claude Code to OpenCode, same provider",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "switch-provider",
+      "name": "Model switch inside a chat across providers: Anthropic to OpenAI",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "fallback-presend",
+      "name": "Fallback before anything is sent: the requested pair is switched off in Agents & Models and the route’s fallback answers",
+      "status": "PASS",
+      "selected": true,
+      "note": "across providers",
+      "decidedBy": "the turn's record lists claude-code/claude-sonnet-5-5 as skipped with reason \"disabled\" (never sent), no attempt failed at a provider, and opencode/gpt-5.4-mini answered",
+      "ms": 8119,
+      "measurements": {
+        "requested": "Claude Code with Claude Sonnet 5.5 (anthropic)",
+        "fallback": "OpenCode with GPT-5.4 mini (openai)",
+        "crossProvider": true,
+        "howTheFailureIsCaused": "An administrator switches the requested pair off in Agents & Models after the run was started. Admission then passes it over as \"disabled\" before a sandbox or a request exists, so the provider of the requested pair is sent nothing and nothing is billed for it.",
+        "attempts": [
+          {
+            "reason": "disabled",
+            "result": "skipped",
+            "agentId": "claude-code",
+            "modelId": "claude-sonnet-5-5"
+          },
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "opencode",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "usageLine": "Answered by OpenCode with GPT-5.4 mini because Claude Code with Claude Sonnet 5.5 could not be used (switched off)",
+        "restored": {
+          "pairOfferedAgain": true,
+          "routeAsFound": true
+        }
+      },
+      "counted": {
+        "turns": 1,
+        "inputTokens": 6255,
+        "outputTokens": 22,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 4791,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 100000
+      }
+    },
+    {
+      "id": "fallback-after-outage",
+      "name": "Fallback after the provider answered the requested model with an outage",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "skill",
+      "name": "Runtime skill: a turn whose message matches the rule of the skill in use",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "attach-text",
+      "name": "A text file attached to a message",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "refresh",
+      "name": "Refresh while the answer streams",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "stop",
+      "name": "Stop keeps the partial answer",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "emergency-stop",
+      "name": "Emergency stop ends a running turn, the user sees new turns paused, then resume",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "model-off-on",
+      "name": "Administrator switches a model off for new chats and on again",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "restart",
+      "name": "Backend restart, then the chat continues on the same sandbox",
+      "status": "NOT RUN",
+      "selected": false,
+      "note": "not selected by LIVE_ONLY in this run",
+      "decidedBy": "",
+      "ms": null,
+      "measurements": {},
+      "counted": null
+    },
+    {
+      "id": "usage-lines",
+      "name": "Every turn of this run has its usage line",
+      "status": "PASS",
+      "selected": true,
+      "note": "1 turn(s)",
+      "decidedBy": "every turn that ended showed a usage line under its answer",
+      "ms": 14,
+      "measurements": {
+        "turnsEnded": 1,
+        "turnsWithALine": 1,
+        "notOnTheLine": "Cache tokens, the cost the agent reported and the amount charged are not shown under an answer; they are in the turn record and summed in the control center."
+      },
+      "counted": {
+        "turns": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 0,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 0
+      }
+    },
+    {
+      "id": "totals",
+      "name": "The control center’s own count of this run: usage figures and spend per provider",
+      "status": "PASS",
+      "selected": true,
+      "note": "anthropic $0.00 counted in this run, openai $0.1000 counted in this run",
+      "decidedBy": "the overview counts at least the turns of this run",
+      "ms": 399,
+      "measurements": {
+        "countedByTheApplicationMicroUsd": {
+          "anthropic": {
+            "before": 2600000,
+            "after": 2600000,
+            "inThisRun": 0,
+            "ceilingUsd": 3
+          },
+          "openai": {
+            "before": 1100000,
+            "after": 1200000,
+            "inThisRun": 100000,
+            "ceilingUsd": 2
+          }
+        }
+      },
+      "counted": {
+        "turns": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "estimatedMicroUsd": 0,
+        "reportedByAgentMicroUsd": 0,
+        "chargedMicroUsd": 0
+      }
+    }
+  ],
+  "turns": [
+    {
+      "scenario": "opencode-openai",
+      "chat": "opencode-openai",
+      "requested": {
+        "agent": "OpenCode",
+        "model": "GPT-5.4 mini",
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {}
+      },
+      "effective": {
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "chat",
+        "effort": null,
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "opencode",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": 7793,
+        "firstText": 14704,
+        "finished": 17639
+      },
+      "serverMs": {
+        "sandboxReady": 6576,
+        "firstOutput": 14377,
+        "active": 17162.672,
+        "waitingForAnswers": 0
+      },
+      "sandbox": {
+        "created": true,
+        "pooled": false
+      },
+      "tokens": {
+        "input": 6580,
+        "output": 128,
+        "cacheRead": 6144,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 5972,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Active 17.2 s First output 14.4 s Tokens 6,580 in, 128 out (as reported) est. $0.0060 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": null,
+        "effort": null,
+        "skills": null,
+        "active": "17.2 s",
+        "firstOutput": "14.4 s",
+        "tokensIn": "6,580",
+        "tokensOut": "128",
+        "estimatedCost": "$0.0060"
+      }
+    },
+    {
+      "scenario": "image-openai",
+      "chat": "opencode-openai",
+      "requested": {
+        "agent": "OpenCode",
+        "model": "GPT-5.4 mini",
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {}
+      },
+      "effective": {
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "chat",
+        "effort": null,
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "opencode",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": 1725,
+        "firstText": 5106,
+        "finished": 6801
+      },
+      "serverMs": {
+        "sandboxReady": 68,
+        "firstOutput": 4845,
+        "active": 6191.007,
+        "waitingForAnswers": 0
+      },
+      "sandbox": {
+        "created": true,
+        "pooled": true
+      },
+      "tokens": {
+        "input": 6552,
+        "output": 40,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 5094,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Active 6.2 s First output 4.8 s Tokens 6,552 in, 40 out (as reported) est. $0.0051 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": null,
+        "effort": null,
+        "skills": null,
+        "active": "6.2 s",
+        "firstOutput": "4.8 s",
+        "tokensIn": "6,552",
+        "tokensOut": "40",
+        "estimatedCost": "$0.0051"
+      }
+    },
+    {
+      "scenario": "codex-openai",
+      "chat": "codex",
+      "requested": {
+        "agent": "Codex",
+        "model": "GPT-5.4 mini",
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {}
+      },
+      "effective": {
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "chat",
+        "effort": null,
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "codex",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": 1798,
+        "firstText": 2284,
+        "finished": 3723
+      },
+      "serverMs": {
+        "sandboxReady": 67,
+        "firstOutput": 2094,
+        "active": 3323.542,
+        "waitingForAnswers": 0
+      },
+      "sandbox": {
+        "created": true,
+        "pooled": true
+      },
+      "tokens": {
+        "input": 7815,
+        "output": 93,
+        "cacheRead": 7424,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 6837,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Active 3.3 s First output 2.1 s Tokens 7,815 in, 93 out (as reported) est. $0.0068 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": null,
+        "effort": null,
+        "skills": null,
+        "active": "3.3 s",
+        "firstOutput": "2.1 s",
+        "tokensIn": "7,815",
+        "tokensOut": "93",
+        "estimatedCost": "$0.0068"
+      }
+    },
+    {
+      "scenario": "codex-openai",
+      "chat": "codex",
+      "requested": {
+        "agent": "Codex",
+        "model": "GPT-5.4 mini",
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {}
+      },
+      "effective": {
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "chat",
+        "effort": null,
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "codex",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": 1283,
+        "finished": 1652
+      },
+      "serverMs": {
+        "sandboxReady": 64,
+        "firstOutput": 1070,
+        "active": 1144.906,
+        "waitingForAnswers": 0
+      },
+      "sandbox": {
+        "created": false,
+        "pooled": false
+      },
+      "tokens": {
+        "input": 174,
+        "output": 14,
+        "cacheRead": 7552,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 760,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Active 1.1 s First output 1.1 s Tokens 174 in, 14 out (as reported) est. $0.0008 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": null,
+        "effort": null,
+        "skills": null,
+        "active": "1.1 s",
+        "firstOutput": "1.1 s",
+        "tokensIn": "174",
+        "tokensOut": "14",
+        "estimatedCost": "$0.0008"
+      }
+    },
+    {
+      "scenario": "playground-effort",
+      "chat": "playground-low",
+      "requested": {
+        "agent": "Codex",
+        "model": "GPT-5.4 mini",
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {
+          "operation": "playground",
+          "effort": "low"
+        }
+      },
+      "effective": {
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "playground",
+        "effort": "low",
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "codex",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": 2698,
+        "finished": 4167
+      },
+      "serverMs": {
+        "sandboxReady": 64,
+        "firstOutput": 2600,
+        "active": 3929.72,
+        "waitingForAnswers": 0
+      },
+      "sandbox": {
+        "created": true,
+        "pooled": true
+      },
+      "tokens": {
+        "input": 7527,
+        "output": 64,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 5934,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Effort low Active 3.9 s First output 2.6 s Tokens 7,527 in, 64 out (as reported) est. $0.0059 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": null,
+        "effort": "low",
+        "skills": null,
+        "active": "3.9 s",
+        "firstOutput": "2.6 s",
+        "tokensIn": "7,527",
+        "tokensOut": "64",
+        "estimatedCost": "$0.0059"
+      }
+    },
+    {
+      "scenario": "playground-effort",
+      "chat": "playground-high",
+      "requested": {
+        "agent": "Codex",
+        "model": "GPT-5.4 mini",
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {
+          "operation": "playground",
+          "effort": "high"
+        }
+      },
+      "effective": {
+        "agentId": "codex",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "playground",
+        "effort": "high",
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "codex",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": 2686,
+        "finished": 3684
+      },
+      "serverMs": {
+        "sandboxReady": 72,
+        "firstOutput": 2569,
+        "active": 3586.642,
+        "waitingForAnswers": 0
+      },
+      "sandbox": {
+        "created": true,
+        "pooled": true
+      },
+      "tokens": {
+        "input": 7527,
+        "output": 73,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 5974,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Effort high Active 3.6 s First output 2.6 s Tokens 7,527 in, 73 out (as reported) est. $0.0060 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": null,
+        "effort": "high",
+        "skills": null,
+        "active": "3.6 s",
+        "firstOutput": "2.6 s",
+        "tokensIn": "7,527",
+        "tokensOut": "73",
+        "estimatedCost": "$0.0060"
+      }
+    },
+    {
+      "scenario": "question-opencode",
+      "chat": "opencode-openai",
+      "requested": {
+        "agent": "OpenCode",
+        "model": "GPT-5.4 mini",
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {}
+      },
+      "effective": {
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "chat",
+        "effort": null,
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "opencode",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": 1796,
+        "firstText": 5292,
+        "finished": 7454
+      },
+      "serverMs": {
+        "sandboxReady": 77,
+        "firstOutput": 5015,
+        "active": 6796.773,
+        "waitingForAnswers": 245
+      },
+      "sandbox": {
+        "created": true,
+        "pooled": true
+      },
+      "tokens": {
+        "input": 6536,
+        "output": 93,
+        "cacheRead": 6144,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 5782,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Active 6.8 s First output 5.0 s Tokens 6,536 in, 93 out (as reported) est. $0.0058 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": null,
+        "effort": null,
+        "skills": null,
+        "active": "6.8 s",
+        "firstOutput": "5.0 s",
+        "tokensIn": "6,536",
+        "tokensOut": "93",
+        "estimatedCost": "$0.0058"
+      }
+    },
+    {
+      "scenario": "fallback-presend",
+      "chat": "fallback",
+      "requested": {
+        "agent": "OpenCode",
+        "model": "GPT-5.4 mini",
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "settings": {
+          "operation": "playground",
+          "requestedPair": "claude-code/claude-sonnet-5-5"
+        }
+      },
+      "effective": {
+        "agentId": "opencode",
+        "modelId": "gpt-5.4-mini",
+        "provider": "openai",
+        "operation": "playground",
+        "effort": null,
+        "maxOutputTokens": null,
+        "providerRetries": null,
+        "timeoutSeconds": 300,
+        "promptVersion": null,
+        "attempts": [
+          {
+            "reason": "disabled",
+            "result": "skipped",
+            "agentId": "claude-code",
+            "modelId": "claude-sonnet-5-5"
+          },
+          {
+            "reason": null,
+            "result": "used",
+            "agentId": "opencode",
+            "modelId": "gpt-5.4-mini"
+          }
+        ],
+        "skills": [],
+        "skillsOutcome": "none",
+        "skillsUsed": []
+      },
+      "status": "completed",
+      "errorCode": null,
+      "browserMs": {
+        "sandboxReadyPill": null,
+        "firstText": 4971,
+        "finished": 5255
+      },
+      "serverMs": {
+        "sandboxReady": 70,
+        "firstOutput": 4854,
+        "active": 5024.795,
+        "waitingForAnswers": 0
+      },
+      "sandbox": {
+        "created": true,
+        "pooled": true
+      },
+      "tokens": {
+        "input": 6255,
+        "output": 22,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "money": {
+        "estimatedMicroUsd": 4791,
+        "chargedMicroUsd": 100000
+      },
+      "displayed": {
+        "text": "This turn: Answered by OpenCode with GPT-5.4 mini because Claude Code with Claude Sonnet 5.5 could not be used (switched off) Active 5.0 s First output 4.9 s Tokens 6,255 in, 22 out (as reported) est. $0.0048 An estimate from the tokens the agent reported, at list prices. It is not a bill.",
+        "ending": null,
+        "answeredBy": "Answered by OpenCode with GPT-5.4 mini because Claude Code with Claude Sonnet 5.5 could not be used (switched off)",
+        "effort": null,
+        "skills": null,
+        "active": "5.0 s",
+        "firstOutput": "4.9 s",
+        "tokensIn": "6,255",
+        "tokensOut": "22",
+        "estimatedCost": "$0.0048"
+      }
+    }
+  ],
+  "appSpend": {
+    "what": "What the application itself counts against each provider's spending limit (reservation accounting, all time on this server), read from the control center before the first and after the last scenario.",
+    "beforeMicroUsd": {
+      "anthropic": 2600000,
+      "openai": 1100000
+    },
+    "afterMicroUsd": {
+      "anthropic": 2600000,
+      "openai": 1200000
+    },
+    "ceilingsUsd": {
+      "anthropic": 3,
+      "openai": 2
+    }
+  },
+  "chats": {
+    "fallback": {
+      "turns": 1,
+      "estimatedMicroUsd": 4791,
+      "reportedByAgentMicroUsd": 0,
+      "chargedMicroUsd": 100000,
+      "tokens": {
+        "input": 6255,
+        "output": 22,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      }
+    }
+  },
+  "appTotals": {
+    "before": {
+      "totals": {
+        "turns": 37,
+        "completed": 34,
+        "failed": 1,
+        "cancelled": 2,
+        "inputTokens": 58749,
+        "outputTokens": 5473,
+        "cacheReadTokens": 631524,
+        "cacheWriteTokens": 115437,
+        "usageCostMicroUsd": 164336,
+        "reportedCostMicroUsd": 36171,
+        "chargedMicroUsd": 3700000
+      },
+      "providers": [
+        {
+          "id": "anthropic",
+          "label": "Anthropic",
+          "limitMicroUsd": 3000000,
+          "chargedMicroUsd": 2600000
+        },
+        {
+          "id": "openai",
+          "label": "OpenAI",
+          "limitMicroUsd": 2000000,
+          "chargedMicroUsd": 1100000
+        }
+      ]
+    },
+    "shownOnOverview": {
+      "Turns": "38",
+      "Completed": "35",
+      "Failed or interrupted": "1",
+      "Stopped": "2",
+      "Estimated from reported tokens": "$0.1691",
+      "Reported by the agent": "$0.0362",
+      "Charged against limits (reservation accounting)": "$3.80",
+      "Input": "65,004",
+      "Output": "5,495",
+      "Cache read": "631,524",
+      "Cache write": "115,437",
+      "Budget row: Anthropic": "Anthropic $2.60 $3.00 $0.4000",
+      "Budget row: OpenAI": "OpenAI $1.20 $2.00 $0.8000"
+    },
+    "period": "Last 7 days on this server, every account; budgets are all time.",
+    "after": {
+      "totals": {
+        "turns": 38,
+        "completed": 35,
+        "failed": 1,
+        "cancelled": 2,
+        "inputTokens": 65004,
+        "outputTokens": 5495,
+        "cacheReadTokens": 631524,
+        "cacheWriteTokens": 115437,
+        "usageCostMicroUsd": 169127,
+        "reportedCostMicroUsd": 36171,
+        "chargedMicroUsd": 3800000
+      },
+      "latency": {
+        "firstOutputP50": 5713,
+        "firstOutputP95": 25984.19999999995,
+        "sandboxColdP50": 5998.5,
+        "sandboxColdP95": 8016.75,
+        "sandboxWarmP50": 65.5,
+        "sandboxPooledP50": 73,
+        "sandboxPooledP95": 382.0999999999973,
+        "activeP50": 6834.188,
+        "activeP95": 37593.25179999999
+      },
+      "providers": [
+        {
+          "id": "anthropic",
+          "label": "Anthropic",
+          "limitMicroUsd": 3000000,
+          "chargedMicroUsd": 2600000
+        },
+        {
+          "id": "openai",
+          "label": "OpenAI",
+          "limitMicroUsd": 2000000,
+          "chargedMicroUsd": 1200000
+        }
+      ],
+      "byModel": [
+        {
+          "agentId": "claude-code",
+          "modelId": "claude-haiku-5-5",
+          "providerId": "anthropic",
+          "turns": 20,
+          "completed": 18,
+          "failed": 0,
+          "cancelled": 2,
+          "inputTokens": 60,
+          "outputTokens": 4379,
+          "cacheReadTokens": 518377,
+          "cacheWriteTokens": 92240,
+          "usageCostMicroUsd": 94556,
+          "reportedCostMicroUsd": 36171,
+          "chargedMicroUsd": 2000000,
+          "firstOutputP50": 20385,
+          "firstOutputP95": 35551.1,
+          "sandboxColdP50": 5923,
+          "sandboxColdP95": 8239.6,
+          "sandboxPooledP50": 74,
+          "sandboxPooledP95": 95,
+          "sandboxWarmP50": 65,
+          "activeP50": 21075.0835,
+          "activeP95": 37075.736600000004
+        },
+        {
+          "agentId": "codex",
+          "modelId": "gpt-5.4-mini",
+          "providerId": "openai",
+          "turns": 8,
+          "completed": 8,
+          "failed": 0,
+          "cancelled": 0,
+          "inputTokens": 38997,
+          "outputTokens": 460,
+          "cacheReadTokens": 44928,
+          "cacheWriteTokens": 0,
+          "usageCostMicroUsd": 34691,
+          "reportedCostMicroUsd": 0,
+          "chargedMicroUsd": 800000,
+          "firstOutputP50": 1946,
+          "firstOutputP95": 3232.4499999999994,
+          "sandboxColdP50": null,
+          "sandboxColdP95": null,
+          "sandboxPooledP50": 67,
+          "sandboxPooledP95": 71.4,
+          "sandboxWarmP50": 64,
+          "activeP50": 3305.1085000000003,
+          "activeP95": 5169.919999999999
+        },
+        {
+          "agentId": "opencode",
+          "modelId": "claude-haiku-5-5",
+          "providerId": "anthropic",
+          "turns": 6,
+          "completed": 5,
+          "failed": 1,
+          "cancelled": 0,
+          "inputTokens": 24,
+          "outputTokens": 373,
+          "cacheReadTokens": 55931,
+          "cacheWriteTokens": 23197,
+          "usageCostMicroUsd": 18241,
+          "reportedCostMicroUsd": 0,
+          "chargedMicroUsd": 600000,
+          "firstOutputP50": 6521,
+          "firstOutputP95": 19648.999999999996,
+          "sandboxColdP50": 5998.5,
+          "sandboxColdP95": 6005.25,
+          "sandboxPooledP50": 90,
+          "sandboxPooledP95": 1801.7999999999997,
+          "sandboxWarmP50": 95,
+          "activeP50": 6726.7474999999995,
+          "activeP95": 72222.15225
+        },
+        {
+          "agentId": "opencode",
+          "modelId": "gpt-5.4-mini",
+          "providerId": "openai",
+          "turns": 4,
+          "completed": 4,
+          "failed": 0,
+          "cancelled": 0,
+          "inputTokens": 25923,
+          "outputTokens": 283,
+          "cacheReadTokens": 12288,
+          "cacheWriteTokens": 0,
+          "usageCostMicroUsd": 21639,
+          "reportedCostMicroUsd": 0,
+          "chargedMicroUsd": 400000,
+          "firstOutputP50": 4934.5,
+          "firstOutputP95": 12972.699999999997,
+          "sandboxColdP50": 6576,
+          "sandboxColdP95": 6576,
+          "sandboxPooledP50": 70,
+          "sandboxPooledP95": 76.3,
+          "sandboxWarmP50": null,
+          "activeP50": 6493.889999999999,
+          "activeP95": 15607.787149999993
+        }
+      ]
+    }
+  },
+  "totalsByProvider": {
+    "openai": {
+      "turns": 8,
+      "inputTokens": 48966,
+      "outputTokens": 527,
+      "cacheReadTokens": 27264,
+      "cacheWriteTokens": 0,
+      "estimatedMicroUsd": 41144,
+      "reportedByAgentMicroUsd": 0,
+      "chargedMicroUsd": 800000,
+      "completed": 8,
+      "note": "From the turn records of this walk-through. reportedByAgentMicroUsd is not kept per turn: see appSpend."
+    }
+  },
+  "runs": [
+    {
+      "startedAt": "2026-12-22T09:59:48.354Z",
+      "finishedAt": "2026-12-22T09:59:55.808Z",
+      "providers": [
+        "openai"
+      ],
+      "only": [
+        "provider-test-openai"
+      ],
+      "extras": false
+    },
+    {
+      "startedAt": "2026-12-22T10:00:01.699Z",
+      "finishedAt": "2026-12-22T10:00:28.935Z",
+      "providers": [
+        "openai"
+      ],
+      "only": [
+        "opencode-openai"
+      ],
+      "extras": false
+    },
+    {
+      "startedAt": "2026-12-22T10:00:39.037Z",
+      "finishedAt": "2026-12-22T10:01:05.911Z",
+      "providers": [
+        "openai"
+      ],
+      "only": [
+        "codex-openai",
+        "image-openai"
+      ],
+      "extras": false
+    },
+    {
+      "startedAt": "2026-12-22T10:01:34.280Z",
+      "finishedAt": "2026-12-22T10:01:49.729Z",
+      "providers": [
+        "openai"
+      ],
+      "only": [
+        "codex-openai"
+      ],
+      "extras": false
+    },
+    {
+      "startedAt": "2026-12-22T10:02:00.728Z",
+      "finishedAt": "2026-12-22T10:02:11.149Z",
+      "providers": [
+        "openai"
+      ],
+      "only": [
+        "codex-openai"
+      ],
+      "extras": false
+    },
+    {
+      "startedAt": "2026-12-22T10:02:29.116Z",
+      "finishedAt": "2026-12-22T10:02:58.439Z",
+      "providers": [
+        "openai"
+      ],
+      "only": [
+        "playground-effort",
+        "reasoning",
+        "question-opencode"
+      ],
+      "extras": false
+    },
+    {
+      "startedAt": "2026-12-22T10:03:00.961Z",
+      "finishedAt": "2026-12-22T10:03:12.077Z",
+      "providers": [
+        "anthropic",
+        "openai"
+      ],
+      "only": [
+        "fallback-presend"
+      ],
+      "extras": false
+    }
+  ]
+}
