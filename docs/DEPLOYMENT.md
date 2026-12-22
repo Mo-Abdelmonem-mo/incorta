@@ -14,7 +14,7 @@ This runbook has not been executed. Linux is unverified: the project has only be
 | # | Blocker | What closes it |
 |---|---|---|
 | a | **Development credentials were exposed to development tooling.** The PostgreSQL, Redis, object store and package mirror secrets, the OpenSandbox API key, the credential master key, the administrator's password and the provider test key on the development machine were readable by the tools used during the project (CURRENT_STATE.md, risk 17). | Generate every value on the server (section 6). Never copy `.env`, a database dump or a volume from the development machine. Revoke the provider test key at the provider. |
-| b | **Sandbox ports are published on the Docker host, and the sandbox server holds the Docker socket.** The pinned OpenSandbox 1.3.1 Docker runtime publishes each sandbox's command service (execd, container port 44772), its preview port (8080) and the egress sidecar's port (18080; see gap 2) on host ports in the range 40000–40999 (`docker-compose.yml`). No per-port token protects the preview port; execd asks for the sandbox's access token. The server container mounts `/var/run/docker.sock`, which is root on the host. | Publish on a loopback or private address only (`OPENSANDBOX_PUBLISH_HOST`), default-deny inbound firewall, a `DOCKER-USER` rule (Docker's own iptables rules bypass ufw), and an outside port scan (section 5). **This is a mitigation on a single-tenant host, not isolation**: any process on the server, and any user with a shell there, can still reach those ports. Owner decision whether that is acceptable. |
+| b | **Sandbox ports are published on the Docker host, and the sandbox server holds the Docker socket.** The pinned OpenSandbox 1.3.1 Docker runtime publishes each sandbox's command service (execd, container port 44772), its preview port (8080) and the egress sidecar's port (18080; see gap 2) on host ports in the range 40000–40999 (`docker-compose.yml`). Both that matter ask who is calling: execd wants the sandbox's access token, and a guard in the sidecar joins a connection to the preview port only for a caller that signs its challenge with the sandbox's preview key, which only the API can derive. The server container mounts `/var/run/docker.sock`, which is root on the host. | Publish on a loopback or private address only (`OPENSANDBOX_PUBLISH_HOST`), default-deny inbound firewall, a `DOCKER-USER` rule (Docker's own iptables rules bypass ufw), and an outside port scan (section 5). **This is a mitigation on a single-tenant host, not isolation**: any process on the server can still open connections to those ports, though it gets no page and no command service without the keys. The server's container has no capabilities, no privilege gain, 1 GB and 512 processes, which does not limit what the Docker socket allows: whoever controls that container controls the host. Owner decision whether that is acceptable. |
 | c | **Linux has never run this stack.** On native Linux the README asks for `OPENSANDBOX_ENDPOINT_HOST` and `OPENSANDBOX_PUBLISH_HOST` to be the `docker0` gateway address (usually `172.17.0.1`), not `127.0.0.1`; the package mirror is bound to `127.0.0.1` in Compose with no setting to change it, so sandboxes probably cannot install packages (risk 8). | A rehearsal on a disposable Linux VM. Which publish address works, and whether other containers can reach it, is unknown until then. |
 | d | **No security scan has been run** against the application, and the image scans list unresolved matches: 5 Critical in the egress sidecar, which handles the provider key (CURRENT_STATE.md, "Security findings and their disposition"). | Owner decision: keep the pinned sidecar, or adopt the Debian 13 candidate (`pnpm egress:build:trixie`, then `OPENSANDBOX_EGRESS_IMAGE=incorta-egress:trixie`), which has never carried a real provider request. |
 | e | **Code in a sandbox can spend the provider key during a turn** (risk 1), usage is self-reported (risk 5), and the application's limits are bookkeeping. | A blocking limit at the provider on a dedicated workspace or project (section 6). Owner decision on the amount. |
@@ -183,6 +183,8 @@ All from the repository root on the server, as an unprivileged account in the `d
 
 Before any rotation: pause turns (Limits & Security, or the emergency stop), take the dump of section 9, and never run `docker compose down -v` or `docker volume rm`: both delete data. To make a new value without it appearing on screen, set the line in `.env` to `NAME=GENERATE_ME` and run `pnpm setup:env`; only that value is replaced.
 
+Procedures (b) to (e) were rehearsed on 22 December 2026 on a throwaway copy of the stack with synthetic data (Docker Desktop on Windows): after each one the stored row and object were read back with the new secrets, and at the end every old secret was refused. (a) is covered by `providers.backend.test.ts`.
+
 **(a) Credential master key.** Downtime: the API, for a few minutes.
 
 1. Dump the database. Stop the API.
@@ -195,7 +197,11 @@ If the master key is lost, the stored provider credentials are unrecoverable by 
 **(b) PostgreSQL password.** Downtime: the API restart. The data volume is kept; `POSTGRES_PASSWORD` in Compose only applies when the volume is first initialised, so recreating the container changes nothing.
 
 1. Stop the API. Set `POSTGRES_PASSWORD=GENERATE_ME` and run `pnpm setup:env`, so that the new value exists without having been typed on a command line. The database still has the old password at this point.
-2. Change the role inside the running container (**example, untested**): open `docker compose exec postgres psql -U incorta -d incorta` and use `\password incorta`, which issues `ALTER ROLE incorta PASSWORD ...` from a hidden prompt, so the value stays out of shell history and the server log. Paste the value from `.env`, opened in an editor; do not print it.
+2. `docker compose up -d --wait postgres` gives the container the new value; then change the role to it. The value is read inside the container, so it is neither typed nor shown:
+
+   ```bash
+   echo "alter role incorta password :'pw'" | docker compose exec -T postgres sh -c 'psql -q -U incorta -d incorta -v pw="$POSTGRES_PASSWORD"'
+   ```
 3. Start the API; check `/api/health`. If step 2 fails, put the old value back in `.env` from the backup of that file.
 
 **(c) Redis password.** Downtime: the API, and every running turn ends (its stream is lost); breaker state resets.
@@ -206,12 +212,12 @@ If the master key is lost, the stored provider credentials are unrecoverable by 
 **(d) Object store credentials.** Downtime: the API restart; saving and restoring workspaces fail in between. The access key (MinIO root user) is the fixed name `incorta` in both `docker-compose.yml` and `app-config.ts` and cannot be rotated without a code change; only the secret can. The volume `objectstore-data` is kept.
 
 1. Stop the API. Set `OBJECT_STORE_SECRET_KEY=GENERATE_ME`, run `pnpm setup:env`.
-2. `docker compose up -d objectstore`, start the API, then let one chat go idle and continue it. That MinIO accepts a changed root secret on existing data was not tried: rehearse it in the restore drill first.
+2. `docker compose up -d objectstore`, start the API, then let one chat go idle and continue it. MinIO reads its existing objects under the new secret.
 
 **(e) OpenSandbox API key.** Downtime: the API, and every live sandbox becomes unusable, because each sandbox's access token is derived from this key. Save workspaces first.
 
 1. Emergency stop. In the Overview's sandbox list, snapshot each chat's sandbox (or wait for the idle stop). Stop the API.
-2. Set `OPENSANDBOX_API_KEY=GENERATE_ME`, run `pnpm setup:env`, `docker compose up -d --wait --force-recreate opensandbox` (**example, untested**; the key sits in an inline Compose config, and whether a plain `up` picks the change up was not tried), start the API, allow turns again. `/api/health` does not prove the key (its check sends none): look at the warm pool in Limits & Security, which must fill without a reported problem.
+2. Set `OPENSANDBOX_API_KEY=GENERATE_ME`, run `pnpm setup:env`, `docker compose up -d --wait --force-recreate opensandbox` (**`--force-recreate` is required**: the key sits in an inline Compose configuration, and after a plain `up` the server went on accepting the old key and refusing the new one), start the API, allow turns again. `/api/health` does not prove the key (its check sends none): look at the warm pool in Limits & Security, which must fill without a reported problem.
 3. Old sandbox containers expire with the server's 60-minute limit. What the API does with a chat whose old sandbox refuses the new token was not tested.
 
 The mirror's `PACKAGE_REGISTRY_SECRET` rotates the same way with `docker compose up -d --wait registry`; sandboxes created before it lose package access until replaced.
@@ -219,7 +225,7 @@ The mirror's `PACKAGE_REGISTRY_SECRET` rotates the same way with `docker compose
 **(f) Ending sessions.** No downtime. One account: Users screen, "sign out everywhere" (also stops that account's running turns). An administrator: `pnpm admin:create <admin e-mail>` sets a new password and ends that account's sessions. Everyone at once (**example, untested**): press the emergency stop first, because deleting rows does not stop running turns, then
 
 ```bash
-docker compose exec postgres psql -U incorta -d incorta -c 'delete from auth_sessions'
+docker compose exec postgres psql -U incorta -d incorta -c 'delete from auth_sessions; delete from sign_in_devices'
 ```
 
 Sessions otherwise last 12 hours and are not renewed. Open previews end within about 3 s.
@@ -228,7 +234,7 @@ Sessions otherwise last 12 hours and are not renewed. Open previews end within a
 
 ### Rotating the local infrastructure credentials
 
-Prepared, not performed: the owner has asked that existing local credentials and data stay as they are until he authorizes rotation.
+Prepared and rehearsed on a copy, not performed: the owner has asked that existing local credentials and data stay as they are until rotation is authorized.
 
 On the development machine the steps are (a) to (e) above in that order, with `pnpm dev` stopped in place of "stop the API" and `pnpm dev` in place of "start the API", followed by `pnpm admin:create <admin e-mail>` for a new administrator password and revoking the Anthropic test key at the provider. The local volumes are kept throughout. The stored browser QA credentials for the development administrator stop working after the password change and must be entered again in that service.
 
@@ -273,7 +279,7 @@ What this runbook could not ground in the repository or could not verify:
 5. **`WEB_ORIGIN` is not in `.env.example`**, and there is no setting for a public preview port: with HTTPS the gateway always issues addresses on 443.
 6. **No setting for sandbox CPU, memory, process or lifetime limits**, and none that caps the number of live sandboxes. Sizing is an estimate.
 7. **No migration command and no down migrations.** No backup, restore or object-store copy command exists in the repository.
-8. **The object store's access key is fixed** (`incorta`); rotating the MinIO root secret on existing data, and the OpenSandbox API key with live sandboxes, were never tried.
+8. **The object store's access key is fixed** (`incorta`); the OpenSandbox API key was never rotated with live sandboxes.
 9. **`credentials:rekey` is new**: at the time of writing its two files were not yet committed, DECISIONS.md still says master-key rotation has no procedure, and CURRENT_STATE.md (Batch B, finding 4) and a comment in `.env.example` still say an unreadable stored key falls back to the environment key. The code says otherwise; this runbook follows the code.
 10. **No scripted provider on a deployed server.** The no-cost checks are a refused turn, the free connection test and the routing dry run; a full turn cannot be shown without a paid request.
 11. **No application-level address restriction**: "private" rests on the sign-in, the absence of registration and whatever source restriction the owner adds at the firewall or proxy.
