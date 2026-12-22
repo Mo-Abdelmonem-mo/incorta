@@ -6,7 +6,7 @@
 # The API listens on, and looks for its database, Redis, object store and sandbox server at,
 # 127.0.0.1 (fixed in its code). So these services share ONE network namespace, owned by `net`:
 # they reach each other over its loopback, and the only ports the server publishes for them are
-# 80 and 443. The server itself and the containers on this project's network (the package mirror)
+# 80 and 443, on PUBLISH_ADDRESS. The server itself and the containers on this project's network (the package mirror)
 # can still open connections to them at `net`'s bridge address; passwords and keys stand in between.
 #
 # If `net` alone is ever restarted, the others lose the network although they still look healthy:
@@ -35,9 +35,11 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 32m
     pids_limit: 16
+    # One IPv4 address, never all of them: this server only, unless PUBLISH_ADDRESS names another.
+    # An address also keeps Docker from publishing on IPv6, which an IPv4 firewall would not see.
     ports:
-      - "80:8080"
-      - "443:8443"
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:80:8080"
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:443:8443"
     # How the sandbox server reaches the ports of the sandboxes it creates.
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -52,10 +54,10 @@ services:
     environment:
       APP_HOST: ${APP_HOST:?The application host name}
       PREVIEW_BASE_DOMAIN: ${PREVIEW_BASE_DOMAIN:?A registrable domain that is not the application's}
-      APP_TLS: ${APP_TLS:?An e-mail address for the certificate authority}
+      APP_TLS: ${APP_TLS:?Certificate and key files under /certs, or an e-mail address for the certificate authority}
       PREVIEW_TLS: ${PREVIEW_TLS:?Certificate and key files under /certs}
     volumes:
-      # The wildcard certificate and its key, readable by user 10001. Nothing else belongs there.
+      # Only the certificate files named above, readable by user 10001. Nothing else belongs there.
       - ${TLS_CERT_DIR:?Directory with the preview certificate}:/certs:ro
       - caddy-data:/data
     read_only: true
@@ -90,6 +92,8 @@ services:
       OBJECT_STORE_PORT: "9000"
       OPENSANDBOX_PORT: "8090"
     init: true
+    # A turn gets up to 15 seconds to stop; Docker's own default would kill the API after 10.
+    stop_grace_period: 30s
     read_only: true
     tmpfs: ["/tmp:size=64m"]
     cap_drop: ["ALL"]
