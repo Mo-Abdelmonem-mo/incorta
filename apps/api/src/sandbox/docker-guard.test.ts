@@ -196,6 +196,8 @@ describe('Docker guard: what reaches Docker', () => {
     [FOREIGN]: { name: `sandbox-${OTHER_ID}` },
   };
   const seen: Array<{ call: string; body: string }> = [];
+  /** What the stand-in answers to a start, when it is to fail. */
+  let startError: string | undefined;
   let docker: Server;
   let guard: Server;
   let work: string;
@@ -240,6 +242,7 @@ describe('Docker guard: what reaches Docker', () => {
           const [id, item] = found;
           return void res.end(JSON.stringify({ Id: id, Name: `/${item.name}`, Config: { Labels: item.scope === undefined ? {} : { [SCOPE_LABEL]: item.scope } } }));
         }
+        if (startError !== undefined && req.url?.endsWith('/start') === true) return void res.writeHead(500).end(JSON.stringify({ message: startError }));
         if (req.url?.endsWith('/info') === true) return void res.end(JSON.stringify({ OSType: 'linux', Architecture: 'x86_64', Name: 'the-host' }));
         if (req.url?.includes('/images/') === true) return void res.end(JSON.stringify({ Id: 'x', Os: 'linux', Architecture: 'amd64', Config: { Env: ['SECRET=1'] } }));
         if (req.url?.includes('/volumes/opensandbox') === true) return void res.end(JSON.stringify({ Labels: { [SCOPE_LABEL]: req.url.includes(ID) ? 'test' : 'other' } }));
@@ -259,6 +262,7 @@ describe('Docker guard: what reaches Docker', () => {
   });
   beforeEach(() => {
     seen.length = 0;
+    startError = undefined;
   });
 
   it('sends the checked body, not the one it received', async () => {
@@ -371,6 +375,17 @@ describe('Docker guard: what reaches Docker', () => {
     expect((await call('POST', update, { Labels: {}, PidsLimit: -1 })).status).toBe(403);
     expect((await call('POST', `/v1.52/containers/${FOREIGN}/update`, { Labels: {} })).status).toBe(404);
     expect(acted()).toEqual([]);
+  });
+
+  it('says of a taken port what the server tries another one for, when Docker is rootless', async () => {
+    const start = `/v1.52/containers/${SIDECAR}/start`;
+    // The answer of a rootless Docker 29 with slirp4netns, for a port held by a program or a connection.
+    startError = 'error while calling RootlessKit PortManager.AddPort(): reply.Error: map[desc:bad request: add_hostfwd: slirp_add_hostfwd failed]';
+    const taken = await call('POST', start);
+    expect(taken.status).toBe(500);
+    expect(JSON.parse(taken.body)).toEqual({ message: `${startError}: address already in use` });
+    startError = 'no space left on device';
+    expect(await call('POST', start)).toEqual({ status: 500, body: JSON.stringify({ message: startError }) });
   });
 
   it('refuses a body where none belongs, and one that is not JSON or too large', async () => {
