@@ -135,6 +135,17 @@ test('fits the sign-in page and every screen on a narrow screen without sideways
   await expectNoAccessibilityViolations(page);
 });
 
+test('keeps its light colours on a computer that is set to dark mode', async ({ page }) => {
+  const field = page.getByLabel('E-mail address');
+  const colour = (): Promise<string> => field.evaluate((input) => getComputedStyle(input).backgroundColor);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  const light = await colour();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  expect(await colour()).toBe(light);
+  await expectNoAccessibilityViolations(page);
+});
+
 test('scrolls the content of a long screen, never the page around it', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
   await signInAsAdmin(page);

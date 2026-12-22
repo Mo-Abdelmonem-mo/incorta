@@ -3,6 +3,9 @@
 @import "@fontsource/mulish/600.css";
 @import "@fontsource/mulish/700.css";
 
+/* Light theme only: without this, the `dark:` classes of the copied components follow the visitor's computer. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Streamdown ships its markdown styles as Tailwind classes inside its bundle. */
 @source "../node_modules/streamdown/dist/*.js";
 @source "../node_modules/@streamdown/code/dist/*.js";
