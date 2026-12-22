@@ -29,8 +29,13 @@ export const shot = async (page: Page, name: string, mask: Locator[] = []): Prom
   if (process.env['SCREENSHOTS'] === '1') await page.screenshot({ path: `${SHOTS}${name}.png`, mask, maskColor: '#241C55' });
 };
 
-/** WCAG 2.x A and AA rules that axe can check automatically, on the app's own markup. */
+/**
+ * WCAG 2.x A and AA rules that axe can check automatically, on the app's own markup. It waits
+ * for transitions to end first: a button that has just been enabled again is still half
+ * transparent for a moment, and axe would judge that colour. Endless animations are not waited for.
+ */
 export async function expectNoAccessibilityViolations(page: Page): Promise<void> {
+  await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getComputedTiming().iterations === Infinity));
   const { violations } = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .exclude('iframe')
