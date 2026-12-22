@@ -21,10 +21,14 @@ const CLAIM_ATTEMPTS = 2;
 const CLAIM_READY_SECONDS = 5;
 /**
  * A labelled sandbox that nothing has a record of is removed only once it is older than this.
- * Younger ones may be in the hands of a step that has not written its record yet: a sandbox
- * being created for the pool, or one just taken by a turn that is about to save it on its chat.
+ * A younger one may still be in the hands of the step that creates it for the pool.
  */
 export const ORPHAN_GRACE_MS = 90_000;
+/**
+ * The same for a sandbox a turn has taken, counted from then. Its age says nothing: it may have
+ * waited for half an hour, and the turn records it on the chat only after moving the files in.
+ */
+export const TAKEN_GRACE_MS = 600_000;
 
 export interface PoolStatus {
   /** Sandboxes kept ready per destination; 0 means the pool is off. */
@@ -66,6 +70,10 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
   /** Nothing is handed out before the first check against the server has finished. */
   private checked = false;
   private lastFailure: string | null = null;
+  /** When each sandbox was handed to a turn. Forgotten once the server no longer has it. */
+  private readonly taken = new Map<string, number>();
+  /** Hand-outs under way: the row may already be deleted while `taken` does not have it yet. */
+  private readonly claiming = new Set<Promise<unknown>>();
 
   constructor(
     @Inject(OpenSandboxService) private readonly sandboxes: OpenSandboxService,
@@ -107,14 +115,9 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
     const key = keyOf(access);
     try {
       for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
-        const claimed = await this.database.query<{ sandboxId: string }>(
-          `delete from warm_sandboxes where sandbox_id = (
-             select sandbox_id from warm_sandboxes where pool_key = $1
-             order by created_at for update skip locked limit 1
-           ) returning sandbox_id as "sandboxId"`,
-          [key],
-        );
-        const sandboxId = claimed.rows[0]?.sandboxId;
+        const claim = this.claim(key);
+        this.claiming.add(claim);
+        const sandboxId = await claim.finally(() => this.claiming.delete(claim));
         if (sandboxId === undefined) return undefined;
         try {
           // The health check, and the start of this sandbox's own lifetime.
@@ -131,6 +134,19 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
     } finally {
       void this.maintain();
     }
+  }
+
+  private async claim(key: string): Promise<string | undefined> {
+    const { rows } = await this.database.query<{ sandboxId: string }>(
+      `delete from warm_sandboxes where sandbox_id = (
+         select sandbox_id from warm_sandboxes where pool_key = $1
+         order by created_at for update skip locked limit 1
+       ) returning sandbox_id as "sandboxId"`,
+      [key],
+    );
+    const sandboxId = rows[0]?.sandboxId;
+    if (sandboxId !== undefined) this.taken.set(sandboxId, Date.now());
+    return sandboxId;
   }
 
   /** Removes every idle sandbox and stops making new ones until `allow` is called. */
@@ -165,7 +181,7 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
     this.running ??= this.pass()
       .catch((error: unknown) => {
         this.lastFailure = 'the pool could not be maintained';
-        this.logger.warn(`Pool maintenance failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+        this.logger.warn(`Pool maintenance failed: ${error instanceof Error ? error.name : 'unknown error'}`);
       })
       .finally(() => {
         this.running = undefined;
@@ -234,7 +250,7 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
       return true;
     } catch (error) {
       this.lastFailure = 'a sandbox could not be created for the pool';
-      this.logger.warn(`Could not add a sandbox to the pool: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Could not add a sandbox to the pool: ${error instanceof Error ? error.name : 'unknown error'}`);
       return false;
     } finally {
       this.creating -= 1;
@@ -277,14 +293,20 @@ export class SandboxPool implements OnApplicationBootstrap, OnApplicationShutdow
          union select sandbox_id from chats where sandbox_id is not null`,
       );
       const known = new Set(kept.rows.map((row) => row.sandboxId));
-      const old = Date.now() - ORPHAN_GRACE_MS;
-      const orphans = listed.filter((sandbox) => !known.has(sandbox.id) && sandbox.createdAt.getTime() < old).map((sandbox) => sandbox.id);
+      await Promise.allSettled(this.claiming);
+      for (const id of this.taken.keys()) if (!existing.has(id)) this.taken.delete(id);
+      const now = Date.now();
+      const abandoned = ({ id, createdAt }: { id: string; createdAt: Date }): boolean => {
+        const takenAt = this.taken.get(id);
+        return takenAt === undefined ? createdAt.getTime() < now - ORPHAN_GRACE_MS : takenAt < now - TAKEN_GRACE_MS;
+      };
+      const orphans = listed.filter((sandbox) => !known.has(sandbox.id) && abandoned(sandbox)).map((sandbox) => sandbox.id);
       await Promise.all(orphans.map((id) => this.sandboxes.destroy(id).catch(() => undefined)));
       if (orphans.length > 0) this.logger.warn(`Removed ${orphans.length} pooled sandbox(es) that no chat owned.`);
       this.checked = true;
     } catch (error) {
       this.lastFailure = 'the pool could not be checked against the sandbox server';
-      this.logger.warn(`Pool check failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Pool check failed: ${error instanceof Error ? error.name : 'unknown error'}`);
     }
   }
 }

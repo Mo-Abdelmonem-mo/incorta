@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Sessions } from '../src/auth/principal.js';
 import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import type { OpenSandboxService, SandboxAccess } from '../src/sandbox/opensandbox.service.js';
-import { ORPHAN_GRACE_MS, POOL_METADATA_KEY, type PoolStatus, SandboxPool } from '../src/sandbox/sandbox-pool.js';
+import { ORPHAN_GRACE_MS, POOL_METADATA_KEY, type PoolStatus, SandboxPool, TAKEN_GRACE_MS } from '../src/sandbox/sandbox-pool.js';
 import { ProviderRegistry } from '../src/providers/provider-registry.js';
 import { SettingsService } from '../src/settings/settings.service.js';
 import { resetTestData, startApi, type TestApi, testConfig, TestUser, until } from './support/backend.js';
@@ -317,6 +317,26 @@ describe('warm sandbox pool', () => {
     expect(await waiting()).toEqual(kept);
     expect(fake.created).toHaveLength(2);
     await api.database.query('update chats set sandbox_id = null where id = $1', [chat.id]);
+  });
+
+  it('leaves a sandbox alone while the turn that took it still moves the files in, however long it had waited', async () => {
+    const pool = newPool(2);
+    await pool.maintain();
+    // They have waited longer than the time after which an unrecorded sandbox counts as abandoned.
+    for (const id of fake.labelled.keys()) fake.labelled.set(id, new Date(Date.now() - ORPHAN_GRACE_MS - 1000));
+    const taken = await pool.take(ANTHROPIC);
+    if (taken === undefined) throw new Error('The pool handed nothing out.');
+
+    // Taking one starts a pass, which compares the pool with the server. No chat names it yet.
+    await pool.maintain();
+    await pool.maintain();
+    expect(fake.destroyed).toEqual([]);
+    expect(fake.alive.has(taken.id)).toBe(true);
+
+    // The turn never recorded it and never removed it either: it goes in the end.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + TAKEN_GRACE_MS + 1000);
+    await pool.maintain();
+    expect(fake.destroyed).toEqual([taken.id]);
   });
 
   it('hands nothing out before it has compared its records with the server', async () => {
