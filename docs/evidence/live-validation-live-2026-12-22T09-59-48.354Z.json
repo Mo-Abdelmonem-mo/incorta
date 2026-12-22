@@ -1,17 +1,14 @@
 {
   "mode": "live",
   "provider": "real model providers, paid requests",
+  "redacted": "The operator's provider spending limits, the ceilings for the run, and figures derived from them (room left, stop line, projected total). No result, time, token count or cost was removed or changed.",
   "precheck": {
     "providers": {
       "anthropic": {
         "inThisRun": true,
         "credential": "present",
-        "spendingLimit": "$3.00",
-        "ceilingForThisRun": "$3.00",
         "countedSoFar": "$2.60",
         "plannedTurns": 0,
-        "countedAfterThePlan": "$2.60",
-        "newScenariosStopAbove": "$2.40",
         "cheapestModelInTheCatalog": "claude-haiku-5-5",
         "modelThisRunUses": "claude-haiku-5-5",
         "pricePerMillionTokens": {
@@ -24,12 +21,8 @@
       "openai": {
         "inThisRun": true,
         "credential": "present",
-        "spendingLimit": "$2.00",
-        "ceilingForThisRun": "$2.00",
         "countedSoFar": "$1.10",
         "plannedTurns": 1,
-        "countedAfterThePlan": "$1.20",
-        "newScenariosStopAbove": "$1.60",
         "cheapestModelInTheCatalog": "gpt-5.4-mini",
         "modelThisRunUses": "gpt-5.4-mini",
         "pricePerMillionTokens": {
@@ -540,14 +533,12 @@
           "anthropic": {
             "before": 2600000,
             "after": 2600000,
-            "inThisRun": 0,
-            "ceilingUsd": 3
+            "inThisRun": 0
           },
           "openai": {
             "before": 1100000,
             "after": 1200000,
-            "inThisRun": 100000,
-            "ceilingUsd": 2
+            "inThisRun": 100000
           }
         }
       },
@@ -1173,10 +1164,6 @@
     "afterMicroUsd": {
       "anthropic": 2600000,
       "openai": 1200000
-    },
-    "ceilingsUsd": {
-      "anthropic": 3,
-      "openai": 2
     }
   },
   "chats": {
@@ -1212,13 +1199,11 @@
         {
           "id": "anthropic",
           "label": "Anthropic",
-          "limitMicroUsd": 3000000,
           "chargedMicroUsd": 2600000
         },
         {
           "id": "openai",
           "label": "OpenAI",
-          "limitMicroUsd": 2000000,
           "chargedMicroUsd": 1100000
         }
       ]
@@ -1234,9 +1219,7 @@
       "Input": "65,004",
       "Output": "5,495",
       "Cache read": "631,524",
-      "Cache write": "115,437",
-      "Budget row: Anthropic": "Anthropic $2.60 $3.00 $0.4000",
-      "Budget row: OpenAI": "OpenAI $1.20 $2.00 $0.8000"
+      "Cache write": "115,437"
     },
     "period": "Last 7 days on this server, every account; budgets are all time.",
     "after": {
@@ -1268,13 +1251,11 @@
         {
           "id": "anthropic",
           "label": "Anthropic",
-          "limitMicroUsd": 3000000,
           "chargedMicroUsd": 2600000
         },
         {
           "id": "openai",
           "label": "OpenAI",
-          "limitMicroUsd": 2000000,
           "chargedMicroUsd": 1200000
         }
       ],

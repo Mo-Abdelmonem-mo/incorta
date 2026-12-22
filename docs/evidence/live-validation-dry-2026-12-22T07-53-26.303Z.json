@@ -1,17 +1,14 @@
 {
   "mode": "dry",
   "provider": "scripted local stand-in: not evidence of a live provider integration",
+  "redacted": "The operator's provider spending limits, the ceilings for the run, and figures derived from them (room left, stop line, projected total). No result, time, token count or cost was removed or changed.",
   "precheck": {
     "providers": {
       "anthropic": {
         "inThisRun": true,
         "credential": "present",
-        "spendingLimit": "$3.00",
-        "ceilingForThisRun": "$3.00",
         "countedSoFar": "$0.00",
         "plannedTurns": 6,
-        "countedAfterThePlan": "$3.00",
-        "newScenariosStopAbove": "$2.40",
         "cheapestModelInTheCatalog": "claude-haiku-5-5",
         "modelThisRunUses": "claude-haiku-5-5",
         "pricePerMillionTokens": {
@@ -24,12 +21,8 @@
       "openai": {
         "inThisRun": false,
         "credential": "missing",
-        "spendingLimit": "$0.00",
-        "ceilingForThisRun": "$0.00",
         "countedSoFar": "$0.00",
         "plannedTurns": 0,
-        "countedAfterThePlan": "$0.00",
-        "newScenariosStopAbove": "$0.00",
         "cheapestModelInTheCatalog": "gpt-5.4-mini",
         "modelThisRunUses": "gpt-5.4-mini",
         "pricePerMillionTokens": {
@@ -56,7 +49,7 @@
     ],
     "stopsTheRun": [],
     "remarks": [
-      "Anthropic: the plan would bring the application's count to $3.00, past the line of $2.40 at which new scenarios stop, so the last scenarios will be recorded as BUDGET-STOP. A lower TURN_RESERVATION_USD makes each turn count for less."
+      "Anthropic: the plan would pass the line at which new scenarios stop, so the last scenarios will be recorded as BUDGET-STOP. A lower TURN_RESERVATION_USD makes each turn count for less."
     ]
   },
   "scenarios": [
@@ -65,7 +58,7 @@
       "name": "Precheck: credentials, limits within the ceilings of this run, room for the planned turns",
       "status": "PASS",
       "selected": true,
-      "note": "Anthropic: the plan would bring the application's count to $3.00, past the line of $2.40 at which new scenarios stop, so the last scenarios will be recorded as BUDGET-STOP. A lower TURN_RESERVATION_USD makes each turn count for less.",
+      "note": "Anthropic: the plan would pass the line at which new scenarios stop, so the last scenarios will be recorded as BUDGET-STOP. A lower TURN_RESERVATION_USD makes each turn count for less.",
       "decidedBy": "",
       "ms": null,
       "measurements": {},
@@ -712,14 +705,12 @@
           "anthropic": {
             "before": 0,
             "after": 2000000,
-            "inThisRun": 2000000,
-            "ceilingUsd": 3
+            "inThisRun": 2000000
           },
           "openai": {
             "before": 0,
             "after": 0,
-            "inThisRun": 0,
-            "ceilingUsd": 0
+            "inThisRun": 0
           }
         }
       },
@@ -2093,10 +2084,6 @@
     "afterMicroUsd": {
       "anthropic": 2000000,
       "openai": 0
-    },
-    "ceilingsUsd": {
-      "anthropic": 3,
-      "openai": 0
     }
   },
   "chats": {
@@ -2132,13 +2119,11 @@
         {
           "id": "anthropic",
           "label": "Anthropic",
-          "limitMicroUsd": 3000000,
           "chargedMicroUsd": 0
         },
         {
           "id": "openai",
           "label": "OpenAI",
-          "limitMicroUsd": 0,
           "chargedMicroUsd": 0
         }
       ]
@@ -2154,9 +2139,7 @@
       "Input": "24",
       "Output": "14",
       "Cache read": "0",
-      "Cache write": "0",
-      "Budget row: Anthropic": "Anthropic $2.00 $3.00 $1.00",
-      "Budget row: OpenAI": "OpenAI $0.00 $0.00 $0.00"
+      "Cache write": "0"
     },
     "period": "Last 7 days on this server, every account; budgets are all time.",
     "after": {
@@ -2188,13 +2171,11 @@
         {
           "id": "anthropic",
           "label": "Anthropic",
-          "limitMicroUsd": 3000000,
           "chargedMicroUsd": 2000000
         },
         {
           "id": "openai",
           "label": "OpenAI",
-          "limitMicroUsd": 0,
           "chargedMicroUsd": 0
         }
       ],

@@ -1,15 +1,14 @@
 {
   "mode": "live",
   "provider": "real model providers, paid requests",
+  "redacted": "The operator's provider spending limits, the ceilings for the run, and figures derived from them (room left, stop line, projected total). No result, time, token count or cost was removed or changed.",
   "startedAt": "2026-12-21T10:30:23.860Z",
   "finishedAt": "2026-12-21T10:37:35.471Z",
   "precheck": {
     "providers": {
       "anthropic": {
         "credential": "present",
-        "spendingLimit": "$3.00",
         "chargedSoFar": "$0.00",
-        "roomForTurns": 30,
         "plannedTurns": 10
       },
       "openai": {
@@ -570,13 +569,11 @@
         {
           "id": "anthropic",
           "label": "Anthropic",
-          "limitMicroUsd": 3000000,
           "chargedMicroUsd": 0
         },
         {
           "id": "openai",
           "label": "OpenAI",
-          "limitMicroUsd": 0,
           "chargedMicroUsd": 0
         }
       ]
@@ -593,8 +590,6 @@
       "Output": "2,058",
       "Cache read": "201,657",
       "Cache write": "28,302",
-      "Budget row: Anthropic": "Anthropic $1.00 $3.00 $2.00",
-      "Budget row: OpenAI": "OpenAI $0.00 $0.00 $0.00",
       "Latency p50: First output": "4.6 s",
       "Latency p50: Sandbox cold start": "6.0 s",
       "Latency p50: Sandbox warm reattach": "63 ms",
@@ -628,13 +623,11 @@
         {
           "id": "anthropic",
           "label": "Anthropic",
-          "limitMicroUsd": 3000000,
           "chargedMicroUsd": 1000000
         },
         {
           "id": "openai",
           "label": "OpenAI",
-          "limitMicroUsd": 0,
           "chargedMicroUsd": 0
         }
       ],
